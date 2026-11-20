@@ -1,0 +1,232 @@
+-- Proprietary Commercial Schema — Toronto Urban & Subsurface Intelligence
+-- Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
+--
+-- Projected Metric CRS for Toronto calculations: EPSG:2952 (NAD83(CSRS) / MTM zone 10, metres)
+-- Geographic CRS for 3D Web / CesiumJS export: EPSG:4326 (WGS 84)
+
+CREATE EXTENSION IF NOT EXISTS postgis;
+
+-- 1. Provenance & Temporal Snapshots
+CREATE TABLE IF NOT EXISTS datasets (
+    dataset_id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    title TEXT NOT NULL,
+    source_url TEXT,
+    license TEXT NOT NULL,
+    licence_evidence_sha256 TEXT,
+    content_sha256 TEXT NOT NULL,
+    source_crs TEXT NOT NULL,
+    vertical_datum TEXT,
+    published_at TIMESTAMPTZ,
+    retrieved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    quality_notes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS snapshots (
+    snapshot_id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    effective_date DATE NOT NULL,
+    study_area_name TEXT NOT NULL,
+    study_bounds_2952 GEOMETRY(Polygon, 2952) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    notes TEXT
+);
+
+-- 2. Surface Features & 3D Buildings
+CREATE TABLE IF NOT EXISTS features (
+    feature_id TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id),
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    source_feature_id TEXT,
+    feature_type TEXT NOT NULL CHECK (
+        feature_type IN ('building', 'road_segment', 'public_facility', 'neighbourhood', 'waterbody', 'park')
+    ),
+    name TEXT,
+    attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
+    geom_2952 GEOMETRY(Geometry, 2952) NOT NULL,
+    PRIMARY KEY (feature_id, snapshot_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_features_geom_2952 ON features USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_features_type_snap ON features (snapshot_id, feature_type);
+
+CREATE TABLE IF NOT EXISTS buildings_3d (
+    feature_id TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    footprint_2952 GEOMETRY(MultiPolygon, 2952) NOT NULL,
+    max_height_m DOUBLE PRECISION,
+    min_height_m DOUBLE PRECISION,
+    ground_elev_m DOUBLE PRECISION,
+    height_source TEXT,
+    building_source TEXT,
+    -- Disclosed geometric proxy for CSA Z662 Class 4 (>= 4 storeys approximated by >= 12.0m height)
+    estimated_four_plus_storeys BOOLEAN GENERATED ALWAYS AS (
+        CASE WHEN max_height_m IS NOT NULL AND max_height_m >= 12.0 THEN TRUE ELSE FALSE END
+    ) STORED,
+    height_confidence TEXT NOT NULL DEFAULT 'measured_massing' CHECK (
+        height_confidence IN ('measured_massing', 'derived_proxy', 'missing', 'hypothetical')
+    ),
+    tile_asset_ref TEXT,
+    PRIMARY KEY (feature_id, snapshot_id),
+    FOREIGN KEY (feature_id, snapshot_id) REFERENCES features(feature_id, snapshot_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_buildings_3d_footprint ON buildings_3d USING GIST (footprint_2952);
+
+-- 3. Active Building & Excavation Permits (Encroachment & Third-Party Strike Screening)
+CREATE TABLE IF NOT EXISTS building_permits (
+    permit_id TEXT PRIMARY KEY,
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id),
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    permit_num TEXT NOT NULL,
+    permit_type TEXT NOT NULL,
+    work_type TEXT,
+    status TEXT NOT NULL,
+    issued_date DATE,
+    address TEXT,
+    est_const_cost NUMERIC,
+    ground_disturbance_flag BOOLEAN NOT NULL DEFAULT FALSE,
+    geom_2952 GEOMETRY(Geometry, 2952) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_building_permits_geom ON building_permits USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_building_permits_snap ON building_permits (snapshot_id);
+
+-- 4. Surface Routable Network (Toronto Centreline -> NetworkX immutable scenario graphs)
+CREATE TABLE IF NOT EXISTS network_nodes (
+    node_id BIGSERIAL PRIMARY KEY,
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id),
+    node_key TEXT NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL,
+    UNIQUE (snapshot_id, node_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_network_nodes_geom ON network_nodes USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_network_nodes_snap ON network_nodes (snapshot_id);
+
+CREATE TABLE IF NOT EXISTS network_edges (
+    edge_id BIGSERIAL PRIMARY KEY,
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id),
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    source_centreline_id TEXT,
+    street_name TEXT,
+    road_class TEXT,
+    source_node BIGINT NOT NULL REFERENCES network_nodes(node_id) ON DELETE CASCADE,
+    target_node BIGINT NOT NULL REFERENCES network_nodes(node_id) ON DELETE CASCADE,
+    length_m DOUBLE PRECISION NOT NULL CHECK (length_m > 0),
+    pedestrian_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+    vehicle_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+    cost_m DOUBLE PRECISION NOT NULL CHECK (cost_m > 0),
+    reverse_cost_m DOUBLE PRECISION NOT NULL CHECK (reverse_cost_m > 0),
+    geom_2952 GEOMETRY(LineString, 2952) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_network_edges_geom ON network_edges USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_network_edges_snap ON network_edges (snapshot_id);
+
+-- 5. Subsurface & Energy Pipeline Integrity Layer (Multi-Tenant BYON Ready)
+CREATE TABLE IF NOT EXISTS pipeline_segments (
+    segment_id TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id),
+    tenant_id TEXT NOT NULL DEFAULT 'public_demo',
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    corridor_name TEXT NOT NULL,
+    data_classification TEXT NOT NULL CHECK (
+        data_classification IN ('synthetic_demo', 'public_macro_corridor', 'customer_confidential')
+    ),
+    product_type TEXT NOT NULL DEFAULT 'natural_gas',
+    nominal_diameter_mm DOUBLE PRECISION NOT NULL CHECK (nominal_diameter_mm > 0),
+    maop_kpa DOUBLE PRECISION NOT NULL CHECK (maop_kpa > 0),
+    wall_thickness_mm DOUBLE PRECISION,
+    material_grade TEXT,
+    install_year INTEGER,
+    mean_depth_of_cover_m DOUBLE PRECISION,
+    -- Coupled surface road edge directly overlying this buried segment (for Integrity Dig simulations)
+    coupled_surface_edge_id BIGINT REFERENCES network_edges(edge_id),
+    -- Metric ASME B31.8S / CSA Z662 Potential Impact Radius for natural gas:
+    -- Imperial PIR (ft) = 0.69 * d(in) * sqrt(p(psi)) -> SI metres = 0.00315334 * d(mm) * sqrt(p(kPa))
+    pir_m DOUBLE PRECISION GENERATED ALWAYS AS (
+        0.00315334 * nominal_diameter_mm * SQRT(maop_kpa)
+    ) STORED,
+    reported_class_location INTEGER CHECK (reported_class_location BETWEEN 1 AND 4),
+    geom_3d_2952 GEOMETRY(LineStringZ, 2952) NOT NULL,
+    PRIMARY KEY (segment_id, snapshot_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pipeline_segments_geom ON pipeline_segments USING GIST (geom_3d_2952);
+CREATE INDEX IF NOT EXISTS idx_pipeline_segments_tenant ON pipeline_segments (tenant_id, snapshot_id);
+
+CREATE TABLE IF NOT EXISTS pipeline_components (
+    component_id TEXT PRIMARY KEY,
+    segment_id TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT 'public_demo',
+    component_type TEXT NOT NULL CHECK (
+        component_type IN ('isolation_valve', 'regulator_station', 'cp_test_post', 'watercourse_crossing')
+    ),
+    label TEXT,
+    measure_m DOUBLE PRECISION NOT NULL,
+    operational_status TEXT NOT NULL DEFAULT 'active',
+    geom_2952 GEOMETRY(PointZ, 2952) NOT NULL,
+    FOREIGN KEY (segment_id, snapshot_id) REFERENCES pipeline_segments(segment_id, snapshot_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS integrity_anomalies (
+    anomaly_id TEXT PRIMARY KEY,
+    segment_id TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT 'public_demo',
+    data_classification TEXT NOT NULL CHECK (
+        data_classification IN ('synthetic_demo', 'customer_confidential')
+    ),
+    anomaly_type TEXT NOT NULL CHECK (
+        anomaly_type IN ('metal_loss_external', 'metal_loss_internal', 'dent', 'crack_like', 'geohazard_scour', 'coating_disbondment')
+    ),
+    measure_m DOUBLE PRECISION NOT NULL,
+    depth_pct DOUBLE PRECISION CHECK (depth_pct >= 0 AND depth_pct <= 100),
+    length_mm DOUBLE PRECISION,
+    estimated_repair_factor DOUBLE PRECISION,
+    requires_integrity_dig BOOLEAN NOT NULL DEFAULT FALSE,
+    inspection_date DATE NOT NULL,
+    geom_2952 GEOMETRY(PointZ, 2952) NOT NULL,
+    FOREIGN KEY (segment_id, snapshot_id) REFERENCES pipeline_segments(segment_id, snapshot_id) ON DELETE CASCADE
+);
+
+-- 6. Deterministic Scenarios & Traceable Evidence Records
+CREATE TABLE IF NOT EXISTS scenarios (
+    scenario_id TEXT PRIMARY KEY,
+    baseline_snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id),
+    tenant_id TEXT NOT NULL DEFAULT 'public_demo',
+    scenario_type TEXT NOT NULL CHECK (
+        scenario_type IN ('road_closure', 'integrity_dig_closure', 'valve_isolation_pir', 'proposed_massing', 'encroachment_diff')
+    ),
+    title TEXT NOT NULL,
+    assumptions JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_by TEXT NOT NULL DEFAULT 'system',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS scenario_changes (
+    change_id BIGSERIAL PRIMARY KEY,
+    scenario_id TEXT NOT NULL REFERENCES scenarios(scenario_id) ON DELETE CASCADE,
+    target_table TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('disable_edge', 'isolate_segment', 'excavate_anomaly', 'add_hypothetical_building')),
+    change_payload JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS scenario_results (
+    result_id BIGSERIAL PRIMARY KEY,
+    scenario_id TEXT NOT NULL REFERENCES scenarios(scenario_id) ON DELETE CASCADE,
+    metric_name TEXT NOT NULL,
+    metric_value DOUBLE PRECISION,
+    metric_unit TEXT NOT NULL,
+    baseline_value DOUBLE PRECISION,
+    delta_value DOUBLE PRECISION,
+    affected_feature_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    tool_version TEXT NOT NULL,
+    input_hash_sha256 TEXT NOT NULL,
+    confidence_flag TEXT NOT NULL,
+    limitations_note TEXT NOT NULL,
+    computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
