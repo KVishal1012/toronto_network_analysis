@@ -6,9 +6,12 @@ All new commercial software, schemas, ingestion pipelines, analytical engines,
 API services, UI modules, and documentation located in:
   - world_engine/
   - src/world/
+  - world.html
+  - vite.world.config.ts
   - docs/toronto-3d-intelligence/
   - tests/world_engine/
   - scripts/world_db.sh
+  - scripts/start_world.sh
   - requirements-world.txt
 are proprietary and confidential intellectual property of Koushik Annamalai.
 No license is granted to copy, modify, distribute, sublicense, or use these

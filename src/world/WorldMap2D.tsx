@@ -1,0 +1,363 @@
+/**
+ * Proprietary Commercial 2D Engineering Plan — Toronto Urban & Subsurface Intelligence
+ * Commercial-safe MapLibre GL vector canvas (zero unlicensed external tile dependencies).
+ *
+ * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
+ */
+import { useEffect, useRef, useState } from 'react';
+import {
+  Map as MapLibreMap,
+  NavigationControl,
+  type GeoJSONSource,
+  type MapMouseEvent,
+  type StyleSpecification,
+} from 'maplibre-gl';
+import type { FeatureCollection } from 'geojson';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import type {
+  BuildingsCollection,
+  PermitsCollection,
+  PipelinesPayload,
+  RoadsCollection,
+  SelectedEntity,
+} from './types';
+
+interface WorldMap2DProps {
+  buildings: BuildingsCollection | null;
+  roads: RoadsCollection | null;
+  pipelines: PipelinesPayload | null;
+  permits: PermitsCollection | null;
+  selectedSegmentId: string | null;
+  disabledEdgeIds: number[];
+  showPermits: boolean;
+  onSelectEntity: (entity: SelectedEntity) => void;
+}
+
+const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+const COMMERCIAL_SAFE_DARK_STYLE: StyleSpecification = {
+  version: 8,
+  name: 'Toronto Engineering Dark Plan (OGL-Toronto Native Vector)',
+  sources: {},
+  layers: [
+    {
+      id: 'background',
+      type: 'background',
+      paint: { 'background-color': '#070d19' },
+    },
+  ],
+};
+
+export function WorldMap2D({
+  buildings,
+  roads,
+  pipelines,
+  permits,
+  selectedSegmentId,
+  disabledEdgeIds,
+  showPermits,
+  onSelectEntity,
+}: WorldMap2DProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const refs = useRef({ buildings, roads, pipelines, permits, onSelectEntity });
+  refs.current = { buildings, roads, pipelines, permits, onSelectEntity };
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const customStyle = import.meta.env.VITE_COMMERCIAL_MAP_STYLE_URL?.trim();
+
+    const map = new MapLibreMap({
+      container: containerRef.current,
+      style: customStyle || COMMERCIAL_SAFE_DARK_STYLE,
+      center: [-79.3984, 43.7068],
+      zoom: 14.4,
+      attributionControl: false,
+    });
+
+    map.addControl(new NavigationControl({ showCompass: true }), 'bottom-right');
+
+    map.on('load', () => {
+      map.addSource('zones-200m', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('zones-pir', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('buildings-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('roads-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('roads-closed-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('permits-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('pipelines-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('valves-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('anomalies-src', { type: 'geojson', data: EMPTY_FC });
+
+      map.addLayer({
+        id: 'zones-200m-fill',
+        type: 'fill',
+        source: 'zones-200m',
+        paint: { 'fill-color': '#f59e0b', 'fill-opacity': 0.07 },
+      });
+      map.addLayer({
+        id: 'zones-200m-line',
+        type: 'line',
+        source: 'zones-200m',
+        paint: { 'line-color': '#f59e0b', 'line-width': 1.5, 'line-dasharray': [4, 3], 'line-opacity': 0.75 },
+      });
+
+      map.addLayer({
+        id: 'zones-pir-fill',
+        type: 'fill',
+        source: 'zones-pir',
+        paint: { 'fill-color': '#ef4444', 'fill-opacity': 0.18 },
+      });
+      map.addLayer({
+        id: 'zones-pir-line',
+        type: 'line',
+        source: 'zones-pir',
+        paint: { 'line-color': '#ef4444', 'line-width': 2 },
+      });
+
+      map.addLayer({
+        id: 'buildings-2d',
+        type: 'fill',
+        source: 'buildings-src',
+        paint: {
+          'fill-color': [
+            'case',
+            ['boolean', ['get', 'in_pir'], false],
+            '#ef4444',
+            [
+              'all',
+              ['boolean', ['get', 'in_200m_corridor'], false],
+              ['boolean', ['get', 'estimated_four_plus_storeys'], false],
+            ],
+            '#f59e0b',
+            ['boolean', ['get', 'in_200m_corridor'], false],
+            '#0284c7',
+            ['boolean', ['get', 'estimated_four_plus_storeys'], false],
+            '#334155',
+            '#1e293b',
+          ],
+          'fill-opacity': 0.82,
+          'fill-outline-color': '#0f172a',
+        },
+      });
+
+      map.addLayer({
+        id: 'roads-2d',
+        type: 'line',
+        source: 'roads-src',
+        paint: {
+          'line-color': '#64748b',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.2, 16, 3.2],
+          'line-opacity': 0.72,
+        },
+      });
+
+      map.addLayer({
+        id: 'roads-closed-2d',
+        type: 'line',
+        source: 'roads-closed-src',
+        paint: {
+          'line-color': '#ec4899',
+          'line-width': 7,
+        },
+      });
+
+      map.addLayer({
+        id: 'permits-2d',
+        type: 'circle',
+        source: 'permits-src',
+        paint: {
+          'circle-radius': ['case', ['boolean', ['get', 'within_30m_critical'], false], 5.5, 3.5],
+          'circle-color': ['case', ['boolean', ['get', 'within_30m_critical'], false], '#fb7185', '#a855f7'],
+          'circle-stroke-color': '#090d16',
+          'circle-stroke-width': 1,
+          'circle-opacity': 0.88,
+        },
+      });
+
+      map.addLayer({
+        id: 'pipelines-2d',
+        type: 'line',
+        source: 'pipelines-src',
+        paint: {
+          'line-color': ['case', ['boolean', ['get', 'is_selected'], false], '#22d3ee', '#0ea5e9'],
+          'line-width': ['case', ['boolean', ['get', 'is_selected'], false], 6, 3.5],
+        },
+      });
+
+      map.addLayer({
+        id: 'valves-2d',
+        type: 'circle',
+        source: 'valves-src',
+        paint: {
+          'circle-radius': 4.5,
+          'circle-color': '#fde047',
+          'circle-stroke-color': '#0f172a',
+          'circle-stroke-width': 1.5,
+        },
+      });
+
+      map.addLayer({
+        id: 'anomalies-2d',
+        type: 'circle',
+        source: 'anomalies-src',
+        paint: {
+          'circle-radius': ['case', ['boolean', ['get', 'requires_integrity_dig'], false], 8, 6],
+          'circle-color': ['case', ['boolean', ['get', 'requires_integrity_dig'], false], '#ef4444', '#f59e0b'],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2,
+        },
+      });
+
+      const interactiveLayers = ['anomalies-2d', 'pipelines-2d', 'permits-2d', 'roads-2d', 'buildings-2d'];
+
+      map.on('click', (e: MapMouseEvent) => {
+        const hits = map.queryRenderedFeatures(e.point, { layers: interactiveLayers });
+        if (!hits.length) return;
+        const top = hits[0];
+        const { buildings: bCol, roads: rCol, pipelines: pCol, permits: pmCol, onSelectEntity: select } = refs.current;
+
+        if (top.layer.id === 'anomalies-2d') {
+          const aid = String(top.properties?.anomaly_id);
+          const found = pCol?.anomalies.find((a) => a.anomaly_id === aid);
+          if (found) select({ kind: 'anomaly', data: found });
+        } else if (top.layer.id === 'pipelines-2d') {
+          const sid = String(top.properties?.segment_id);
+          const found = pCol?.features.find((f) => f.properties.segment_id === sid);
+          if (found) select({ kind: 'pipeline', data: found.properties });
+        } else if (top.layer.id === 'permits-2d') {
+          const pid = String(top.properties?.permit_id);
+          const found = pmCol?.features.find((f) => f.properties.permit_id === pid);
+          if (found) select({ kind: 'permit', data: found.properties });
+        } else if (top.layer.id === 'roads-2d') {
+          const eid = Number(top.properties?.edge_id);
+          const found = rCol?.features.find((f) => f.properties.edge_id === eid);
+          if (found) select({ kind: 'road', data: found.properties });
+        } else if (top.layer.id === 'buildings-2d') {
+          const fid = String(top.properties?.feature_id);
+          const found = bCol?.features.find((f) => f.properties.feature_id === fid);
+          if (found) select({ kind: 'building', data: found.properties });
+        }
+      });
+
+      for (const lyr of interactiveLayers) {
+        map.on('mouseenter', lyr, () => {
+          map.getCanvas().style.cursor = 'pointer';
+        });
+        map.on('mouseleave', lyr, () => {
+          map.getCanvas().style.cursor = '';
+        });
+      }
+
+      setLoaded(true);
+    });
+
+    mapRef.current = map;
+    return () => {
+      setLoaded(false);
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // Update GeoJSON sources cleanly whenever state updates
+  useEffect(() => {
+    if (!loaded || !mapRef.current) return;
+    const map = mapRef.current;
+
+    if (buildings) {
+      (map.getSource('buildings-src') as GeoJSONSource | undefined)?.setData(buildings);
+    }
+
+    if (roads) {
+      (map.getSource('roads-src') as GeoJSONSource | undefined)?.setData(roads);
+      const disabledSet = new Set(disabledEdgeIds);
+      const closedFc: FeatureCollection = {
+        type: 'FeatureCollection',
+        features: roads.features.filter((f) => disabledSet.has(f.properties.edge_id)),
+      };
+      (map.getSource('roads-closed-src') as GeoJSONSource | undefined)?.setData(closedFc);
+    }
+
+    if (permits && showPermits) {
+      (map.getSource('permits-src') as GeoJSONSource | undefined)?.setData(permits);
+    } else {
+      (map.getSource('permits-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (pipelines) {
+      const pipeFc: FeatureCollection = {
+        type: 'FeatureCollection',
+        features: pipelines.features.map((f) => ({
+          type: 'Feature',
+          geometry: f.geometry,
+          properties: {
+            ...f.properties,
+            is_selected: f.properties.segment_id === selectedSegmentId,
+          },
+        })),
+      };
+      (map.getSource('pipelines-src') as GeoJSONSource | undefined)?.setData(pipeFc);
+
+      const valvesFc: FeatureCollection = {
+        type: 'FeatureCollection',
+        features: pipelines.components.map((c) => ({
+          type: 'Feature',
+          geometry: c.geometry_4326,
+          properties: { component_id: c.component_id, label: c.label },
+        })),
+      };
+      (map.getSource('valves-src') as GeoJSONSource | undefined)?.setData(valvesFc);
+
+      const anomsFc: FeatureCollection = {
+        type: 'FeatureCollection',
+        features: pipelines.anomalies.map((a) => ({
+          type: 'Feature',
+          geometry: a.geometry_4326,
+          properties: {
+            anomaly_id: a.anomaly_id,
+            requires_integrity_dig: a.requires_integrity_dig,
+          },
+        })),
+      };
+      (map.getSource('anomalies-src') as GeoJSONSource | undefined)?.setData(anomsFc);
+
+      const activeSeg = pipelines.features.find((f) => f.properties.segment_id === selectedSegmentId);
+      if (activeSeg) {
+        (map.getSource('zones-pir') as GeoJSONSource | undefined)?.setData({
+          type: 'FeatureCollection',
+          features: [{ type: 'Feature', properties: {}, geometry: activeSeg.zones.pir_buffer_4326 }],
+        });
+        (map.getSource('zones-200m') as GeoJSONSource | undefined)?.setData({
+          type: 'FeatureCollection',
+          features: [{ type: 'Feature', properties: {}, geometry: activeSeg.zones.corridor_200m_4326 }],
+        });
+      } else {
+        (map.getSource('zones-pir') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+        (map.getSource('zones-200m') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      }
+    }
+  }, [loaded, buildings, roads, pipelines, permits, selectedSegmentId, disabledEdgeIds, showPermits]);
+
+  return (
+    <div className="viewport-card">
+      <div className="viewport-overlay-bar">
+        <span className="viewport-label">2D ENGINEERING PLAN · METRIC POSTGIS BUFFERS (EPSG:2952 &rarr; 4326)</span>
+        <button
+          type="button"
+          className="mini-btn"
+          onClick={() => mapRef.current?.flyTo({ center: [-79.3984, 43.7068], zoom: 14.4, duration: 800 })}
+        >
+          Recenter Plan
+        </button>
+      </div>
+      <div ref={containerRef} className="viewport-canvas" />
+      <div className="viewport-legend">
+        <span><i className="swatch swatch-corridor" /> 200m CSA Z662 Corridor</span>
+        <span><i className="swatch swatch-permit" /> 30m Critical Permit</span>
+        <span><i className="swatch swatch-valve" /> Isolation Valve</span>
+      </div>
+    </div>
+  );
+}

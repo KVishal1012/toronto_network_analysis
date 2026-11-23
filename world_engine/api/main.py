@@ -17,12 +17,16 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from world_engine.config import (
+    CSA_Z662_CORRIDOR_M,
     DEFAULT_SNAPSHOT_ID,
     DEFAULT_TENANT_ID,
     METRIC_SRID,
+    PERMIT_CRITICAL_RADIUS_M,
     TOOL_VERSION,
     WORLD_SOURCE_DIR,
+    YONGE_EGLINTON_PILOT,
 )
+from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
 from world_engine.core.network_ripple import (
     IntegrityDigRippleResult,
     RoadClosureRippleResult,
@@ -38,7 +42,8 @@ app = FastAPI(
     description=(
         "Deterministic 3D Surface + Subsurface Spatial World Engine for Toronto. "
         "Supports CSA Z662 / PIR pipeline integrity audits, active permit encroachment "
-        "screening, and coupled Integrity Dig road-closure ripple simulations."
+        "screening, coupled Integrity Dig road-closure ripple simulations, and SHA-256 "
+        "signed Evidence Brief exports."
     ),
 )
 
@@ -56,6 +61,15 @@ class IntegrityDigRequest(BaseModel):
     snapshot_id: str = DEFAULT_SNAPSHOT_ID
     tenant_id: str = DEFAULT_TENANT_ID
     persist: bool = True
+
+
+class EvidenceBriefRequest(BaseModel):
+    segment_id: str | None = None
+    anomaly_id: str | None = None
+    disabled_edge_ids: list[int] | None = None
+    snapshot_id: str = DEFAULT_SNAPSHOT_ID
+    tenant_id: str = DEFAULT_TENANT_ID
+    persist_scenarios: bool = False
 
 
 @app.get("/v1/health")
@@ -117,6 +131,16 @@ def study_area_summary(snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID)) -> dict[st
             pipe_cnt = cur.fetchone()["cnt"]
     return {
         "snapshot_id": snapshot_id,
+        "study_area": {
+            "id": YONGE_EGLINTON_PILOT.study_area_id,
+            "name": YONGE_EGLINTON_PILOT.name,
+            "bbox_4326": [
+                YONGE_EGLINTON_PILOT.west,
+                YONGE_EGLINTON_PILOT.south,
+                YONGE_EGLINTON_PILOT.east,
+                YONGE_EGLINTON_PILOT.north,
+            ],
+        },
         "counts": {
             "buildings_3d": b_cnt,
             "network_edges": e_cnt,
@@ -125,9 +149,218 @@ def study_area_summary(snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID)) -> dict[st
         },
         "attributions": [
             "Contains information licensed under the Open Government Licence – Toronto.",
+            "Toronto 3D Massing is provided by City Planning as an illustrative context model (not survey-grade).",
             "Synthetic subsurface pipeline corridors are demonstration fixtures only.",
         ],
         "qa_report": qa_report,
+    }
+
+
+@app.get("/v1/buildings")
+def list_buildings(
+    snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID),
+    segment_id: str | None = Query(None, description="Optional pipeline segment ID to flag PIR and 200m corridor exposure"),
+    tenant_id: str = Query(DEFAULT_TENANT_ID),
+    limit: int = Query(6500, ge=1, le=10000),
+) -> dict[str, Any]:
+    """Return bounded Yonge-Eglinton 3D building footprints with height and corridor exposure flags."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            if segment_id:
+                cur.execute(
+                    """
+                    SELECT
+                        b.feature_id,
+                        b.max_height_m,
+                        b.height_source,
+                        b.building_source,
+                        b.estimated_four_plus_storeys,
+                        b.height_confidence,
+                        ST_DWithin(b.footprint_2952, ST_Force2D(p.geom_3d_2952), p.pir_m) AS in_pir,
+                        ST_DWithin(b.footprint_2952, ST_Force2D(p.geom_3d_2952), %s) AS in_200m_corridor,
+                        ST_AsGeoJSON(ST_Transform(b.footprint_2952, 4326), 6)::json AS geometry_4326
+                    FROM buildings_3d b
+                    JOIN pipeline_segments p
+                      ON p.segment_id = %s AND p.snapshot_id = %s AND p.tenant_id = %s
+                    WHERE b.snapshot_id = %s
+                    ORDER BY b.feature_id
+                    LIMIT %s
+                    """,
+                    (CSA_Z662_CORRIDOR_M, segment_id, snapshot_id, tenant_id, snapshot_id, limit),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        b.feature_id,
+                        b.max_height_m,
+                        b.height_source,
+                        b.building_source,
+                        b.estimated_four_plus_storeys,
+                        b.height_confidence,
+                        FALSE AS in_pir,
+                        FALSE AS in_200m_corridor,
+                        ST_AsGeoJSON(ST_Transform(b.footprint_2952, 4326), 6)::json AS geometry_4326
+                    FROM buildings_3d b
+                    WHERE b.snapshot_id = %s
+                    ORDER BY b.feature_id
+                    LIMIT %s
+                    """,
+                    (snapshot_id, limit),
+                )
+            rows = cur.fetchall()
+
+    features = [
+        {
+            "type": "Feature",
+            "id": r["feature_id"],
+            "properties": {
+                "feature_id": r["feature_id"],
+                "max_height_m": r["max_height_m"],
+                "height_source": r["height_source"],
+                "building_source": r["building_source"],
+                "estimated_four_plus_storeys": r["estimated_four_plus_storeys"],
+                "height_confidence": r["height_confidence"],
+                "in_pir": bool(r["in_pir"]),
+                "in_200m_corridor": bool(r["in_200m_corridor"]),
+            },
+            "geometry": r["geometry_4326"],
+        }
+        for r in rows
+    ]
+    return {
+        "type": "FeatureCollection",
+        "snapshot_id": snapshot_id,
+        "segment_filter": segment_id,
+        "returned": len(features),
+        "features": features,
+    }
+
+
+@app.get("/v1/roads")
+def list_roads(snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID)) -> dict[str, Any]:
+    """Return routable Toronto Centreline edges in EPSG:4326 for 2D/3D selection and closure simulation."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    edge_id,
+                    source_centreline_id,
+                    street_name,
+                    road_class,
+                    source_node,
+                    target_node,
+                    ROUND(length_m::numeric, 2)::float AS length_m,
+                    pedestrian_allowed,
+                    vehicle_allowed,
+                    ST_AsGeoJSON(ST_Transform(geom_2952, 4326), 6)::json AS geometry_4326
+                FROM network_edges
+                WHERE snapshot_id = %s
+                ORDER BY edge_id
+                """,
+                (snapshot_id,),
+            )
+            rows = cur.fetchall()
+
+    return {
+        "type": "FeatureCollection",
+        "snapshot_id": snapshot_id,
+        "returned": len(rows),
+        "features": [
+            {
+                "type": "Feature",
+                "id": r["edge_id"],
+                "properties": {k: v for k, v in r.items() if k != "geometry_4326"},
+                "geometry": r["geometry_4326"],
+            }
+            for r in rows
+        ],
+    }
+
+
+@app.get("/v1/permits")
+def list_permits(
+    snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID),
+    segment_id: str | None = Query(None),
+    tenant_id: str = Query(DEFAULT_TENANT_ID),
+    ground_disturbance_only: bool = Query(False),
+    limit: int = Query(1500, ge=1, le=5000),
+) -> dict[str, Any]:
+    """Return Active Building Permits in EPSG:4326, optionally annotated with distance to a pipeline segment."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            if segment_id:
+                cur.execute(
+                    """
+                    SELECT
+                        bp.permit_id,
+                        bp.permit_num,
+                        bp.permit_type,
+                        bp.work_type,
+                        bp.status,
+                        bp.issued_date::text AS issued_date,
+                        bp.address,
+                        bp.ground_disturbance_flag,
+                        ROUND(ST_Distance(bp.geom_2952, ST_Force2D(p.geom_3d_2952))::numeric, 2)::float AS distance_to_segment_m,
+                        ST_DWithin(bp.geom_2952, ST_Force2D(p.geom_3d_2952), %s) AS within_30m_critical,
+                        ST_AsGeoJSON(ST_Transform(bp.geom_2952, 4326), 6)::json AS geometry_4326
+                    FROM building_permits bp
+                    JOIN pipeline_segments p
+                      ON p.segment_id = %s AND p.snapshot_id = %s AND p.tenant_id = %s
+                    WHERE bp.snapshot_id = %s
+                      AND (NOT %s OR bp.ground_disturbance_flag = TRUE)
+                    ORDER BY distance_to_segment_m ASC, bp.permit_id ASC
+                    LIMIT %s
+                    """,
+                    (
+                        PERMIT_CRITICAL_RADIUS_M,
+                        segment_id,
+                        snapshot_id,
+                        tenant_id,
+                        snapshot_id,
+                        ground_disturbance_only,
+                        limit,
+                    ),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        bp.permit_id,
+                        bp.permit_num,
+                        bp.permit_type,
+                        bp.work_type,
+                        bp.status,
+                        bp.issued_date::text AS issued_date,
+                        bp.address,
+                        bp.ground_disturbance_flag,
+                        NULL::float AS distance_to_segment_m,
+                        FALSE AS within_30m_critical,
+                        ST_AsGeoJSON(ST_Transform(bp.geom_2952, 4326), 6)::json AS geometry_4326
+                    FROM building_permits bp
+                    WHERE bp.snapshot_id = %s
+                      AND (NOT %s OR bp.ground_disturbance_flag = TRUE)
+                    ORDER BY bp.ground_disturbance_flag DESC, bp.permit_id ASC
+                    LIMIT %s
+                    """,
+                    (snapshot_id, ground_disturbance_only, limit),
+                )
+            rows = cur.fetchall()
+
+    return {
+        "type": "FeatureCollection",
+        "snapshot_id": snapshot_id,
+        "returned": len(rows),
+        "features": [
+            {
+                "type": "Feature",
+                "id": r["permit_id"],
+                "properties": {k: v for k, v in r.items() if k != "geometry_4326"},
+                "geometry": r["geometry_4326"],
+            }
+            for r in rows
+        ],
     }
 
 
@@ -144,12 +377,14 @@ def list_pipelines(
                        product_type, nominal_diameter_mm, maop_kpa,
                        ROUND(pir_m::numeric, 2)::float AS pir_m,
                        mean_depth_of_cover_m, coupled_surface_edge_id, reported_class_location,
-                       ST_AsGeoJSON(ST_Transform(ST_Force2D(geom_3d_2952), 4326))::json AS geometry_4326
+                       ST_AsGeoJSON(ST_Transform(ST_Force2D(geom_3d_2952), 4326), 6)::json AS geometry_4326,
+                       ST_AsGeoJSON(ST_Transform(ST_Buffer(ST_Force2D(geom_3d_2952), pir_m), 4326), 6)::json AS pir_buffer_4326,
+                       ST_AsGeoJSON(ST_Transform(ST_Buffer(ST_Force2D(geom_3d_2952), %s), 4326), 6)::json AS corridor_200m_4326
                 FROM pipeline_segments
                 WHERE snapshot_id = %s AND tenant_id = %s
                 ORDER BY segment_id
                 """,
-                (snapshot_id, tenant_id),
+                (CSA_Z662_CORRIDOR_M, snapshot_id, tenant_id),
             )
             rows = cur.fetchall()
             cur.execute(
@@ -157,7 +392,7 @@ def list_pipelines(
                 SELECT anomaly_id, segment_id, data_classification, anomaly_type,
                        measure_m, depth_pct, length_mm, estimated_repair_factor,
                        requires_integrity_dig, inspection_date::text,
-                       ST_AsGeoJSON(ST_Transform(ST_Force2D(geom_2952), 4326))::json AS geometry_4326
+                       ST_AsGeoJSON(ST_Transform(ST_Force2D(geom_2952), 4326), 6)::json AS geometry_4326
                 FROM integrity_anomalies
                 WHERE snapshot_id = %s AND tenant_id = %s
                 ORDER BY anomaly_id
@@ -165,13 +400,33 @@ def list_pipelines(
                 (snapshot_id, tenant_id),
             )
             anomalies = cur.fetchall()
+            cur.execute(
+                """
+                SELECT component_id, segment_id, component_type, label,
+                       measure_m, operational_status,
+                       ST_AsGeoJSON(ST_Transform(ST_Force2D(geom_2952), 4326), 6)::json AS geometry_4326
+                FROM pipeline_components
+                WHERE snapshot_id = %s AND tenant_id = %s
+                ORDER BY component_id
+                """,
+                (snapshot_id, tenant_id),
+            )
+            components = cur.fetchall()
 
     features = [
         {
             "type": "Feature",
             "id": r["segment_id"],
-            "properties": {k: v for k, v in r.items() if k != "geometry_4326"},
+            "properties": {
+                k: v
+                for k, v in r.items()
+                if k not in ("geometry_4326", "pir_buffer_4326", "corridor_200m_4326")
+            },
             "geometry": r["geometry_4326"],
+            "zones": {
+                "pir_buffer_4326": r["pir_buffer_4326"],
+                "corridor_200m_4326": r["corridor_200m_4326"],
+            },
         }
         for r in rows
     ]
@@ -181,6 +436,7 @@ def list_pipelines(
         "tenant_id": tenant_id,
         "features": features,
         "anomalies": anomalies,
+        "components": components,
     }
 
 
@@ -218,6 +474,23 @@ def run_integrity_dig_scenario(req: IntegrityDigRequest) -> IntegrityDigRippleRe
             snapshot_id=req.snapshot_id,
             tenant_id=req.tenant_id,
             persist=req.persist,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/brief/export", response_model=EvidenceBriefResponse)
+def export_evidence_brief(req: EvidenceBriefRequest) -> EvidenceBriefResponse:
+    try:
+        return generate_evidence_brief(
+            segment_id=req.segment_id,
+            anomaly_id=req.anomaly_id,
+            disabled_edge_ids=req.disabled_edge_ids,
+            snapshot_id=req.snapshot_id,
+            tenant_id=req.tenant_id,
+            persist_scenarios=req.persist_scenarios,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

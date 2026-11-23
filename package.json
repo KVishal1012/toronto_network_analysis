@@ -33,7 +33,11 @@
     "build:energy": ".venv/bin/python scripts/build_energy.py",
     "test:energy": ".venv/bin/python -m unittest tests.test_energy && node --experimental-strip-types --test tests/energy-links.test.mjs tests/energy-provider.test.mjs",
     "dev:sandbox": "vite --config vite.sandbox.config.ts --open /sandbox.html",
-    "build:sandbox": "tsc -b && vite build --config vite.sandbox.config.ts"
+    "build:sandbox": "tsc -b && vite build --config vite.sandbox.config.ts",
+    "dev:world": "node scripts/prepare-cesium.mjs && vite --config vite.world.config.ts --open /world.html",
+    "build:world": "node scripts/prepare-cesium.mjs && tsc -b && vite build --config vite.world.config.ts",
+    "start:world": "sh scripts/start_world.sh",
+    "test:world": ".venv-world/bin/python -m pytest tests/world_engine -v"
   },
   "dependencies": {
     "cesium": "1.145.0",
