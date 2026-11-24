@@ -44,8 +44,8 @@ case "$cmd" in
         if ! "$PG_BIN/psql" -h 127.0.0.1 -p "$PGPORT" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$PGDB'" | grep -q 1; then
             "$PG_BIN/createdb" -h 127.0.0.1 -p "$PGPORT" "$PGDB"
         fi
-        "$PG_BIN/psql" -h 127.0.0.1 -p "$PGPORT" -d "$PGDB" -v ON_ERROR_STOP=1 -f "$ROOT_DIR/docs/toronto-3d-intelligence/SCHEMA.sql"
-        "$PG_BIN/psql" -h 127.0.0.1 -p "$PGPORT" -d "$PGDB" -c "SELECT version(); SELECT PostGIS_Full_Version();"
+        PGOPTIONS='-c client_min_messages=warning' "$PG_BIN/psql" -X -P pager=off -q -h 127.0.0.1 -p "$PGPORT" -d "$PGDB" -v ON_ERROR_STOP=1 -f "$ROOT_DIR/docs/toronto-3d-intelligence/SCHEMA.sql"
+        "$PG_BIN/psql" -X -P pager=off -tA -h 127.0.0.1 -p "$PGPORT" -d "$PGDB" -c "SELECT 'PostGIS ready: ' || PostGIS_Version();"
         ;;
     stop)
         if "$PG_BIN/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
