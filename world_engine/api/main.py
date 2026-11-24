@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from world_engine.config import (
@@ -26,6 +26,12 @@ from world_engine.config import (
     WORLD_SOURCE_DIR,
     YONGE_EGLINTON_PILOT,
 )
+from world_engine.core.byon_upload import (
+    ByonUploadResult,
+    TenantSummaryItem,
+    ingest_byon_upload,
+    list_available_tenants,
+)
 from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
 from world_engine.core.network_ripple import (
     IntegrityDigRippleResult,
@@ -34,6 +40,12 @@ from world_engine.core.network_ripple import (
     simulate_road_closure,
 )
 from world_engine.core.pipeline_audit import CorridorAuditResult, audit_corridor_class_location
+from world_engine.core.rewind_replay import (
+    HISTORICAL_2018_SNAPSHOT_ID,
+    RewindDiffResponse,
+    compare_corridor_snapshots,
+)
+from world_engine.core.what_if_massing import ProposedMassingResult, simulate_proposed_massing
 from world_engine.db import get_connection
 
 app = FastAPI(
@@ -41,8 +53,9 @@ app = FastAPI(
     version=TOOL_VERSION,
     description=(
         "Deterministic 3D Surface + Subsurface Spatial World Engine for Toronto. "
-        "Supports CSA Z662 / PIR pipeline integrity audits, active permit encroachment "
-        "screening, coupled Integrity Dig road-closure ripple simulations, and SHA-256 "
+        "Supports CSA Z662 / PIR pipeline integrity audits, Rewind & Replay temporal "
+        "encroachment diffs, Enterprise BYON GeoJSON/Shapefile tenant uploads, 3D What-If "
+        "proposed massing simulations, coupled Integrity Dig ripples, and SHA-256 "
         "signed Evidence Brief exports."
     ),
 )
@@ -58,6 +71,20 @@ class RoadClosureRequest(BaseModel):
 
 class IntegrityDigRequest(BaseModel):
     anomaly_id: str
+    snapshot_id: str = DEFAULT_SNAPSHOT_ID
+    tenant_id: str = DEFAULT_TENANT_ID
+    persist: bool = True
+
+
+class ProposedMassingRequest(BaseModel):
+    lon: float
+    lat: float
+    width_m: float = 38.0
+    depth_m: float = 28.0
+    height_m: float = 115.0
+    rotation_deg: float = 16.0
+    label: str = "Hypothetical 35-Storey Transit Tower"
+    segment_id: str
     snapshot_id: str = DEFAULT_SNAPSHOT_ID
     tenant_id: str = DEFAULT_TENANT_ID
     persist: bool = True
@@ -115,22 +142,55 @@ def list_snapshots() -> dict[str, Any]:
     return {"snapshots": snaps, "datasets": datasets}
 
 
+@app.get("/v1/tenants", response_model=list[TenantSummaryItem])
+def get_tenants(snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID)) -> list[TenantSummaryItem]:
+    return list_available_tenants(snapshot_id=snapshot_id)
+
+
+@app.post("/v1/byon/upload", response_model=ByonUploadResult)
+async def upload_byon_network(
+    request: Request,
+    tenant_id: str = Query(..., description="Isolated enterprise tenant identifier (e.g. utility_alpha)"),
+    filename: str = Query("corridor.geojson", description="Uploaded file name (.geojson, .json, or .zip shapefile)"),
+    snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID),
+) -> ByonUploadResult:
+    raw_bytes = await request.body()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Empty upload body.")
+    try:
+        return ingest_byon_upload(
+            tenant_id=tenant_id,
+            filename=filename,
+            raw_bytes=raw_bytes,
+            snapshot_id=snapshot_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/v1/study-area/summary")
-def study_area_summary(snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID)) -> dict[str, Any]:
+def study_area_summary(
+    snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID),
+    tenant_id: str = Query(DEFAULT_TENANT_ID),
+) -> dict[str, Any]:
     qa_path = WORLD_SOURCE_DIR / "qa-report.json"
     qa_report = json.loads(qa_path.read_text(encoding="utf-8")) if qa_path.exists() else None
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*)::int AS cnt FROM buildings_3d WHERE snapshot_id = %s", (snapshot_id,))
             b_cnt = cur.fetchone()["cnt"]
-            cur.execute("SELECT COUNT(*)::int AS cnt FROM network_edges WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("SELECT COUNT(*)::int AS cnt FROM network_edges WHERE snapshot_id = %s", (DEFAULT_SNAPSHOT_ID,))
             e_cnt = cur.fetchone()["cnt"]
-            cur.execute("SELECT COUNT(*)::int AS cnt FROM building_permits WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("SELECT COUNT(*)::int AS cnt FROM building_permits WHERE snapshot_id = %s", (DEFAULT_SNAPSHOT_ID,))
             p_cnt = cur.fetchone()["cnt"]
-            cur.execute("SELECT COUNT(*)::int AS cnt FROM pipeline_segments WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute(
+                "SELECT COUNT(*)::int AS cnt FROM pipeline_segments WHERE snapshot_id = %s AND tenant_id = %s",
+                (DEFAULT_SNAPSHOT_ID, tenant_id),
+            )
             pipe_cnt = cur.fetchone()["cnt"]
     return {
         "snapshot_id": snapshot_id,
+        "tenant_id": tenant_id,
         "study_area": {
             "id": YONGE_EGLINTON_PILOT.study_area_id,
             "name": YONGE_EGLINTON_PILOT.name,
@@ -150,7 +210,7 @@ def study_area_summary(snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID)) -> dict[st
         "attributions": [
             "Contains information licensed under the Open Government Licence – Toronto.",
             "Toronto 3D Massing is provided by City Planning as an illustrative context model (not survey-grade).",
-            "Synthetic subsurface pipeline corridors are demonstration fixtures only.",
+            "Synthetic subsurface pipeline corridors are demonstration fixtures; Enterprise BYON layers are tenant-isolated.",
         ],
         "qa_report": qa_report,
     }
@@ -160,10 +220,11 @@ def study_area_summary(snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID)) -> dict[st
 def list_buildings(
     snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID),
     segment_id: str | None = Query(None, description="Optional pipeline segment ID to flag PIR and 200m corridor exposure"),
+    pipeline_snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID, description="Snapshot holding the pipeline geometry"),
     tenant_id: str = Query(DEFAULT_TENANT_ID),
     limit: int = Query(6500, ge=1, le=10000),
 ) -> dict[str, Any]:
-    """Return bounded Yonge-Eglinton 3D building footprints with height and corridor exposure flags."""
+    """Return bounded Yonge-Eglinton 3D building footprints for any historical or current snapshot."""
     with get_connection() as conn:
         with conn.cursor() as cur:
             if segment_id:
@@ -186,7 +247,7 @@ def list_buildings(
                     ORDER BY b.feature_id
                     LIMIT %s
                     """,
-                    (CSA_Z662_CORRIDOR_M, segment_id, snapshot_id, tenant_id, snapshot_id, limit),
+                    (CSA_Z662_CORRIDOR_M, segment_id, pipeline_snapshot_id, tenant_id, snapshot_id, limit),
                 )
             else:
                 cur.execute(
@@ -239,7 +300,6 @@ def list_buildings(
 
 @app.get("/v1/roads")
 def list_roads(snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID)) -> dict[str, Any]:
-    """Return routable Toronto Centreline edges in EPSG:4326 for 2D/3D selection and closure simulation."""
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -287,7 +347,6 @@ def list_permits(
     ground_disturbance_only: bool = Query(False),
     limit: int = Query(1500, ge=1, le=5000),
 ) -> dict[str, Any]:
-    """Return Active Building Permits in EPSG:4326, optionally annotated with distance to a pipeline segment."""
     with get_connection() as conn:
         with conn.cursor() as cur:
             if segment_id:
@@ -450,6 +509,46 @@ def get_pipeline_audit(
         return audit_corridor_class_location(segment_id, snapshot_id=snapshot_id, tenant_id=tenant_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/v1/rewind/diff", response_model=RewindDiffResponse)
+def get_rewind_diff(
+    segment_id: str = Query(...),
+    from_snapshot_id: str = Query(HISTORICAL_2018_SNAPSHOT_ID),
+    to_snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID),
+    tenant_id: str = Query(DEFAULT_TENANT_ID),
+) -> RewindDiffResponse:
+    try:
+        return compare_corridor_snapshots(
+            segment_id=segment_id,
+            from_snapshot_id=from_snapshot_id,
+            to_snapshot_id=to_snapshot_id,
+            tenant_id=tenant_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/v1/scenarios/proposed-massing", response_model=ProposedMassingResult)
+def run_proposed_massing_scenario(req: ProposedMassingRequest) -> ProposedMassingResult:
+    try:
+        return simulate_proposed_massing(
+            lon=req.lon,
+            lat=req.lat,
+            width_m=req.width_m,
+            depth_m=req.depth_m,
+            height_m=req.height_m,
+            rotation_deg=req.rotation_deg,
+            label=req.label,
+            segment_id=req.segment_id,
+            snapshot_id=req.snapshot_id,
+            tenant_id=req.tenant_id,
+            persist=req.persist,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/v1/scenarios/road-closure", response_model=RoadClosureRippleResult)

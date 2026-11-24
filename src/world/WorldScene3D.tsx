@@ -1,6 +1,7 @@
 /**
  * Proprietary Commercial 3D Viewport — Toronto Urban & Subsurface Intelligence
- * Batched 60 FPS CesiumJS 3D Massing + Metric PIR/Corridor Zones + Subsurface X-Ray Mode.
+ * Batched 60 FPS CesiumJS 3D Massing + Rewind & Replay Diffs + 3D What-If Hypothetical
+ * Tower Extrusion + Metric PIR/Corridor Zones + Subsurface X-Ray Mode.
  *
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
@@ -12,6 +13,8 @@ import type {
   BuildingsCollection,
   PermitsCollection,
   PipelinesPayload,
+  ProposedMassingResult,
+  RewindDiffResponse,
   RoadsCollection,
   SelectedEntity,
 } from './types';
@@ -21,12 +24,16 @@ interface WorldScene3DProps {
   roads: RoadsCollection | null;
   pipelines: PipelinesPayload | null;
   permits: PermitsCollection | null;
+  rewindDiff: RewindDiffResponse | null;
+  proposedMassing: ProposedMassingResult | null;
+  placementMode: boolean;
   selectedSegmentId: string | null;
   disabledEdgeIds: number[];
   subsurfaceXray: boolean;
   showPermits: boolean;
   selectedEntity: SelectedEntity | null;
   onSelectEntity: (entity: SelectedEntity) => void;
+  onPickCoordinate: (lon: number, lat: number) => void;
 }
 
 const HOME_CAMERA = {
@@ -52,12 +59,16 @@ export function WorldScene3D({
   roads,
   pipelines,
   permits,
+  rewindDiff,
+  proposedMassing,
+  placementMode,
   selectedSegmentId,
   disabledEdgeIds,
   subsurfaceXray,
   showPermits,
   selectedEntity,
   onSelectEntity,
+  onPickCoordinate,
 }: WorldScene3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
@@ -65,8 +76,24 @@ export function WorldScene3D({
   const overlayRef = useRef<CustomDataSource | null>(null);
   const [ready, setReady] = useState(false);
 
-  const dataRefs = useRef({ buildings, roads, pipelines, permits, onSelectEntity });
-  dataRefs.current = { buildings, roads, pipelines, permits, onSelectEntity };
+  const dataRefs = useRef({
+    buildings,
+    roads,
+    pipelines,
+    permits,
+    placementMode,
+    onSelectEntity,
+    onPickCoordinate,
+  });
+  dataRefs.current = {
+    buildings,
+    roads,
+    pipelines,
+    permits,
+    placementMode,
+    onSelectEntity,
+    onPickCoordinate,
+  };
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -113,12 +140,34 @@ export function WorldScene3D({
       overlayRef.current = ds;
 
       viewer.screenSpaceEventHandler.setInputAction((movement: { position: import('cesium').Cartesian2 }) => {
+        const {
+          buildings: bCol,
+          roads: rCol,
+          pipelines: pCol,
+          permits: pmCol,
+          placementMode: isPlacing,
+          onSelectEntity: select,
+          onPickCoordinate: pickCoord,
+        } = dataRefs.current;
+
+        if (isPlacing) {
+          const ray = viewer.camera.getPickRay(movement.position);
+          if (ray) {
+            const cartesian = viewer.scene.globe.pick(ray, viewer.scene);
+            if (cartesian) {
+              const carto = C.Cartographic.fromCartesian(cartesian);
+              pickCoord(
+                Number(C.Math.toDegrees(carto.longitude).toFixed(6)),
+                Number(C.Math.toDegrees(carto.latitude).toFixed(6))
+              );
+              return;
+            }
+          }
+        }
+
         const picked = viewer.scene.pick(movement.position);
         if (!picked || !picked.id) return;
-        const { buildings: bCol, roads: rCol, pipelines: pCol, permits: pmCol, onSelectEntity: select } =
-          dataRefs.current;
 
-        // Batched building primitive pick
         if (typeof picked.id === 'string' && picked.id.startsWith('bldg-pick:')) {
           const fid = picked.id.slice('bldg-pick:'.length);
           const found = bCol?.features.find((f) => f.properties.feature_id === fid);
@@ -126,7 +175,6 @@ export function WorldScene3D({
           return;
         }
 
-        // CustomDataSource entity pick
         const entId = typeof picked.id?.id === 'string' ? (picked.id.id as string) : '';
         if (entId.startsWith('pipe:')) {
           const sid = entId.slice('pipe:'.length);
@@ -164,7 +212,7 @@ export function WorldScene3D({
     };
   }, []);
 
-  // Rebuild batched 3D buildings primitive when buildings, xray mode, or selection changes
+  // Rebuild batched 3D buildings primitive when buildings, rewindDiff, xray mode, or selection changes
   useEffect(() => {
     if (!ready || !viewerRef.current || !buildings) return;
     let cancelled = false;
@@ -182,6 +230,7 @@ export function WorldScene3D({
       viewer.scene.globe.baseColor = C.Color.fromCssColorString(subsurfaceXray ? '#070f1e' : '#0c1526');
 
       const selectedBldgId = selectedEntity?.kind === 'building' ? selectedEntity.data.feature_id : null;
+      const changedIds = new Set(rewindDiff?.changed_features_4326.map((f) => f.properties.feature_id) ?? []);
       const alphaScale = subsurfaceXray ? 0.34 : 1.0;
       const instances: import('cesium').GeometryInstance[] = [];
 
@@ -193,6 +242,8 @@ export function WorldScene3D({
         let color: import('cesium').Color;
         if (p.feature_id === selectedBldgId) {
           color = C.Color.fromCssColorString('#22d3ee').withAlpha(0.96);
+        } else if (changedIds.has(p.feature_id)) {
+          color = C.Color.fromCssColorString('#10b981').withAlpha(subsurfaceXray ? 0.78 : 0.94);
         } else if (p.in_pir) {
           color = C.Color.fromCssColorString('#ef4444').withAlpha(subsurfaceXray ? 0.68 : 0.88);
         } else if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
@@ -205,15 +256,15 @@ export function WorldScene3D({
           color = C.Color.fromCssColorString('#334155').withAlpha(0.42 * alphaScale);
         }
 
-        rings.forEach((ring, idx) => {
-          if (ring.length < 4) return;
+        for (const ring of rings) {
+          if (ring.length < 4) continue;
           const flat: number[] = [];
           for (const pt of ring) {
             flat.push(pt[0], pt[1]);
           }
           instances.push(
             new C.GeometryInstance({
-              id: idx === 0 ? `bldg-pick:${p.feature_id}` : `bldg-pick:${p.feature_id}`,
+              id: `bldg-pick:${p.feature_id}`,
               geometry: new C.PolygonGeometry({
                 polygonHierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat)),
                 height: 0,
@@ -225,7 +276,7 @@ export function WorldScene3D({
               },
             })
           );
-        });
+        }
       }
 
       if (instances.length > 0 && !viewer.isDestroyed()) {
@@ -246,9 +297,9 @@ export function WorldScene3D({
     return () => {
       cancelled = true;
     };
-  }, [ready, buildings, subsurfaceXray, selectedEntity]);
+  }, [ready, buildings, rewindDiff, subsurfaceXray, selectedEntity]);
 
-  // Render roads, PIR/corridor buffers, pipelines, valves, anomalies, and critical permits
+  // Render roads, PIR/corridor buffers, pipelines, valves, anomalies, permits, and HYPOTHETICAL 3D tower
   useEffect(() => {
     if (!ready || !viewerRef.current || !overlayRef.current) return;
     let cancelled = false;
@@ -262,15 +313,13 @@ export function WorldScene3D({
       ds.entities.removeAll();
       const disabledSet = new Set(disabledEdgeIds);
 
-      // 1. Metric 200m Corridor & PIR Buffer Zones for Selected Segment
+      // 1. Metric 200m Corridor & PIR Buffer Zones
       const activeSeg = pipelines?.features.find((f) => f.properties.segment_id === selectedSegmentId);
       if (activeSeg) {
-        const corridorRings = extractRings(activeSeg.zones.corridor_200m_4326);
-        for (const ring of corridorRings) {
-          const flat = ring.flatMap((pt) => [pt[0], pt[1]]);
+        for (const ring of extractRings(activeSeg.zones.corridor_200m_4326)) {
           ds.entities.add({
             polygon: {
-              hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat)),
+              hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(ring.flatMap((pt) => [pt[0], pt[1]]))),
               height: 0.4,
               material: C.Color.fromCssColorString('#f59e0b').withAlpha(0.08),
               outline: true,
@@ -278,13 +327,10 @@ export function WorldScene3D({
             },
           });
         }
-
-        const pirRings = extractRings(activeSeg.zones.pir_buffer_4326);
-        for (const ring of pirRings) {
-          const flat = ring.flatMap((pt) => [pt[0], pt[1]]);
+        for (const ring of extractRings(activeSeg.zones.pir_buffer_4326)) {
           ds.entities.add({
             polygon: {
-              hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat)),
+              hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(ring.flatMap((pt) => [pt[0], pt[1]]))),
               height: 0.8,
               material: C.Color.fromCssColorString('#ef4444').withAlpha(0.18),
               outline: true,
@@ -294,43 +340,30 @@ export function WorldScene3D({
         }
       }
 
-      // 2. Surface Road Network (highlight disabled / excavated roads prominently)
+      // 2. Surface Road Network
       if (roads) {
         for (const road of roads.features) {
           const eid = road.properties.edge_id;
           const isClosed = disabledSet.has(eid);
           const isSelectedRoad = selectedEntity?.kind === 'road' && selectedEntity.data.edge_id === eid;
-          if (!isClosed && !isSelectedRoad && !subsurfaceXray) {
-            // Keep major streets subtly visible without cluttering 3D
-            const flat = road.geometry.coordinates.flatMap((c) => [c[0], c[1], 0.6]);
-            ds.entities.add({
-              id: `road:${eid}`,
-              polyline: {
-                positions: C.Cartesian3.fromDegreesArrayHeights(flat),
-                width: 1.5,
-                material: C.Color.fromCssColorString('#475569').withAlpha(0.48),
-              },
-            });
-          } else {
-            const z = isClosed ? 3.0 : 1.5;
-            const flat = road.geometry.coordinates.flatMap((c) => [c[0], c[1], z]);
-            ds.entities.add({
-              id: `road:${eid}`,
-              polyline: {
-                positions: C.Cartesian3.fromDegreesArrayHeights(flat),
-                width: isClosed ? 9 : isSelectedRoad ? 6 : 2,
-                material: isClosed
-                  ? C.Color.fromCssColorString('#ec4899')
-                  : isSelectedRoad
-                    ? C.Color.fromCssColorString('#22d3ee')
-                    : C.Color.fromCssColorString('#64748b').withAlpha(0.55),
-              },
-            });
-          }
+          const z = isClosed ? 3.0 : 0.8;
+          const flat = road.geometry.coordinates.flatMap((c) => [c[0], c[1], z]);
+          ds.entities.add({
+            id: `road:${eid}`,
+            polyline: {
+              positions: C.Cartesian3.fromDegreesArrayHeights(flat),
+              width: isClosed ? 9 : isSelectedRoad ? 6 : 1.5,
+              material: isClosed
+                ? C.Color.fromCssColorString('#ec4899')
+                : isSelectedRoad
+                  ? C.Color.fromCssColorString('#22d3ee')
+                  : C.Color.fromCssColorString('#475569').withAlpha(0.48),
+            },
+          });
         }
       }
 
-      // 3. Subsurface Pipeline Segments, Isolation Valves & ILI Anomalies
+      // 3. Subsurface Pipeline Segments, Valves & Anomalies
       if (pipelines) {
         const pipeZ = subsurfaceXray ? 6.0 : 2.2;
         for (const seg of pipelines.features) {
@@ -365,7 +398,6 @@ export function WorldScene3D({
         for (const anom of pipelines.anomalies) {
           const [lon, lat] = anom.geometry_4326.coordinates;
           const isCrit = anom.requires_integrity_dig;
-          // Vertical callout stem so subsurface anomaly is clearly locatable among 30-storey towers
           ds.entities.add({
             polyline: {
               positions: C.Cartesian3.fromDegreesArrayHeights([lon, lat, 0, lon, lat, 32]),
@@ -395,7 +427,7 @@ export function WorldScene3D({
         }
       }
 
-      // 4. Critical Active Ground-Disturbance Permits (within 200m when enabled)
+      // 4. Active Ground-Disturbance Permits
       if (showPermits && permits) {
         for (const perm of permits.features.slice(0, 250)) {
           const [lon, lat] = perm.geometry.coordinates;
@@ -414,13 +446,55 @@ export function WorldScene3D({
         }
       }
 
+      // 5. 3D What-If HYPOTHETICAL Proposed Massing Volume
+      if (proposedMassing) {
+        const ring = proposedMassing.proposed_feature_4326.geometry.coordinates[0];
+        const flat = ring.flatMap((pt) => [pt[0], pt[1]]);
+        ds.entities.add({
+          polygon: {
+            hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat)),
+            height: 0,
+            extrudedHeight: proposedMassing.height_m,
+            material: C.Color.fromCssColorString('#a855f7').withAlpha(0.84),
+            outline: true,
+            outlineColor: C.Color.WHITE,
+          },
+        });
+        ds.entities.add({
+          position: C.Cartesian3.fromDegrees(
+            proposedMassing.lon,
+            proposedMassing.lat,
+            proposedMassing.height_m + 14
+          ),
+          label: {
+            text: `HYPOTHETICAL · ${proposedMassing.height_m}m`,
+            font: '700 12px ui-monospace, SFMono-Regular, Menlo, monospace',
+            fillColor: C.Color.fromCssColorString('#f3e8ff'),
+            outlineColor: C.Color.BLACK,
+            outlineWidth: 3,
+            style: C.LabelStyle.FILL_AND_OUTLINE,
+          },
+        });
+      }
+
       viewer.scene.requestRender();
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [ready, roads, pipelines, permits, selectedSegmentId, disabledEdgeIds, subsurfaceXray, showPermits, selectedEntity]);
+  }, [
+    ready,
+    roads,
+    pipelines,
+    permits,
+    proposedMassing,
+    selectedSegmentId,
+    disabledEdgeIds,
+    subsurfaceXray,
+    showPermits,
+    selectedEntity,
+  ]);
 
   async function resetCamera() {
     if (!viewerRef.current) return;
@@ -453,7 +527,11 @@ export function WorldScene3D({
   return (
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
-        <span className="viewport-label">3D WORLD SCENE · CESIUMJS (EXTRUDED MASSING + SUBSURFACE)</span>
+        <span className="viewport-label">
+          {placementMode
+            ? 'CLICK ANY SITE IN 3D OR 2D TO PLACE HYPOTHETICAL TOWER'
+            : '3D WORLD SCENE · CESIUMJS (EXTRUDED MASSING + SUBSURFACE)'}
+        </span>
         <div className="viewport-btn-group">
           <button type="button" className="mini-btn" onClick={() => void focusIntersection()}>
             Focus Yonge &amp; Eglinton
@@ -463,12 +541,12 @@ export function WorldScene3D({
           </button>
         </div>
       </div>
-      <div ref={containerRef} className="viewport-canvas" />
+      <div ref={containerRef} className={placementMode ? 'viewport-canvas placing-cursor' : 'viewport-canvas'} />
       <div className="viewport-legend">
-        <span><i className="swatch swatch-pir" /> PIR Hazard Exposure</span>
-        <span><i className="swatch swatch-class4" /> 200m Class 4 (&ge;12m)</span>
-        <span><i className="swatch swatch-pipe" /> Synthetic Gas Main</span>
-        <span><i className="swatch swatch-closed" /> Closed / Dig Street</span>
+        <span><i className="swatch swatch-pir" /> PIR Hazard</span>
+        <span><i className="swatch swatch-class4" /> 200m Class 4</span>
+        <span><i className="swatch swatch-added" /> Post-2018 Growth</span>
+        <span><i className="swatch swatch-hypo" /> Hypothetical Tower</span>
       </div>
     </div>
   );

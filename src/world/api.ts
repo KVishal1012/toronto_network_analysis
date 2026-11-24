@@ -4,14 +4,18 @@
  */
 import type {
   BuildingsCollection,
+  ByonUploadResult,
   CorridorAuditResult,
   EvidenceBriefResponse,
   IntegrityDigRippleResult,
   PermitsCollection,
   PipelinesPayload,
+  ProposedMassingResult,
+  RewindDiffResponse,
   RoadClosureRippleResult,
   RoadsCollection,
   StudyAreaSummary,
+  TenantSummaryItem,
 } from './types';
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -24,19 +28,37 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const worldApi = {
-  getSummary: () => fetchJson<StudyAreaSummary>('/v1/study-area/summary'),
+  getSummary: (snapshotId: string, tenantId: string) =>
+    fetchJson<StudyAreaSummary>(
+      `/v1/study-area/summary?snapshot_id=${encodeURIComponent(snapshotId)}&tenant_id=${encodeURIComponent(tenantId)}`
+    ),
 
-  getPipelines: () => fetchJson<PipelinesPayload>('/v1/pipelines'),
+  getTenants: () => fetchJson<TenantSummaryItem[]>('/v1/tenants'),
 
-  getBuildings: (segmentId?: string | null) => {
-    const q = segmentId ? `?segment_id=${encodeURIComponent(segmentId)}` : '';
-    return fetchJson<BuildingsCollection>(`/v1/buildings${q}`);
+  uploadByonNetwork: (tenantId: string, filename: string, body: Blob | ArrayBuffer | string) =>
+    fetchJson<ByonUploadResult>(
+      `/v1/byon/upload?tenant_id=${encodeURIComponent(tenantId)}&filename=${encodeURIComponent(filename)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body,
+      }
+    ),
+
+  getPipelines: (tenantId: string) =>
+    fetchJson<PipelinesPayload>(`/v1/pipelines?tenant_id=${encodeURIComponent(tenantId)}`),
+
+  getBuildings: (snapshotId: string, segmentId?: string | null, tenantId = 'public_demo') => {
+    const params = new URLSearchParams({ snapshot_id: snapshotId, tenant_id: tenantId });
+    if (segmentId) params.set('segment_id', segmentId);
+    return fetchJson<BuildingsCollection>(`/v1/buildings?${params.toString()}`);
   },
 
   getRoads: () => fetchJson<RoadsCollection>('/v1/roads'),
 
-  getPermits: (segmentId?: string | null, groundDisturbanceOnly = true) => {
+  getPermits: (segmentId?: string | null, tenantId = 'public_demo', groundDisturbanceOnly = true) => {
     const params = new URLSearchParams({
+      tenant_id: tenantId,
       ground_disturbance_only: String(groundDisturbanceOnly),
       limit: '1200',
     });
@@ -44,27 +66,52 @@ export const worldApi = {
     return fetchJson<PermitsCollection>(`/v1/permits?${params.toString()}`);
   },
 
-  getCorridorAudit: (segmentId: string) =>
-    fetchJson<CorridorAuditResult>(`/v1/pipelines/${encodeURIComponent(segmentId)}/audit`),
+  getCorridorAudit: (segmentId: string, tenantId = 'public_demo') =>
+    fetchJson<CorridorAuditResult>(
+      `/v1/pipelines/${encodeURIComponent(segmentId)}/audit?tenant_id=${encodeURIComponent(tenantId)}`
+    ),
 
-  runRoadClosure: (disabledEdgeIds: number[]) =>
+  getRewindDiff: (segmentId: string, tenantId = 'public_demo') =>
+    fetchJson<RewindDiffResponse>(
+      `/v1/rewind/diff?segment_id=${encodeURIComponent(segmentId)}&tenant_id=${encodeURIComponent(tenantId)}`
+    ),
+
+  runProposedMassing: (payload: {
+    lon: number;
+    lat: number;
+    width_m: number;
+    depth_m: number;
+    height_m: number;
+    rotation_deg?: number;
+    label: string;
+    segment_id: string;
+    tenant_id: string;
+  }) =>
+    fetchJson<ProposedMassingResult>('/v1/scenarios/proposed-massing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, persist: true }),
+    }),
+
+  runRoadClosure: (disabledEdgeIds: number[], tenantId = 'public_demo') =>
     fetchJson<RoadClosureRippleResult>('/v1/scenarios/road-closure', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ disabled_edge_ids: disabledEdgeIds, persist: true }),
+      body: JSON.stringify({ disabled_edge_ids: disabledEdgeIds, tenant_id: tenantId, persist: true }),
     }),
 
-  runIntegrityDig: (anomalyId: string) =>
+  runIntegrityDig: (anomalyId: string, tenantId = 'public_demo') =>
     fetchJson<IntegrityDigRippleResult>('/v1/scenarios/integrity-dig', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ anomaly_id: anomalyId, persist: true }),
+      body: JSON.stringify({ anomaly_id: anomalyId, tenant_id: tenantId, persist: true }),
     }),
 
   exportEvidenceBrief: (payload: {
     segment_id?: string | null;
     anomaly_id?: string | null;
     disabled_edge_ids?: number[] | null;
+    tenant_id?: string;
   }) =>
     fetchJson<EvidenceBriefResponse>('/v1/brief/export', {
       method: 'POST',

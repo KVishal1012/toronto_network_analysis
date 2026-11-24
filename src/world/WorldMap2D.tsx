@@ -1,6 +1,7 @@
 /**
  * Proprietary Commercial 2D Engineering Plan — Toronto Urban & Subsurface Intelligence
- * Commercial-safe MapLibre GL vector canvas (zero unlicensed external tile dependencies).
+ * Commercial-safe MapLibre GL vector canvas supporting Rewind & Replay diffs,
+ * BYON pipelines, and click-to-place 3D What-If tower footprints.
  *
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
@@ -18,6 +19,8 @@ import type {
   BuildingsCollection,
   PermitsCollection,
   PipelinesPayload,
+  ProposedMassingResult,
+  RewindDiffResponse,
   RoadsCollection,
   SelectedEntity,
 } from './types';
@@ -27,10 +30,14 @@ interface WorldMap2DProps {
   roads: RoadsCollection | null;
   pipelines: PipelinesPayload | null;
   permits: PermitsCollection | null;
+  rewindDiff: RewindDiffResponse | null;
+  proposedMassing: ProposedMassingResult | null;
+  placementMode: boolean;
   selectedSegmentId: string | null;
   disabledEdgeIds: number[];
   showPermits: boolean;
   onSelectEntity: (entity: SelectedEntity) => void;
+  onPickCoordinate: (lon: number, lat: number) => void;
 }
 
 const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -53,17 +60,37 @@ export function WorldMap2D({
   roads,
   pipelines,
   permits,
+  rewindDiff,
+  proposedMassing,
+  placementMode,
   selectedSegmentId,
   disabledEdgeIds,
   showPermits,
   onSelectEntity,
+  onPickCoordinate,
 }: WorldMap2DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const [loaded, setLoaded] = useState(false);
 
-  const refs = useRef({ buildings, roads, pipelines, permits, onSelectEntity });
-  refs.current = { buildings, roads, pipelines, permits, onSelectEntity };
+  const refs = useRef({
+    buildings,
+    roads,
+    pipelines,
+    permits,
+    placementMode,
+    onSelectEntity,
+    onPickCoordinate,
+  });
+  refs.current = {
+    buildings,
+    roads,
+    pipelines,
+    permits,
+    placementMode,
+    onSelectEntity,
+    onPickCoordinate,
+  };
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -83,6 +110,8 @@ export function WorldMap2D({
       map.addSource('zones-200m', { type: 'geojson', data: EMPTY_FC });
       map.addSource('zones-pir', { type: 'geojson', data: EMPTY_FC });
       map.addSource('buildings-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('rewind-diff-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('proposed-massing-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('roads-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('roads-closed-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('permits-src', { type: 'geojson', data: EMPTY_FC });
@@ -143,6 +172,17 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'rewind-diff-2d',
+        type: 'fill',
+        source: 'rewind-diff-src',
+        paint: {
+          'fill-color': '#10b981',
+          'fill-opacity': 0.92,
+          'fill-outline-color': '#ecfdf5',
+        },
+      });
+
+      map.addLayer({
         id: 'roads-2d',
         type: 'line',
         source: 'roads-src',
@@ -160,6 +200,27 @@ export function WorldMap2D({
         paint: {
           'line-color': '#ec4899',
           'line-width': 7,
+        },
+      });
+
+      map.addLayer({
+        id: 'proposed-massing-fill',
+        type: 'fill',
+        source: 'proposed-massing-src',
+        paint: {
+          'fill-color': '#a855f7',
+          'fill-opacity': 0.8,
+        },
+      });
+
+      map.addLayer({
+        id: 'proposed-massing-line',
+        type: 'line',
+        source: 'proposed-massing-src',
+        paint: {
+          'line-color': '#ffffff',
+          'line-width': 2,
+          'line-dasharray': [2, 2],
         },
       });
 
@@ -213,10 +274,24 @@ export function WorldMap2D({
       const interactiveLayers = ['anomalies-2d', 'pipelines-2d', 'permits-2d', 'roads-2d', 'buildings-2d'];
 
       map.on('click', (e: MapMouseEvent) => {
+        const {
+          buildings: bCol,
+          roads: rCol,
+          pipelines: pCol,
+          permits: pmCol,
+          placementMode: isPlacing,
+          onSelectEntity: select,
+          onPickCoordinate: pickCoord,
+        } = refs.current;
+
+        if (isPlacing) {
+          pickCoord(Number(e.lngLat.lng.toFixed(6)), Number(e.lngLat.lat.toFixed(6)));
+          return;
+        }
+
         const hits = map.queryRenderedFeatures(e.point, { layers: interactiveLayers });
         if (!hits.length) return;
         const top = hits[0];
-        const { buildings: bCol, roads: rCol, pipelines: pCol, permits: pmCol, onSelectEntity: select } = refs.current;
 
         if (top.layer.id === 'anomalies-2d') {
           const aid = String(top.properties?.anomaly_id);
@@ -243,10 +318,10 @@ export function WorldMap2D({
 
       for (const lyr of interactiveLayers) {
         map.on('mouseenter', lyr, () => {
-          map.getCanvas().style.cursor = 'pointer';
+          map.getCanvas().style.cursor = refs.current.placementMode ? 'crosshair' : 'pointer';
         });
         map.on('mouseleave', lyr, () => {
-          map.getCanvas().style.cursor = '';
+          map.getCanvas().style.cursor = refs.current.placementMode ? 'crosshair' : '';
         });
       }
 
@@ -261,13 +336,35 @@ export function WorldMap2D({
     };
   }, []);
 
-  // Update GeoJSON sources cleanly whenever state updates
+  useEffect(() => {
+    if (!loaded || !mapRef.current) return;
+    mapRef.current.getCanvas().style.cursor = placementMode ? 'crosshair' : '';
+  }, [loaded, placementMode]);
+
   useEffect(() => {
     if (!loaded || !mapRef.current) return;
     const map = mapRef.current;
 
     if (buildings) {
       (map.getSource('buildings-src') as GeoJSONSource | undefined)?.setData(buildings);
+    }
+
+    if (rewindDiff) {
+      (map.getSource('rewind-diff-src') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: rewindDiff.changed_features_4326,
+      });
+    } else {
+      (map.getSource('rewind-diff-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (proposedMassing) {
+      (map.getSource('proposed-massing-src') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: [proposedMassing.proposed_feature_4326],
+      });
+    } else {
+      (map.getSource('proposed-massing-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
     if (roads) {
@@ -338,12 +435,27 @@ export function WorldMap2D({
         (map.getSource('zones-200m') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
       }
     }
-  }, [loaded, buildings, roads, pipelines, permits, selectedSegmentId, disabledEdgeIds, showPermits]);
+  }, [
+    loaded,
+    buildings,
+    rewindDiff,
+    proposedMassing,
+    roads,
+    pipelines,
+    permits,
+    selectedSegmentId,
+    disabledEdgeIds,
+    showPermits,
+  ]);
 
   return (
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
-        <span className="viewport-label">2D ENGINEERING PLAN · METRIC POSTGIS BUFFERS (EPSG:2952 &rarr; 4326)</span>
+        <span className="viewport-label">
+          {placementMode
+            ? 'CLICK PARCEL ON 2D PLAN TO SET PROPOSED MASSING ANCHOR'
+            : '2D ENGINEERING PLAN · METRIC POSTGIS BUFFERS (EPSG:2952 \u2192 4326)'}
+        </span>
         <button
           type="button"
           className="mini-btn"
@@ -354,9 +466,10 @@ export function WorldMap2D({
       </div>
       <div ref={containerRef} className="viewport-canvas" />
       <div className="viewport-legend">
-        <span><i className="swatch swatch-corridor" /> 200m CSA Z662 Corridor</span>
-        <span><i className="swatch swatch-permit" /> 30m Critical Permit</span>
-        <span><i className="swatch swatch-valve" /> Isolation Valve</span>
+        <span><i className="swatch swatch-corridor" /> 200m Corridor</span>
+        <span><i className="swatch swatch-added" /> 2018&rarr;2025 Added</span>
+        <span><i className="swatch swatch-hypo" /> Hypothetical</span>
+        <span><i className="swatch swatch-permit" /> 30m Permit</span>
       </div>
     </div>
   );

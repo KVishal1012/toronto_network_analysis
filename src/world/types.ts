@@ -6,6 +6,7 @@ import type { Feature, FeatureCollection, Geometry, LineString, Point, Polygon, 
 
 export interface StudyAreaSummary {
   snapshot_id: string;
+  tenant_id?: string;
   study_area: {
     id: string;
     name: string;
@@ -18,6 +19,27 @@ export interface StudyAreaSummary {
     pipeline_segments: number;
   };
   attributions: string[];
+}
+
+export interface TenantSummaryItem {
+  tenant_id: string;
+  data_classification: string;
+  segment_count: number;
+  anomaly_count: number;
+}
+
+export interface ByonUploadResult {
+  tenant_id: string;
+  snapshot_id: string;
+  dataset_id: string;
+  data_classification: string;
+  classification_badge: string;
+  uploaded_filename: string;
+  content_sha256: string;
+  segments_ingested: number;
+  anomalies_ingested: number;
+  auto_coupled_road_segments: number;
+  segment_ids: string[];
 }
 
 export interface BuildingProperties {
@@ -166,6 +188,89 @@ export interface CorridorAuditResult {
   watercourse_crossings: string[];
   anomalies_count: number;
   integrity_dig_required_count: number;
+  tool_version: string;
+  input_hash_sha256: string;
+  disclosures: string[];
+}
+
+export interface SnapshotCorridorMetrics {
+  snapshot_id: string;
+  total_study_buildings: number;
+  total_study_four_plus: number;
+  buildings_in_200m: number;
+  four_plus_in_200m: number;
+  buildings_in_pir: number;
+  four_plus_in_pir: number;
+  screened_class_location: number;
+}
+
+export interface ChangedBuildingProperties {
+  feature_id: string;
+  change_type: 'added_building' | 'vertical_redevelopment';
+  from_height_m: number | null;
+  to_height_m: number | null;
+  delta_height_m: number | null;
+  overlap_ratio: number;
+  estimated_four_plus_storeys: boolean;
+  in_pir: boolean;
+}
+
+export type ChangedBuildingFeature = Feature<Polygon | MultiPolygon, ChangedBuildingProperties>;
+
+export interface RewindDiffResponse {
+  from_snapshot_id: string;
+  to_snapshot_id: string;
+  segment_id: string;
+  tenant_id: string;
+  data_classification: string;
+  pir_m: number;
+  from_metrics: SnapshotCorridorMetrics;
+  to_metrics: SnapshotCorridorMetrics;
+  net_buildings_200m_delta: number;
+  net_four_plus_200m_delta: number;
+  net_buildings_pir_delta: number;
+  class_location_changed: boolean;
+  corridor_added_buildings: number;
+  corridor_vertical_redevelopments: number;
+  corridor_removed_footprints: number;
+  corridor_ambiguous_edits_flagged: number;
+  changed_features_4326: ChangedBuildingFeature[];
+  tool_version: string;
+  input_hash_sha256: string;
+  disclosures: string[];
+}
+
+export interface ProposedMassingResult {
+  scenario_id: string;
+  badge: string;
+  label: string;
+  snapshot_id: string;
+  segment_id: string;
+  tenant_id: string;
+  lon: number;
+  lat: number;
+  width_m: number;
+  depth_m: number;
+  height_m: number;
+  rotation_deg: number;
+  footprint_area_m2: number;
+  estimated_four_plus_storeys: boolean;
+  replaced_existing_buildings: number;
+  replaced_four_plus_buildings: number;
+  distance_to_pipeline_m: number;
+  encroaches_30m_critical_zone: boolean;
+  inside_pir: boolean;
+  inside_200m_corridor: boolean;
+  baseline_buildings_200m: number;
+  scenario_buildings_200m: number;
+  baseline_four_plus_200m: number;
+  scenario_four_plus_200m: number;
+  baseline_buildings_pir: number;
+  scenario_buildings_pir: number;
+  baseline_class_location: number;
+  scenario_class_location: number;
+  triggers_class_upgrade: boolean;
+  proposed_feature_4326: Feature<Polygon>;
   tool_version: string;
   input_hash_sha256: string;
   disclosures: string[];
