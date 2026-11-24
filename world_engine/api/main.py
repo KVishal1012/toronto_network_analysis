@@ -33,6 +33,11 @@ from world_engine.core.byon_upload import (
     list_available_tenants,
 )
 from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
+from world_engine.core.matrix_pulse import (
+    MatrixTelemetryResponse,
+    build_or_load_gtfs_pilot_schedule,
+    compute_matrix_telemetry,
+)
 from world_engine.core.network_ripple import (
     IntegrityDigRippleResult,
     RoadClosureRippleResult,
@@ -595,3 +600,26 @@ def export_evidence_brief(req: EvidenceBriefRequest) -> EvidenceBriefResponse:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/v1/matrix/transit-schedule")
+def get_matrix_transit_schedule() -> dict[str, Any]:
+    """Return cached weekday TTC GTFS trajectories traversing the Yonge-Eglinton pilot bounds."""
+    return build_or_load_gtfs_pilot_schedule()
+
+
+@app.get("/v1/matrix/telemetry", response_model=MatrixTelemetryResponse)
+def get_matrix_telemetry(
+    minute_of_day: int = Query(480, ge=0, le=1439),
+    ambient_temp_c: float = Query(-10.0, ge=-35.0, le=45.0),
+    segment_id: str = Query("SEG-YE-EGLINTON-01"),
+    snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID),
+    tenant_id: str = Query(DEFAULT_TENANT_ID),
+) -> MatrixTelemetryResponse:
+    return compute_matrix_telemetry(
+        minute_of_day=minute_of_day,
+        ambient_temp_c=ambient_temp_c,
+        segment_id=segment_id,
+        snapshot_id=snapshot_id,
+        tenant_id=tenant_id,
+    )

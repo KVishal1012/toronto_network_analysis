@@ -8,6 +8,8 @@ import type {
   CorridorAuditResult,
   EvidenceBriefResponse,
   IntegrityDigRippleResult,
+  MatrixTelemetryResponse,
+  MatrixTransitSchedule,
   PermitsCollection,
   PipelinesPayload,
   ProposedMassingResult,
@@ -118,4 +120,22 @@ export const worldApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...payload, persist_scenarios: false }),
     }),
+
+  getMatrixTransitSchedule: () =>
+    fetchJson<MatrixTransitSchedule>('/v1/matrix/transit-schedule'),
+
+  getMatrixTelemetry: (
+    minuteOfDay: number,
+    ambientTempC: number,
+    segmentId: string,
+    tenantId = 'public_demo'
+  ) => {
+    const params = new URLSearchParams({
+      minute_of_day: String(Math.max(0, Math.min(1439, Math.floor(minuteOfDay)))),
+      ambient_temp_c: String(ambientTempC),
+      segment_id: segmentId,
+      tenant_id: tenantId,
+    });
+    return fetchJson<MatrixTelemetryResponse>(`/v1/matrix/telemetry?${params.toString()}`);
+  },
 };

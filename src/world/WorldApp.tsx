@@ -9,14 +9,21 @@
  *
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { worldApi } from './api';
+import {
+  formatClock,
+  interpolateActiveVehicles,
+  interpolatePipelineFlowPulses,
+} from './matrixSim';
 import type {
   BuildingsCollection,
   ByonUploadResult,
   CorridorAuditResult,
   EvidenceBriefResponse,
   IntegrityDigRippleResult,
+  MatrixTelemetryResponse,
+  MatrixTransitSchedule,
   PermitsCollection,
   PipelinesPayload,
   ProposedMassingResult,
@@ -129,6 +136,18 @@ export function WorldApp() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Milestone 1 — 24h Matrix Pulse State
+  const [matrixMode, setMatrixMode] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [simSpeed, setSimSpeed] = useState<1 | 30 | 120>(30);
+  const [simSeconds, setSimSeconds] = useState<number>(8 * 3600 + 15 * 60); // 08:15 AM weekday rush
+  const [ambientTempC, setAmbientTempC] = useState<number>(-12);
+  const [gtfsSchedule, setGtfsSchedule] = useState<MatrixTransitSchedule | null>(null);
+  const [matrixTelemetry, setMatrixTelemetry] = useState<MatrixTelemetryResponse | null>(null);
+  const lastFrameRef = useRef<number | null>(null);
+  const simSecondsRef = useRef<number>(simSeconds);
+  simSecondsRef.current = simSeconds;
+
   const activeBuildingSnapshot = timelineMode === '2018' ? SNAP_2018 : SNAP_2025;
 
   // Load road graph & available tenants once on mount
@@ -214,6 +233,90 @@ export function WorldApp() {
   const activeRipple: RoadClosureRippleResult | null = digScenario ? digScenario.surface_ripple : roadScenario;
   const disabledEdgeIds: number[] = activeRipple ? activeRipple.disabled_edge_ids : [];
   const isEnterpriseTenant = tenantId !== 'public_demo';
+  const isolatedSegmentId = digScenario ? digScenario.segment_id : null;
+
+  // Lazy-load full weekday GTFS trajectories when Matrix Pulse mode is activated
+  useEffect(() => {
+    if (!matrixMode || gtfsSchedule) return;
+    let cancelled = false;
+    worldApi
+      .getMatrixTransitSchedule()
+      .then((sched) => {
+        if (!cancelled) setGtfsSchedule(sched);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load TTC GTFS schedule');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [matrixMode, gtfsSchedule]);
+
+  // Throttled 15 Hz animation loop driving the 24-hour Matrix Simulation Clock
+  useEffect(() => {
+    if (!matrixMode || !isPlaying) {
+      lastFrameRef.current = null;
+      return;
+    }
+    let rafId = 0;
+    let lastEmit = 0;
+
+    const tick = (now: number) => {
+      if (lastFrameRef.current === null) {
+        lastFrameRef.current = now;
+      }
+      const dtSec = Math.min(0.25, (now - lastFrameRef.current) / 1000);
+      lastFrameRef.current = now;
+      const nextSec = (simSecondsRef.current + dtSec * simSpeed) % 86400;
+      simSecondsRef.current = nextSec;
+
+      if (now - lastEmit >= 66) {
+        lastEmit = now;
+        setSimSeconds(nextSec);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      lastFrameRef.current = null;
+    };
+  }, [matrixMode, isPlaying, simSpeed]);
+
+  // Refresh backend Matrix telemetry (5-minute buckets while playing, exact minute when paused/scrubbed)
+  const rawMinute = Math.floor(((simSeconds % 86400) + 86400) % 86400 / 60);
+  const telemetryMinute = isPlaying ? Math.floor(rawMinute / 5) * 5 : rawMinute;
+
+  useEffect(() => {
+    if (!matrixMode || !selectedSegmentId) return;
+    let cancelled = false;
+    worldApi
+      .getMatrixTelemetry(telemetryMinute, ambientTempC, selectedSegmentId, tenantId)
+      .then((res) => {
+        if (!cancelled) setMatrixTelemetry(res);
+      })
+      .catch(() => {
+        // Keep last valid telemetry frame during rapid scrubbing
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [matrixMode, telemetryMinute, ambientTempC, selectedSegmentId, tenantId]);
+
+  const activeVehicles = useMemo(
+    () => (matrixMode && gtfsSchedule ? interpolateActiveVehicles(gtfsSchedule.trajectories, simSeconds) : []),
+    [matrixMode, gtfsSchedule, simSeconds]
+  );
+
+  const flowPulses = useMemo(
+    () => (matrixMode ? interpolatePipelineFlowPulses(pipelines, simSeconds, isolatedSegmentId) : []),
+    [matrixMode, pipelines, simSeconds, isolatedSegmentId]
+  );
+
+  const thermalBand = matrixTelemetry ? Math.round(matrixTelemetry.corridor_thermal_load_index / 15) : 0;
 
   function handleSelectEntity(entity: SelectedEntity) {
     setSelectedEntity(entity);
@@ -436,6 +539,14 @@ export function WorldApp() {
               2D
             </button>
           </div>
+
+          <button
+            type="button"
+            className={matrixMode ? 'toggle-chip toggle-matrix active' : 'toggle-chip toggle-matrix'}
+            onClick={() => setMatrixMode((v) => !v)}
+          >
+            {matrixMode ? 'Matrix Pulse: ON' : 'Matrix Pulse'}
+          </button>
 
           <button
             type="button"
@@ -774,41 +885,155 @@ export function WorldApp() {
           </section>
         </aside>
 
-        {/* CENTER VIEWPORTS */}
-        <main className={`viewports-stage layout-${layout}`}>
-          {(layout === 'split' || layout === '3d') && (
-            <WorldScene3D
-              buildings={buildings}
-              roads={roads}
-              pipelines={pipelines}
-              permits={permits}
-              rewindDiff={rewindDiff}
-              proposedMassing={proposedMassing}
-              placementMode={placementMode}
-              selectedSegmentId={selectedSegmentId}
-              disabledEdgeIds={disabledEdgeIds}
-              subsurfaceXray={subsurfaceXray}
-              showPermits={showPermits}
-              selectedEntity={selectedEntity}
-              onSelectEntity={handleSelectEntity}
-              onPickCoordinate={handlePickCoordinate}
-            />
-          )}
-          {(layout === 'split' || layout === '2d') && (
-            <WorldMap2D
-              buildings={buildings}
-              roads={roads}
-              pipelines={pipelines}
-              permits={permits}
-              rewindDiff={rewindDiff}
-              proposedMassing={proposedMassing}
-              placementMode={placementMode}
-              selectedSegmentId={selectedSegmentId}
-              disabledEdgeIds={disabledEdgeIds}
-              showPermits={showPermits}
-              onSelectEntity={handleSelectEntity}
-              onPickCoordinate={handlePickCoordinate}
-            />
+        {/* CENTER VIEWPORTS + MATRIX PULSE CLOCK DOCK */}
+        <main className="center-stage-column">
+          <div className={`viewports-stage layout-${layout}`}>
+            {(layout === 'split' || layout === '3d') && (
+              <WorldScene3D
+                buildings={buildings}
+                roads={roads}
+                pipelines={pipelines}
+                permits={permits}
+                rewindDiff={rewindDiff}
+                proposedMassing={proposedMassing}
+                placementMode={placementMode}
+                matrixMode={matrixMode}
+                thermalBand={thermalBand}
+                activeVehicles={activeVehicles}
+                flowPulses={flowPulses}
+                selectedSegmentId={selectedSegmentId}
+                disabledEdgeIds={disabledEdgeIds}
+                subsurfaceXray={subsurfaceXray}
+                showPermits={showPermits}
+                selectedEntity={selectedEntity}
+                onSelectEntity={handleSelectEntity}
+                onPickCoordinate={handlePickCoordinate}
+              />
+            )}
+            {(layout === 'split' || layout === '2d') && (
+              <WorldMap2D
+                buildings={buildings}
+                roads={roads}
+                pipelines={pipelines}
+                permits={permits}
+                rewindDiff={rewindDiff}
+                proposedMassing={proposedMassing}
+                placementMode={placementMode}
+                matrixMode={matrixMode}
+                activeVehicles={activeVehicles}
+                flowPulses={flowPulses}
+                selectedSegmentId={selectedSegmentId}
+                disabledEdgeIds={disabledEdgeIds}
+                showPermits={showPermits}
+                onSelectEntity={handleSelectEntity}
+                onPickCoordinate={handlePickCoordinate}
+              />
+            )}
+          </div>
+
+          {matrixMode && (
+            <section className="matrix-clock-dock" aria-label="24-Hour Real-Data Matrix Simulation Dock">
+              <div className="matrix-dock-top">
+                <div className="matrix-clock-controls">
+                  <button
+                    type="button"
+                    className={isPlaying ? 'matrix-play-btn active' : 'matrix-play-btn'}
+                    onClick={() => setIsPlaying((p) => !p)}
+                  >
+                    {isPlaying ? 'Pause' : 'Play'}
+                  </button>
+                  <div className="segmented-group" role="group" aria-label="Simulation speed">
+                    {([1, 30, 120] as const).map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        className={simSpeed === spd ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
+                        onClick={() => setSimSpeed(spd)}
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                  </div>
+                  <span className="matrix-clock-readout">{formatClock(simSeconds)}</span>
+                  <div className="matrix-presets">
+                    <button type="button" className="mini-btn" onClick={() => setSimSeconds(2 * 3600 + 30 * 60)}>
+                      02:30 Off-Peak
+                    </button>
+                    <button type="button" className="mini-btn" onClick={() => setSimSeconds(8 * 3600 + 15 * 60)}>
+                      08:15 AM Rush
+                    </button>
+                    <button type="button" className="mini-btn" onClick={() => setSimSeconds(18 * 3600 + 30 * 60)}>
+                      18:30 PM Peak
+                    </button>
+                  </div>
+                </div>
+
+                <div className="matrix-temp-control">
+                  <label htmlFor="ambient-temp-slider">
+                    Ambient Temp: <b>{ambientTempC > 0 ? `+${ambientTempC}°C` : `${ambientTempC}°C`}</b>
+                  </label>
+                  <input
+                    id="ambient-temp-slider"
+                    type="range"
+                    min={-20}
+                    max={35}
+                    step={1}
+                    value={ambientTempC}
+                    onChange={(e) => setAmbientTempC(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              <input
+                aria-label="24-hour time scrubber"
+                className="matrix-time-scrubber"
+                type="range"
+                min={0}
+                max={1439}
+                value={rawMinute}
+                onChange={(e) => {
+                  setIsPlaying(false);
+                  setSimSeconds(Number(e.target.value) * 60);
+                }}
+              />
+
+              <div className="matrix-telemetry-strip">
+                <div className="matrix-stat">
+                  <span>Live TTC Vehicles (GTFS)</span>
+                  <strong>
+                    {activeVehicles.length}{' '}
+                    <small>
+                      ({activeVehicles.filter((v) => v.mode === 'subway').length} subway ·{' '}
+                      {activeVehicles.filter((v) => v.mode !== 'subway').length} bus/LRT)
+                    </small>
+                  </strong>
+                </div>
+                <div className="matrix-stat">
+                  <span>Gas Feeder Load Proxy</span>
+                  <strong
+                    className={
+                      (matrixTelemetry?.estimated_feeder_utilization_pct ?? 0) >= 78
+                        ? 'text-danger'
+                        : 'text-emerald'
+                    }
+                  >
+                    {matrixTelemetry ? `${matrixTelemetry.estimated_feeder_utilization_pct.toFixed(1)}%` : '—'}
+                  </strong>
+                </div>
+                <div className="matrix-stat">
+                  <span>Corridor Thermal Index</span>
+                  <strong>{matrixTelemetry ? `${matrixTelemetry.corridor_thermal_load_index.toFixed(1)} / 100` : '—'}</strong>
+                </div>
+                <div className="matrix-advisory">
+                  <div className="tier-pills-row">
+                    <span className="tier-pill">TIER 1 · OBSERVED</span>
+                    <span className="tier-pill tier-2">TIER 2 · SCHEDULED GTFS</span>
+                    <span className="tier-pill tier-3">TIER 3 · COUNTERFACTUAL</span>
+                  </div>
+                  <p>{matrixTelemetry?.dig_window_advisory || 'Computing corridor maintenance advisory…'}</p>
+                </div>
+              </div>
+            </section>
           )}
         </main>
 

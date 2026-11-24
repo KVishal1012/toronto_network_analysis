@@ -329,6 +329,71 @@ export interface EvidenceBriefResponse {
   markdown: string;
 }
 
+export interface GtfsTrajectory {
+  trip_id: string;
+  route: string;
+  mode: 'subway' | 'lrt_streetcar' | 'bus';
+  headsign: string;
+  t0: number;
+  t1: number;
+  pts: [number, number, number][];
+}
+
+export interface MatrixTransitSchedule {
+  reality_tier: string;
+  source: {
+    dataset: string;
+    licence: string;
+    source_modified_at: string;
+    archive_sha256: string;
+    weekday_service_ids: string[];
+  };
+  summary: {
+    pilot_stops: number;
+    weekday_trips_in_pilot: number;
+    distinct_routes: number;
+    top_routes: [string, number][];
+    hourly_trip_starts: number[];
+  };
+  trajectories: GtfsTrajectory[];
+}
+
+export interface MatrixTelemetryResponse {
+  minute_of_day: number;
+  clock_label: string;
+  ambient_temp_c: number;
+  segment_id: string;
+  tenant_id: string;
+  corridor_building_volume_m3: number;
+  diurnal_demand_factor: number;
+  heating_degree_factor: number;
+  corridor_thermal_load_index: number;
+  estimated_feeder_utilization_pct: number;
+  active_ttc_vehicles_now: number;
+  active_subway_trains_now: number;
+  active_surface_buses_now: number;
+  corridor_bus_departures_per_hour: number;
+  dig_window_advisory: string;
+  reality_tiers: { tier: string; detail: string }[];
+  tool_version: string;
+  input_hash_sha256: string;
+}
+
+export interface ActiveVehiclePoint {
+  trip_id: string;
+  route: string;
+  mode: 'subway' | 'lrt_streetcar' | 'bus';
+  lon: number;
+  lat: number;
+}
+
+export interface FlowPulsePoint {
+  segment_id: string;
+  lon: number;
+  lat: number;
+  halted: boolean;
+}
+
 export type SelectedEntity =
   | { kind: 'building'; data: BuildingProperties }
   | { kind: 'road'; data: RoadProperties }

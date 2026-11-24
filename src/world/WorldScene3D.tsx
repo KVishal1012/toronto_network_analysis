@@ -6,11 +6,13 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useEffect, useRef, useState } from 'react';
-import type { Viewer, Primitive, CustomDataSource } from 'cesium';
+import type { Viewer, Primitive, CustomDataSource, PointPrimitiveCollection } from 'cesium';
 import type { Geometry, Polygon, MultiPolygon } from 'geojson';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type {
+  ActiveVehiclePoint,
   BuildingsCollection,
+  FlowPulsePoint,
   PermitsCollection,
   PipelinesPayload,
   ProposedMassingResult,
@@ -27,6 +29,10 @@ interface WorldScene3DProps {
   rewindDiff: RewindDiffResponse | null;
   proposedMassing: ProposedMassingResult | null;
   placementMode: boolean;
+  matrixMode: boolean;
+  thermalBand: number;
+  activeVehicles: ActiveVehiclePoint[];
+  flowPulses: FlowPulsePoint[];
   selectedSegmentId: string | null;
   disabledEdgeIds: number[];
   subsurfaceXray: boolean;
@@ -62,6 +68,10 @@ export function WorldScene3D({
   rewindDiff,
   proposedMassing,
   placementMode,
+  matrixMode,
+  thermalBand,
+  activeVehicles,
+  flowPulses,
   selectedSegmentId,
   disabledEdgeIds,
   subsurfaceXray,
@@ -74,6 +84,8 @@ export function WorldScene3D({
   const viewerRef = useRef<Viewer | null>(null);
   const bldgPrimitiveRef = useRef<Primitive | null>(null);
   const overlayRef = useRef<CustomDataSource | null>(null);
+  const livePointsRef = useRef<PointPrimitiveCollection | null>(null);
+  const cesiumRef = useRef<typeof import('cesium') | null>(null);
   const [ready, setReady] = useState(false);
 
   const dataRefs = useRef({
@@ -135,9 +147,14 @@ export function WorldScene3D({
         },
       });
 
+      cesiumRef.current = C;
       const ds = new C.CustomDataSource('world-overlays');
       await viewer.dataSources.add(ds);
       overlayRef.current = ds;
+
+      const ptsCol = new C.PointPrimitiveCollection();
+      viewer.scene.primitives.add(ptsCol);
+      livePointsRef.current = ptsCol;
 
       viewer.screenSpaceEventHandler.setInputAction((movement: { position: import('cesium').Cartesian2 }) => {
         const {
@@ -205,6 +222,8 @@ export function WorldScene3D({
       setReady(false);
       bldgPrimitiveRef.current = null;
       overlayRef.current = null;
+      livePointsRef.current = null;
+      cesiumRef.current = null;
       if (viewerRef.current && !viewerRef.current.isDestroyed()) {
         viewerRef.current.destroy();
       }
@@ -212,7 +231,7 @@ export function WorldScene3D({
     };
   }, []);
 
-  // Rebuild batched 3D buildings primitive when buildings, rewindDiff, xray mode, or selection changes
+  // Rebuild batched 3D buildings primitive only on structural/band changes (never every tick)
   useEffect(() => {
     if (!ready || !viewerRef.current || !buildings) return;
     let cancelled = false;
@@ -227,11 +246,19 @@ export function WorldScene3D({
         bldgPrimitiveRef.current = null;
       }
 
-      viewer.scene.globe.baseColor = C.Color.fromCssColorString(subsurfaceXray ? '#070f1e' : '#0c1526');
+      if (matrixMode) {
+        viewer.scene.backgroundColor = C.Color.fromCssColorString('#02060c');
+        viewer.scene.globe.baseColor = C.Color.fromCssColorString('#030b14');
+      } else {
+        viewer.scene.backgroundColor = C.Color.fromCssColorString('#060b16');
+        viewer.scene.globe.baseColor = C.Color.fromCssColorString(subsurfaceXray ? '#070f1e' : '#0c1526');
+      }
 
       const selectedBldgId = selectedEntity?.kind === 'building' ? selectedEntity.data.feature_id : null;
       const changedIds = new Set(rewindDiff?.changed_features_4326.map((f) => f.properties.feature_id) ?? []);
-      const alphaScale = subsurfaceXray ? 0.34 : 1.0;
+      const alphaScale = subsurfaceXray ? 0.34 : matrixMode ? 0.88 : 1.0;
+      const matrixNonPirHex =
+        thermalBand >= 5 ? '#f59e0b' : thermalBand >= 3 ? '#10b981' : '#065f46';
       const instances: import('cesium').GeometryInstance[] = [];
 
       for (const feat of buildings.features) {
@@ -245,7 +272,15 @@ export function WorldScene3D({
         } else if (changedIds.has(p.feature_id)) {
           color = C.Color.fromCssColorString('#10b981').withAlpha(subsurfaceXray ? 0.78 : 0.94);
         } else if (p.in_pir) {
-          color = C.Color.fromCssColorString('#ef4444').withAlpha(subsurfaceXray ? 0.68 : 0.88);
+          color = C.Color.fromCssColorString('#ef4444').withAlpha(subsurfaceXray ? 0.68 : 0.9);
+        } else if (matrixMode) {
+          if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
+            color = C.Color.fromCssColorString(matrixNonPirHex).withAlpha(0.82 * (subsurfaceXray ? 0.45 : 1.0));
+          } else if (p.estimated_four_plus_storeys) {
+            color = C.Color.fromCssColorString('#064e3b').withAlpha(0.64 * (subsurfaceXray ? 0.45 : 1.0));
+          } else {
+            color = C.Color.fromCssColorString('#0f172a').withAlpha(0.45 * (subsurfaceXray ? 0.45 : 1.0));
+          }
         } else if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
           color = C.Color.fromCssColorString('#f59e0b').withAlpha(0.84 * alphaScale);
         } else if (p.in_200m_corridor) {
@@ -297,7 +332,46 @@ export function WorldScene3D({
     return () => {
       cancelled = true;
     };
-  }, [ready, buildings, rewindDiff, subsurfaceXray, selectedEntity]);
+  }, [ready, buildings, rewindDiff, subsurfaceXray, matrixMode, thermalBand, selectedEntity]);
+
+  // High-frequency 60 FPS update of live TTC GTFS vehicles & subsurface gas flow pulses
+  useEffect(() => {
+    const C = cesiumRef.current;
+    const viewer = viewerRef.current;
+    const ptsCol = livePointsRef.current;
+    if (!ready || !C || !viewer || viewer.isDestroyed() || !ptsCol) return;
+
+    ptsCol.removeAll();
+    if (matrixMode) {
+      const subwayColor = C.Color.fromCssColorString('#facc15');
+      const busColor = C.Color.fromCssColorString('#22d3ee');
+      const outlineDark = C.Color.fromCssColorString('#02060c');
+      for (const v of activeVehicles) {
+        const isSubway = v.mode === 'subway';
+        ptsCol.add({
+          position: C.Cartesian3.fromDegrees(v.lon, v.lat, isSubway ? 12.0 : 9.0),
+          pixelSize: isSubway ? 10 : 8,
+          color: isSubway ? subwayColor : busColor,
+          outlineColor: outlineDark,
+          outlineWidth: 1.5,
+        });
+      }
+
+      const flowActiveColor = C.Color.fromCssColorString('#34d399');
+      const flowHaltedColor = C.Color.fromCssColorString('#ef4444');
+      const pipeZ = subsurfaceXray ? 6.5 : 2.8;
+      for (const p of flowPulses) {
+        ptsCol.add({
+          position: C.Cartesian3.fromDegrees(p.lon, p.lat, pipeZ),
+          pixelSize: 7,
+          color: p.halted ? flowHaltedColor : flowActiveColor,
+          outlineColor: outlineDark,
+          outlineWidth: 1,
+        });
+      }
+    }
+    viewer.scene.requestRender();
+  }, [ready, matrixMode, activeVehicles, flowPulses, subsurfaceXray]);
 
   // Render roads, PIR/corridor buffers, pipelines, valves, anomalies, permits, and HYPOTHETICAL 3D tower
   useEffect(() => {
@@ -547,6 +621,13 @@ export function WorldScene3D({
         <span><i className="swatch swatch-class4" /> 200m Class 4</span>
         <span><i className="swatch swatch-added" /> Post-2018 Growth</span>
         <span><i className="swatch swatch-hypo" /> Hypothetical Tower</span>
+        {matrixMode && (
+          <>
+            <span><i className="swatch swatch-subway" /> TTC Subway</span>
+            <span><i className="swatch swatch-bus" /> TTC Bus/LRT</span>
+            <span><i className="swatch swatch-flow" /> Gas Flow</span>
+          </>
+        )}
       </div>
     </div>
   );

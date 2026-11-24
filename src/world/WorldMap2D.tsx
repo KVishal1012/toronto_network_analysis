@@ -16,7 +16,9 @@ import {
 import type { FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type {
+  ActiveVehiclePoint,
   BuildingsCollection,
+  FlowPulsePoint,
   PermitsCollection,
   PipelinesPayload,
   ProposedMassingResult,
@@ -33,6 +35,9 @@ interface WorldMap2DProps {
   rewindDiff: RewindDiffResponse | null;
   proposedMassing: ProposedMassingResult | null;
   placementMode: boolean;
+  matrixMode: boolean;
+  activeVehicles: ActiveVehiclePoint[];
+  flowPulses: FlowPulsePoint[];
   selectedSegmentId: string | null;
   disabledEdgeIds: number[];
   showPermits: boolean;
@@ -63,6 +68,9 @@ export function WorldMap2D({
   rewindDiff,
   proposedMassing,
   placementMode,
+  matrixMode,
+  activeVehicles,
+  flowPulses,
   selectedSegmentId,
   disabledEdgeIds,
   showPermits,
@@ -118,6 +126,8 @@ export function WorldMap2D({
       map.addSource('pipelines-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('valves-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('anomalies-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('live-flow-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('live-transit-src', { type: 'geojson', data: EMPTY_FC });
 
       map.addLayer({
         id: 'zones-200m-fill',
@@ -268,6 +278,30 @@ export function WorldMap2D({
           'circle-color': ['case', ['boolean', ['get', 'requires_integrity_dig'], false], '#ef4444', '#f59e0b'],
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 2,
+        },
+      });
+
+      map.addLayer({
+        id: 'live-flow-2d',
+        type: 'circle',
+        source: 'live-flow-src',
+        paint: {
+          'circle-radius': 4.5,
+          'circle-color': ['case', ['boolean', ['get', 'halted'], false], '#ef4444', '#34d399'],
+          'circle-stroke-color': '#02060c',
+          'circle-stroke-width': 1,
+        },
+      });
+
+      map.addLayer({
+        id: 'live-transit-2d',
+        type: 'circle',
+        source: 'live-transit-src',
+        paint: {
+          'circle-radius': ['case', ['==', ['get', 'mode'], 'subway'], 6.5, 4.8],
+          'circle-color': ['case', ['==', ['get', 'mode'], 'subway'], '#facc15', '#22d3ee'],
+          'circle-stroke-color': '#02060c',
+          'circle-stroke-width': 1.2,
         },
       });
 
@@ -448,6 +482,36 @@ export function WorldMap2D({
     showPermits,
   ]);
 
+  // High-frequency live TTC transit & gas flow pulse updates
+  useEffect(() => {
+    if (!loaded || !mapRef.current) return;
+    const map = mapRef.current;
+
+    if (!matrixMode) {
+      (map.getSource('live-transit-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('live-flow-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      return;
+    }
+
+    (map.getSource('live-transit-src') as GeoJSONSource | undefined)?.setData({
+      type: 'FeatureCollection',
+      features: activeVehicles.map((v) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [v.lon, v.lat] },
+        properties: { trip_id: v.trip_id, route: v.route, mode: v.mode },
+      })),
+    });
+
+    (map.getSource('live-flow-src') as GeoJSONSource | undefined)?.setData({
+      type: 'FeatureCollection',
+      features: flowPulses.map((p) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+        properties: { segment_id: p.segment_id, halted: p.halted },
+      })),
+    });
+  }, [loaded, matrixMode, activeVehicles, flowPulses]);
+
   return (
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
@@ -470,6 +534,13 @@ export function WorldMap2D({
         <span><i className="swatch swatch-added" /> 2018&rarr;2025 Added</span>
         <span><i className="swatch swatch-hypo" /> Hypothetical</span>
         <span><i className="swatch swatch-permit" /> 30m Permit</span>
+        {matrixMode && (
+          <>
+            <span><i className="swatch swatch-subway" /> Subway</span>
+            <span><i className="swatch swatch-bus" /> Bus/LRT</span>
+            <span><i className="swatch swatch-flow" /> Gas Flow</span>
+          </>
+        )}
       </div>
     </div>
   );
