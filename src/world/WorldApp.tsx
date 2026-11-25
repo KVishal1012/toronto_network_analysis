@@ -19,6 +19,7 @@ import {
 import type {
   BuildingsCollection,
   ByonUploadResult,
+  CascadeSimulationResult,
   CorridorAuditResult,
   EvidenceBriefResponse,
   IntegrityDigRippleResult,
@@ -29,6 +30,7 @@ import type {
   ProposedMassingResult,
   RewindDiffResponse,
   RoadClosureRippleResult,
+  RoadRestrictionsCollection,
   RoadsCollection,
   SelectedEntity,
   StudyAreaSummary,
@@ -110,6 +112,8 @@ export function WorldApp() {
   const [buildings, setBuildings] = useState<BuildingsCollection | null>(null);
   const [roads, setRoads] = useState<RoadsCollection | null>(null);
   const [permits, setPermits] = useState<PermitsCollection | null>(null);
+  const [roadRestrictions, setRoadRestrictions] = useState<RoadRestrictionsCollection | null>(null);
+  const [showRoadRestrictions, setShowRoadRestrictions] = useState(true);
 
   const [selectedSegmentId, setSelectedSegmentId] = useState<string>('SEG-YE-EGLINTON-01');
   const [audit, setAudit] = useState<CorridorAuditResult | null>(null);
@@ -131,6 +135,12 @@ export function WorldApp() {
   const [roadScenario, setRoadScenario] = useState<RoadClosureRippleResult | null>(null);
   const [activeAnomalyId, setActiveAnomalyId] = useState<string | null>(null);
 
+  // Milestone 2 — Time-Stepped Cascade Physics
+  const [includeRoadRestrictions, setIncludeRoadRestrictions] = useState(true);
+  const [cascadeResult, setCascadeResult] = useState<CascadeSimulationResult | null>(null);
+  const [cascadeStepIdx, setCascadeStepIdx] = useState(0);
+  const [cascadePlaying, setCascadePlaying] = useState(false);
+
   const [briefModal, setBriefModal] = useState<EvidenceBriefResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -150,14 +160,15 @@ export function WorldApp() {
 
   const activeBuildingSnapshot = timelineMode === '2018' ? SNAP_2018 : SNAP_2025;
 
-  // Load road graph & available tenants once on mount
+  // Load road graph, available tenants, and Toronto Road Restrictions once on mount
   useEffect(() => {
     let cancelled = false;
-    Promise.all([worldApi.getRoads(), worldApi.getTenants()])
-      .then(([rds, tList]) => {
+    Promise.all([worldApi.getRoads(), worldApi.getTenants(), worldApi.getRoadRestrictions()])
+      .then(([rds, tList, rrs]) => {
         if (cancelled) return;
         setRoads(rds);
         setTenants(tList);
+        setRoadRestrictions(rrs);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -231,9 +242,28 @@ export function WorldApp() {
   }, [selectedSegmentId, tenantId, activeBuildingSnapshot, timelineMode]);
 
   const activeRipple: RoadClosureRippleResult | null = digScenario ? digScenario.surface_ripple : roadScenario;
-  const disabledEdgeIds: number[] = activeRipple ? activeRipple.disabled_edge_ids : [];
+  const activeCascadeFrame = cascadeResult ? cascadeResult.steps[cascadeStepIdx] ?? cascadeResult.steps[0] : null;
+  const dependentBuildingIds = cascadeResult ? cascadeResult.dependent_feature_ids : [];
+  const disabledEdgeIds: number[] = activeRipple
+    ? activeRipple.disabled_edge_ids
+    : cascadeResult
+      ? [cascadeResult.coupled_surface_edge_id]
+      : [];
   const isEnterpriseTenant = tenantId !== 'public_demo';
-  const isolatedSegmentId = digScenario ? digScenario.segment_id : null;
+  const isolatedSegmentId = digScenario
+    ? digScenario.segment_id
+    : cascadeResult
+      ? cascadeResult.segment_id
+      : null;
+
+  // Step through 30-min Cascade Wave automatically when Play Wave is active
+  useEffect(() => {
+    if (!cascadePlaying || !cascadeResult) return;
+    const timer = window.setInterval(() => {
+      setCascadeStepIdx((prev) => (prev + 1) % cascadeResult.steps.length);
+    }, 900);
+    return () => window.clearInterval(timer);
+  }, [cascadePlaying, cascadeResult]);
 
   // Lazy-load full weekday GTFS trajectories when Matrix Pulse mode is activated
   useEffect(() => {
@@ -431,6 +461,42 @@ export function WorldApp() {
     setDigScenario(null);
     setRoadScenario(null);
     setActiveAnomalyId(null);
+    setCascadeResult(null);
+    setCascadePlaying(false);
+    setCascadeStepIdx(0);
+  }
+
+  async function handleRunCascade() {
+    const targetAnom =
+      activeAnomalyId ||
+      pipelines?.anomalies.find((a) => a.segment_id === selectedSegmentId)?.anomaly_id ||
+      pipelines?.anomalies[0]?.anomaly_id;
+    if (!targetAnom) {
+      setError('No integrity anomaly available in active tenant to trigger cascade physics.');
+      return;
+    }
+    setBusyAction(`Computing 30-min Cascade Physics (${targetAnom})…`);
+    setError(null);
+    try {
+      const res = await worldApi.runCascadeSimulation({
+        anomaly_id: targetAnom,
+        minute_of_day: rawMinute,
+        ambient_temp_c: ambientTempC,
+        include_road_restrictions: includeRoadRestrictions,
+        tenant_id: tenantId,
+      });
+      setCascadeResult(res);
+      setCascadeStepIdx(res.steps.length - 1);
+      setCascadePlaying(true);
+      setDigScenario(null);
+      setRoadScenario(null);
+      setActiveAnomalyId(targetAnom);
+      setSelectedSegmentId(res.segment_id);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Cascade simulation failed');
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function handleExportBrief() {
@@ -539,6 +605,14 @@ export function WorldApp() {
               2D
             </button>
           </div>
+
+          <button
+            type="button"
+            className={showRoadRestrictions ? 'toggle-chip active' : 'toggle-chip'}
+            onClick={() => setShowRoadRestrictions((v) => !v)}
+          >
+            {`Closures: ${showRoadRestrictions ? 'ON' : 'OFF'} (${roadRestrictions?.returned ?? 0})`}
+          </button>
 
           <button
             type="button"
@@ -797,11 +871,34 @@ export function WorldApp() {
           {/* 4. CITY RIPPLE & INTEGRITY DIG SIMULATOR */}
           <section className="panel-section">
             <div className="section-header">
-              <h2>3. City Ripple Simulator</h2>
-              <span className="pill-tag">Dig &amp; Detours</span>
+              <h2>3. City Ripple &amp; Cascade Physics</h2>
+              <span className="pill-tag">Dig &amp; Spillover</span>
             </div>
 
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={includeRoadRestrictions}
+                onChange={(e) => setIncludeRoadRestrictions(e.target.checked)}
+              />
+              <span>Include {roadRestrictions?.returned ?? 0} Toronto Road Restrictions</span>
+            </label>
+
             <div className="stack-buttons">
+              <button
+                type="button"
+                className={cascadeResult ? 'sim-btn sim-btn-cascade active' : 'sim-btn sim-btn-cascade'}
+                disabled={!!busyAction}
+                onClick={() => void handleRunCascade()}
+              >
+                <span>
+                  <b>Run 30-Min Cascade Physics</b> @ {formatClock(simSeconds).slice(0, 5)}
+                </span>
+                <small>
+                  BPR congestion spillover + pipe pressure decay ({ambientTempC > 0 ? `+${ambientTempC}°C` : `${ambientTempC}°C`})
+                </small>
+              </button>
+
               {pipelines?.anomalies.map((anom) => (
                 <button
                   key={anom.anomaly_id}
@@ -841,12 +938,73 @@ export function WorldApp() {
                 </button>
               )}
 
-              {activeRipple && (
+              {(activeRipple || cascadeResult) && (
                 <button type="button" className="restore-btn" onClick={handleRestoreBaseline}>
                   Restore Baseline Network
                 </button>
               )}
             </div>
+
+            {cascadeResult && activeCascadeFrame && (
+              <div className="cascade-card">
+                <div className="cascade-card-header">
+                  <strong>
+                    30-MIN CASCADE · t+{activeCascadeFrame.t_min}m ({cascadeResult.clock_label})
+                  </strong>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => setCascadePlaying((p) => !p)}
+                  >
+                    {cascadePlaying ? 'Pause Wave' : 'Play Wave'}
+                  </button>
+                </div>
+
+                <input
+                  aria-label="Cascade wave time step"
+                  className="matrix-time-scrubber"
+                  type="range"
+                  min={0}
+                  max={cascadeResult.steps.length - 1}
+                  value={cascadeStepIdx}
+                  onChange={(e) => {
+                    setCascadePlaying(false);
+                    setCascadeStepIdx(Number(e.target.value));
+                  }}
+                />
+
+                <div className="ripple-metrics-row">
+                  <div>
+                    <span>Isolated Pipe Pressure</span>
+                    <strong className="text-amber">{activeCascadeFrame.isolated_pipe_pressure_kpa.toFixed(0)} kPa</strong>
+                  </div>
+                  <div>
+                    <span>Max Road V/C Ratio</span>
+                    <strong className={activeCascadeFrame.max_vc_ratio >= 1.15 ? 'text-danger' : 'text-amber'}>
+                      {activeCascadeFrame.max_vc_ratio.toFixed(2)}x
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Congested / Gridlock</span>
+                    <strong>
+                      {activeCascadeFrame.congested_edge_count} / {activeCascadeFrame.gridlock_edge_count} streets
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Lateral Supply Risk</span>
+                    <strong className={cascadeResult.winter_heating_risk_level === 'CRITICAL' ? 'text-danger' : ''}>
+                      {cascadeResult.dependent_buildings_count} bldgs ({cascadeResult.winter_heating_risk_level})
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="deferral-callout">
+                  Night Window ROI (02:30 AM):{' '}
+                  <b>{cascadeResult.congestion_reduction_pct_if_deferred_to_night.toFixed(0)}% less street spillover</b>{' '}
+                  (off-peak congested: {cascadeResult.offpeak_congested_edges})
+                </div>
+              </div>
+            )}
 
             {activeRipple && (
               <div className="ripple-result-card">
@@ -894,8 +1052,11 @@ export function WorldApp() {
                 roads={roads}
                 pipelines={pipelines}
                 permits={permits}
+                roadRestrictions={roadRestrictions}
                 rewindDiff={rewindDiff}
                 proposedMassing={proposedMassing}
+                activeCascadeFrame={activeCascadeFrame}
+                dependentBuildingIds={dependentBuildingIds}
                 placementMode={placementMode}
                 matrixMode={matrixMode}
                 thermalBand={thermalBand}
@@ -905,6 +1066,7 @@ export function WorldApp() {
                 disabledEdgeIds={disabledEdgeIds}
                 subsurfaceXray={subsurfaceXray}
                 showPermits={showPermits}
+                showRoadRestrictions={showRoadRestrictions}
                 selectedEntity={selectedEntity}
                 onSelectEntity={handleSelectEntity}
                 onPickCoordinate={handlePickCoordinate}
@@ -916,8 +1078,11 @@ export function WorldApp() {
                 roads={roads}
                 pipelines={pipelines}
                 permits={permits}
+                roadRestrictions={roadRestrictions}
                 rewindDiff={rewindDiff}
                 proposedMassing={proposedMassing}
+                activeCascadeFrame={activeCascadeFrame}
+                dependentBuildingIds={dependentBuildingIds}
                 placementMode={placementMode}
                 matrixMode={matrixMode}
                 activeVehicles={activeVehicles}
@@ -925,6 +1090,7 @@ export function WorldApp() {
                 selectedSegmentId={selectedSegmentId}
                 disabledEdgeIds={disabledEdgeIds}
                 showPermits={showPermits}
+                showRoadRestrictions={showRoadRestrictions}
                 onSelectEntity={handleSelectEntity}
                 onPickCoordinate={handlePickCoordinate}
               />
@@ -1114,6 +1280,23 @@ export function WorldApp() {
                 <dd>
                   {selectedEntity.data.depth_pct}% · ERF {selectedEntity.data.estimated_repair_factor}
                 </dd>
+              </dl>
+            ) : selectedEntity.kind === 'restriction' ? (
+              <dl className="inspector-dl">
+                <dt>Entity Type</dt>
+                <dd>Toronto Road Restriction (Archived Feed)</dd>
+                <dt>Road / Event</dt>
+                <dd><strong>{selectedEntity.data.road}</strong> · {selectedEntity.data.name}</dd>
+                <dt>Agency / Contractor</dt>
+                <dd>{selectedEntity.data.source} ({selectedEntity.data.contractor})</dd>
+                <dt>Impact / Capacity Penalty</dt>
+                <dd>
+                  <b>{selectedEntity.data.max_impact}</b> (-{Math.round(selectedEntity.data.capacity_penalty * 100)}% capacity)
+                </dd>
+                <dt>Schedule / Directions</dt>
+                <dd>{selectedEntity.data.schedule} · {selectedEntity.data.directions_affected}</dd>
+                <dt>Description</dt>
+                <dd>{selectedEntity.data.description || '—'}</dd>
               </dl>
             ) : (
               <dl className="inspector-dl">

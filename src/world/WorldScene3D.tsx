@@ -12,11 +12,13 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type {
   ActiveVehiclePoint,
   BuildingsCollection,
+  CascadeStepFrame,
   FlowPulsePoint,
   PermitsCollection,
   PipelinesPayload,
   ProposedMassingResult,
   RewindDiffResponse,
+  RoadRestrictionsCollection,
   RoadsCollection,
   SelectedEntity,
 } from './types';
@@ -26,8 +28,11 @@ interface WorldScene3DProps {
   roads: RoadsCollection | null;
   pipelines: PipelinesPayload | null;
   permits: PermitsCollection | null;
+  roadRestrictions: RoadRestrictionsCollection | null;
   rewindDiff: RewindDiffResponse | null;
   proposedMassing: ProposedMassingResult | null;
+  activeCascadeFrame: CascadeStepFrame | null;
+  dependentBuildingIds: string[];
   placementMode: boolean;
   matrixMode: boolean;
   thermalBand: number;
@@ -37,6 +42,7 @@ interface WorldScene3DProps {
   disabledEdgeIds: number[];
   subsurfaceXray: boolean;
   showPermits: boolean;
+  showRoadRestrictions: boolean;
   selectedEntity: SelectedEntity | null;
   onSelectEntity: (entity: SelectedEntity) => void;
   onPickCoordinate: (lon: number, lat: number) => void;
@@ -65,8 +71,11 @@ export function WorldScene3D({
   roads,
   pipelines,
   permits,
+  roadRestrictions,
   rewindDiff,
   proposedMassing,
+  activeCascadeFrame,
+  dependentBuildingIds,
   placementMode,
   matrixMode,
   thermalBand,
@@ -76,6 +85,7 @@ export function WorldScene3D({
   disabledEdgeIds,
   subsurfaceXray,
   showPermits,
+  showRoadRestrictions,
   selectedEntity,
   onSelectEntity,
   onPickCoordinate,
@@ -93,6 +103,7 @@ export function WorldScene3D({
     roads,
     pipelines,
     permits,
+    roadRestrictions,
     placementMode,
     onSelectEntity,
     onPickCoordinate,
@@ -102,6 +113,7 @@ export function WorldScene3D({
     roads,
     pipelines,
     permits,
+    roadRestrictions,
     placementMode,
     onSelectEntity,
     onPickCoordinate,
@@ -162,6 +174,7 @@ export function WorldScene3D({
           roads: rCol,
           pipelines: pCol,
           permits: pmCol,
+          roadRestrictions: rrCol,
           placementMode: isPlacing,
           onSelectEntity: select,
           onPickCoordinate: pickCoord,
@@ -209,6 +222,10 @@ export function WorldScene3D({
           const pid = entId.slice('permit:'.length);
           const perm = pmCol?.features.find((f) => f.properties.permit_id === pid);
           if (perm) select({ kind: 'permit', data: perm.properties });
+        } else if (entId.startsWith('restriction:')) {
+          const rid = entId.slice('restriction:'.length);
+          const rr = rrCol?.features.find((f) => f.properties.id === rid);
+          if (rr) select({ kind: 'restriction', data: rr.properties });
         }
       }, C.ScreenSpaceEventType.LEFT_CLICK);
 
@@ -256,6 +273,7 @@ export function WorldScene3D({
 
       const selectedBldgId = selectedEntity?.kind === 'building' ? selectedEntity.data.feature_id : null;
       const changedIds = new Set(rewindDiff?.changed_features_4326.map((f) => f.properties.feature_id) ?? []);
+      const dependentSet = new Set(dependentBuildingIds);
       const alphaScale = subsurfaceXray ? 0.34 : matrixMode ? 0.88 : 1.0;
       const matrixNonPirHex =
         thermalBand >= 5 ? '#f59e0b' : thermalBand >= 3 ? '#10b981' : '#065f46';
@@ -273,6 +291,8 @@ export function WorldScene3D({
           color = C.Color.fromCssColorString('#10b981').withAlpha(subsurfaceXray ? 0.78 : 0.94);
         } else if (p.in_pir) {
           color = C.Color.fromCssColorString('#ef4444').withAlpha(subsurfaceXray ? 0.68 : 0.9);
+        } else if (dependentSet.has(p.feature_id)) {
+          color = C.Color.fromCssColorString('#d946ef').withAlpha(subsurfaceXray ? 0.72 : 0.9);
         } else if (matrixMode) {
           if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
             color = C.Color.fromCssColorString(matrixNonPirHex).withAlpha(0.82 * (subsurfaceXray ? 0.45 : 1.0));
@@ -332,7 +352,7 @@ export function WorldScene3D({
     return () => {
       cancelled = true;
     };
-  }, [ready, buildings, rewindDiff, subsurfaceXray, matrixMode, thermalBand, selectedEntity]);
+  }, [ready, buildings, rewindDiff, dependentBuildingIds, subsurfaceXray, matrixMode, thermalBand, selectedEntity]);
 
   // High-frequency 60 FPS update of live TTC GTFS vehicles & subsurface gas flow pulses
   useEffect(() => {
@@ -520,7 +540,55 @@ export function WorldScene3D({
         }
       }
 
-      // 5. 3D What-If HYPOTHETICAL Proposed Massing Volume
+      // 5. Time-Stepped Cascade Congestion Spillover Layer
+      if (activeCascadeFrame) {
+        for (const edge of activeCascadeFrame.spilled_edges) {
+          const flat = edge.geometry_4326.coordinates.flatMap((c) => [c[0], c[1], 2.6]);
+          const hex =
+            edge.severity === 'gridlock' ? '#dc2626' : edge.severity === 'congested' ? '#f97316' : '#facc15';
+          const width = edge.severity === 'gridlock' ? 9 : edge.severity === 'congested' ? 7 : 4.5;
+          ds.entities.add({
+            polyline: {
+              positions: C.Cartesian3.fromDegreesArrayHeights(flat),
+              width,
+              material: C.Color.fromCssColorString(hex),
+            },
+          });
+        }
+      }
+
+      // 6. Live / Archived Toronto Road Restrictions Layer
+      if (showRoadRestrictions && roadRestrictions) {
+        for (const rr of roadRestrictions.features) {
+          const rid = rr.properties.id;
+          const colorHex = rr.properties.max_impact === 'High' ? '#f97316' : '#fbbf24';
+          if (rr.geometry.type === 'LineString') {
+            const flat = rr.geometry.coordinates.flatMap((c) => [c[0], c[1], 3.4]);
+            ds.entities.add({
+              id: `restriction:${rid}`,
+              polyline: {
+                positions: C.Cartesian3.fromDegreesArrayHeights(flat),
+                width: 6,
+                material: C.Color.fromCssColorString(colorHex),
+              },
+            });
+          } else {
+            const [lon, lat] = rr.geometry.coordinates;
+            ds.entities.add({
+              id: `restriction:${rid}`,
+              position: C.Cartesian3.fromDegrees(lon, lat, 16),
+              point: {
+                pixelSize: 10,
+                color: C.Color.fromCssColorString(colorHex),
+                outlineColor: C.Color.BLACK,
+                outlineWidth: 2,
+              },
+            });
+          }
+        }
+      }
+
+      // 7. 3D What-If HYPOTHETICAL Proposed Massing Volume
       if (proposedMassing) {
         const ring = proposedMassing.proposed_feature_4326.geometry.coordinates[0];
         const flat = ring.flatMap((pt) => [pt[0], pt[1]]);
@@ -562,11 +630,14 @@ export function WorldScene3D({
     roads,
     pipelines,
     permits,
+    roadRestrictions,
+    activeCascadeFrame,
     proposedMassing,
     selectedSegmentId,
     disabledEdgeIds,
     subsurfaceXray,
     showPermits,
+    showRoadRestrictions,
     selectedEntity,
   ]);
 

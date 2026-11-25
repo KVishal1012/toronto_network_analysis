@@ -5,6 +5,7 @@
 import type {
   BuildingsCollection,
   ByonUploadResult,
+  CascadeSimulationResult,
   CorridorAuditResult,
   EvidenceBriefResponse,
   IntegrityDigRippleResult,
@@ -15,6 +16,7 @@ import type {
   ProposedMassingResult,
   RewindDiffResponse,
   RoadClosureRippleResult,
+  RoadRestrictionsCollection,
   RoadsCollection,
   StudyAreaSummary,
   TenantSummaryItem,
@@ -138,4 +140,20 @@ export const worldApi = {
     });
     return fetchJson<MatrixTelemetryResponse>(`/v1/matrix/telemetry?${params.toString()}`);
   },
+
+  getRoadRestrictions: () =>
+    fetchJson<RoadRestrictionsCollection>('/v1/road-restrictions'),
+
+  runCascadeSimulation: (payload: {
+    anomaly_id: string;
+    minute_of_day: number;
+    ambient_temp_c: number;
+    include_road_restrictions: boolean;
+    tenant_id?: string;
+  }) =>
+    fetchJson<CascadeSimulationResult>('/v1/scenarios/cascade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 };

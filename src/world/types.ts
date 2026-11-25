@@ -394,9 +394,92 @@ export interface FlowPulsePoint {
   halted: boolean;
 }
 
+export interface RoadRestrictionProperties {
+  id: string;
+  road: string;
+  name: string;
+  source: string;
+  work_event_type: string;
+  contractor: string;
+  max_impact: string;
+  curr_impact: string;
+  directions_affected: string;
+  schedule: string;
+  description: string;
+  capacity_penalty: number;
+  matched_edge_ids: number[];
+  date_window: string;
+}
+
+export type RoadRestrictionFeature = Feature<Point | LineString, RoadRestrictionProperties>;
+
+export interface RoadRestrictionsCollection extends FeatureCollection<Point | LineString, RoadRestrictionProperties> {
+  snapshot_id: string;
+  reality_tier: string;
+  receipt: {
+    name: string;
+    sha256: string;
+    retrieved_at: string | null;
+    source_url: string | null;
+    limitation: string;
+  };
+  returned: number;
+  impact_counts: { High: number; Medium: number; Low: number };
+}
+
+export interface CascadeEdgeState {
+  edge_id: number;
+  street_name: string;
+  road_class: string;
+  vc_ratio: number;
+  delay_multiplier: number;
+  severity: 'normal' | 'elevated' | 'congested' | 'gridlock';
+  geometry_4326: LineString;
+}
+
+export interface CascadeStepFrame {
+  t_min: number;
+  congested_edge_count: number;
+  gridlock_edge_count: number;
+  max_vc_ratio: number;
+  mean_delay_multiplier: number;
+  isolated_pipe_pressure_kpa: number;
+  bypass_feeder_pressure_drop_pct: number;
+  spilled_edges: CascadeEdgeState[];
+}
+
+export interface CascadeSimulationResult {
+  scenario_id: string;
+  anomaly_id: string;
+  segment_id: string;
+  tenant_id: string;
+  data_classification: string;
+  coupled_surface_edge_id: number;
+  isolation_valve_ids: string[];
+  minute_of_day: number;
+  clock_label: string;
+  ambient_temp_c: number;
+  include_road_restrictions: boolean;
+  active_restrictions_applied: number;
+  dependent_buildings_count: number;
+  dependent_four_plus_towers: number;
+  dependent_volume_m3: number;
+  dependent_feature_ids: string[];
+  winter_heating_risk_level: 'CRITICAL' | 'ELEVATED' | 'MODERATE';
+  offpeak_max_vc_ratio: number;
+  offpeak_congested_edges: number;
+  congestion_reduction_pct_if_deferred_to_night: number;
+  steps: CascadeStepFrame[];
+  reality_tiers: { tier: string; detail: string }[];
+  tool_version: string;
+  input_hash_sha256: string;
+  disclosures: string[];
+}
+
 export type SelectedEntity =
   | { kind: 'building'; data: BuildingProperties }
   | { kind: 'road'; data: RoadProperties }
   | { kind: 'pipeline'; data: PipelineSegmentProperties }
   | { kind: 'anomaly'; data: PipelineAnomaly }
-  | { kind: 'permit'; data: PermitProperties };
+  | { kind: 'permit'; data: PermitProperties }
+  | { kind: 'restriction'; data: RoadRestrictionProperties };

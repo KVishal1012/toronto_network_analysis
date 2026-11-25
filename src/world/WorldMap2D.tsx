@@ -18,11 +18,13 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import type {
   ActiveVehiclePoint,
   BuildingsCollection,
+  CascadeStepFrame,
   FlowPulsePoint,
   PermitsCollection,
   PipelinesPayload,
   ProposedMassingResult,
   RewindDiffResponse,
+  RoadRestrictionsCollection,
   RoadsCollection,
   SelectedEntity,
 } from './types';
@@ -32,8 +34,11 @@ interface WorldMap2DProps {
   roads: RoadsCollection | null;
   pipelines: PipelinesPayload | null;
   permits: PermitsCollection | null;
+  roadRestrictions: RoadRestrictionsCollection | null;
   rewindDiff: RewindDiffResponse | null;
   proposedMassing: ProposedMassingResult | null;
+  activeCascadeFrame: CascadeStepFrame | null;
+  dependentBuildingIds: string[];
   placementMode: boolean;
   matrixMode: boolean;
   activeVehicles: ActiveVehiclePoint[];
@@ -41,6 +46,7 @@ interface WorldMap2DProps {
   selectedSegmentId: string | null;
   disabledEdgeIds: number[];
   showPermits: boolean;
+  showRoadRestrictions: boolean;
   onSelectEntity: (entity: SelectedEntity) => void;
   onPickCoordinate: (lon: number, lat: number) => void;
 }
@@ -65,8 +71,11 @@ export function WorldMap2D({
   roads,
   pipelines,
   permits,
+  roadRestrictions,
   rewindDiff,
   proposedMassing,
+  activeCascadeFrame,
+  dependentBuildingIds,
   placementMode,
   matrixMode,
   activeVehicles,
@@ -74,6 +83,7 @@ export function WorldMap2D({
   selectedSegmentId,
   disabledEdgeIds,
   showPermits,
+  showRoadRestrictions,
   onSelectEntity,
   onPickCoordinate,
 }: WorldMap2DProps) {
@@ -86,6 +96,7 @@ export function WorldMap2D({
     roads,
     pipelines,
     permits,
+    roadRestrictions,
     placementMode,
     onSelectEntity,
     onPickCoordinate,
@@ -95,6 +106,7 @@ export function WorldMap2D({
     roads,
     pipelines,
     permits,
+    roadRestrictions,
     placementMode,
     onSelectEntity,
     onPickCoordinate,
@@ -118,10 +130,13 @@ export function WorldMap2D({
       map.addSource('zones-200m', { type: 'geojson', data: EMPTY_FC });
       map.addSource('zones-pir', { type: 'geojson', data: EMPTY_FC });
       map.addSource('buildings-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('dependent-bldgs-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('rewind-diff-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('proposed-massing-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('roads-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('roads-closed-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('cascade-spill-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('restrictions-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('permits-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('pipelines-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('valves-src', { type: 'geojson', data: EMPTY_FC });
@@ -193,6 +208,17 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'dependent-bldgs-2d',
+        type: 'fill',
+        source: 'dependent-bldgs-src',
+        paint: {
+          'fill-color': '#d946ef',
+          'fill-opacity': 0.85,
+          'fill-outline-color': '#fdf4ff',
+        },
+      });
+
+      map.addLayer({
         id: 'roads-2d',
         type: 'line',
         source: 'roads-src',
@@ -210,6 +236,57 @@ export function WorldMap2D({
         paint: {
           'line-color': '#ec4899',
           'line-width': 7,
+        },
+      });
+
+      map.addLayer({
+        id: 'cascade-spill-2d',
+        type: 'line',
+        source: 'cascade-spill-src',
+        paint: {
+          'line-color': [
+            'match',
+            ['get', 'severity'],
+            'gridlock',
+            '#dc2626',
+            'congested',
+            '#f97316',
+            '#facc15',
+          ],
+          'line-width': [
+            'match',
+            ['get', 'severity'],
+            'gridlock',
+            7,
+            'congested',
+            5.5,
+            3.5,
+          ],
+          'line-opacity': 0.94,
+        },
+      });
+
+      map.addLayer({
+        id: 'restrictions-line-2d',
+        type: 'line',
+        source: 'restrictions-src',
+        filter: ['==', ['geometry-type'], 'LineString'],
+        paint: {
+          'line-color': ['case', ['==', ['get', 'max_impact'], 'High'], '#f97316', '#fbbf24'],
+          'line-width': 4.5,
+        },
+      });
+
+      map.addLayer({
+        id: 'restrictions-pt-2d',
+        type: 'circle',
+        source: 'restrictions-src',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 6,
+          'circle-color': ['case', ['==', ['get', 'max_impact'], 'High'], '#f97316', '#fbbf24'],
+          'circle-stroke-color': '#090d16',
+          'circle-stroke-width': 1.5,
         },
       });
 
@@ -305,7 +382,15 @@ export function WorldMap2D({
         },
       });
 
-      const interactiveLayers = ['anomalies-2d', 'pipelines-2d', 'permits-2d', 'roads-2d', 'buildings-2d'];
+      const interactiveLayers = [
+        'anomalies-2d',
+        'pipelines-2d',
+        'restrictions-line-2d',
+        'restrictions-pt-2d',
+        'permits-2d',
+        'roads-2d',
+        'buildings-2d',
+      ];
 
       map.on('click', (e: MapMouseEvent) => {
         const {
@@ -313,6 +398,7 @@ export function WorldMap2D({
           roads: rCol,
           pipelines: pCol,
           permits: pmCol,
+          roadRestrictions: rrCol,
           placementMode: isPlacing,
           onSelectEntity: select,
           onPickCoordinate: pickCoord,
@@ -335,6 +421,10 @@ export function WorldMap2D({
           const sid = String(top.properties?.segment_id);
           const found = pCol?.features.find((f) => f.properties.segment_id === sid);
           if (found) select({ kind: 'pipeline', data: found.properties });
+        } else if (top.layer.id === 'restrictions-line-2d' || top.layer.id === 'restrictions-pt-2d') {
+          const rid = String(top.properties?.id);
+          const found = rrCol?.features.find((f) => f.properties.id === rid);
+          if (found) select({ kind: 'restriction', data: found.properties });
         } else if (top.layer.id === 'permits-2d') {
           const pid = String(top.properties?.permit_id);
           const found = pmCol?.features.find((f) => f.properties.permit_id === pid);
@@ -381,6 +471,15 @@ export function WorldMap2D({
 
     if (buildings) {
       (map.getSource('buildings-src') as GeoJSONSource | undefined)?.setData(buildings);
+      if (dependentBuildingIds.length > 0) {
+        const depSet = new Set(dependentBuildingIds);
+        (map.getSource('dependent-bldgs-src') as GeoJSONSource | undefined)?.setData({
+          type: 'FeatureCollection',
+          features: buildings.features.filter((f) => depSet.has(f.properties.feature_id)),
+        });
+      } else {
+        (map.getSource('dependent-bldgs-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      }
     }
 
     if (rewindDiff) {
@@ -415,6 +514,25 @@ export function WorldMap2D({
       (map.getSource('permits-src') as GeoJSONSource | undefined)?.setData(permits);
     } else {
       (map.getSource('permits-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (roadRestrictions && showRoadRestrictions) {
+      (map.getSource('restrictions-src') as GeoJSONSource | undefined)?.setData(roadRestrictions);
+    } else {
+      (map.getSource('restrictions-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (activeCascadeFrame) {
+      (map.getSource('cascade-spill-src') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: activeCascadeFrame.spilled_edges.map((e) => ({
+          type: 'Feature',
+          geometry: e.geometry_4326,
+          properties: { edge_id: e.edge_id, vc_ratio: e.vc_ratio, severity: e.severity },
+        })),
+      });
+    } else {
+      (map.getSource('cascade-spill-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
     if (pipelines) {
@@ -477,9 +595,13 @@ export function WorldMap2D({
     roads,
     pipelines,
     permits,
+    roadRestrictions,
+    activeCascadeFrame,
+    dependentBuildingIds,
     selectedSegmentId,
     disabledEdgeIds,
     showPermits,
+    showRoadRestrictions,
   ]);
 
   // High-frequency live TTC transit & gas flow pulse updates

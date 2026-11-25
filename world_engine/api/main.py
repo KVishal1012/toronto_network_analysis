@@ -32,6 +32,7 @@ from world_engine.core.byon_upload import (
     ingest_byon_upload,
     list_available_tenants,
 )
+from world_engine.core.cascade_physics import CascadeSimulationResult, run_cascade_simulation
 from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
 from world_engine.core.matrix_pulse import (
     MatrixTelemetryResponse,
@@ -50,6 +51,7 @@ from world_engine.core.rewind_replay import (
     RewindDiffResponse,
     compare_corridor_snapshots,
 )
+from world_engine.core.road_restrictions import load_pilot_road_restrictions
 from world_engine.core.what_if_massing import ProposedMassingResult, simulate_proposed_massing
 from world_engine.db import get_connection
 
@@ -102,6 +104,15 @@ class EvidenceBriefRequest(BaseModel):
     snapshot_id: str = DEFAULT_SNAPSHOT_ID
     tenant_id: str = DEFAULT_TENANT_ID
     persist_scenarios: bool = False
+
+
+class CascadeRequest(BaseModel):
+    anomaly_id: str
+    minute_of_day: int = Field(495, ge=0, le=1439)
+    ambient_temp_c: float = Field(-12.0, ge=-35.0, le=45.0)
+    include_road_restrictions: bool = True
+    snapshot_id: str = DEFAULT_SNAPSHOT_ID
+    tenant_id: str = DEFAULT_TENANT_ID
 
 
 @app.get("/v1/health")
@@ -623,3 +634,26 @@ def get_matrix_telemetry(
         snapshot_id=snapshot_id,
         tenant_id=tenant_id,
     )
+
+
+@app.get("/v1/road-restrictions")
+def get_road_restrictions(snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID)) -> dict[str, Any]:
+    """Return verified Toronto Road Restrictions v3 intersecting the Yonge-Eglinton pilot bounds."""
+    return load_pilot_road_restrictions(snapshot_id=snapshot_id)
+
+
+@app.post("/v1/scenarios/cascade", response_model=CascadeSimulationResult)
+def run_cascade_physics(req: CascadeRequest) -> CascadeSimulationResult:
+    try:
+        return run_cascade_simulation(
+            anomaly_id=req.anomaly_id,
+            minute_of_day=req.minute_of_day,
+            ambient_temp_c=req.ambient_temp_c,
+            include_road_restrictions=req.include_road_restrictions,
+            snapshot_id=req.snapshot_id,
+            tenant_id=req.tenant_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
