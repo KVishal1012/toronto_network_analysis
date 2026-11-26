@@ -28,6 +28,7 @@ import type {
   PermitsCollection,
   PipelinesPayload,
   ProposedMassingResult,
+  RenderMode3D,
   RewindDiffResponse,
   RoadClosureRippleResult,
   RoadRestrictionsCollection,
@@ -44,6 +45,7 @@ type TimelineMode = '2025' | '2018' | 'diff';
 
 const SNAP_2025 = 'yonge-eglinton-2026-pilot-v1';
 const SNAP_2018 = 'yonge-eglinton-2018-historical-v1';
+const ENV_GOOGLE_MAPS_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
 
 const SAMPLE_ENTERPRISE_GEOJSON = {
   type: 'FeatureCollection',
@@ -157,6 +159,31 @@ export function WorldApp() {
   const lastFrameRef = useRef<number | null>(null);
   const simSecondsRef = useRef<number>(simSeconds);
   simSecondsRef.current = simSeconds;
+
+  const [sessionGoogleKey, setSessionGoogleKey] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('world-google-maps-key') || '';
+    } catch {
+      return '';
+    }
+  });
+  const activeGoogleKey = sessionGoogleKey.trim() || ENV_GOOGLE_MAPS_KEY;
+  const [renderMode, setRenderMode] = useState<RenderMode3D>(() =>
+    activeGoogleKey ? 'photoreal' : 'architectural'
+  );
+
+  function handleSetSessionGoogleKey(key: string) {
+    setSessionGoogleKey(key);
+    try {
+      if (key) {
+        sessionStorage.setItem('world-google-maps-key', key);
+      } else {
+        sessionStorage.removeItem('world-google-maps-key');
+      }
+    } catch {
+      // Ignore browser sessionStorage restrictions
+    }
+  }
 
   const activeBuildingSnapshot = timelineMode === '2018' ? SNAP_2018 : SNAP_2025;
 
@@ -1068,6 +1095,11 @@ export function WorldApp() {
                 showPermits={showPermits}
                 showRoadRestrictions={showRoadRestrictions}
                 selectedEntity={selectedEntity}
+                renderMode={renderMode}
+                simSeconds={simSeconds}
+                googleApiKey={activeGoogleKey}
+                onSelectRenderMode={setRenderMode}
+                onSetSessionGoogleKey={handleSetSessionGoogleKey}
                 onSelectEntity={handleSelectEntity}
                 onPickCoordinate={handlePickCoordinate}
               />
@@ -1343,6 +1375,7 @@ export function WorldApp() {
               <li>2018 vs. 2025 Rewind &amp; Replay reconciles footprints spatially and quarantines minor polygon edits.</li>
               <li>Enterprise BYON uploads stay isolated per <code>tenant_id</code> and never overwrite <code>public_demo</code>.</li>
               <li>3D What-If towers are strictly hypothetical and never modify baseline records.</li>
+              <li>Google Photorealistic 3D Tiles (when active) are strictly visual context; zero tile geometry is cached or used in PostGIS calculations.</li>
             </ul>
           </section>
         </aside>

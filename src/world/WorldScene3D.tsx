@@ -1,22 +1,37 @@
 /**
  * Proprietary Commercial 3D Viewport — Toronto Urban & Subsurface Intelligence
- * Batched 60 FPS CesiumJS 3D Massing + Rewind & Replay Diffs + 3D What-If Hypothetical
- * Tower Extrusion + Metric PIR/Corridor Zones + Subsurface X-Ray Mode.
+ * 3-Mode 3D Visual Renderer:
+ *   1. Photoreal 3D (Google Photorealistic 3D Tiles — visual context only, draped overlays)
+ *   2. Sun & Shadows (Offline-safe OGL-Toronto 3D Massing + real-time solar lighting & shadows)
+ *   3. Matrix Telemetry (Dark cybernetic subsurface X-Ray + thermal band view)
  *
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useEffect, useRef, useState } from 'react';
-import type { Viewer, Primitive, CustomDataSource, PointPrimitiveCollection } from 'cesium';
+import type {
+  Viewer,
+  Primitive,
+  CustomDataSource,
+  PointPrimitiveCollection,
+  Cesium3DTileset,
+} from 'cesium';
 import type { Geometry, Polygon, MultiPolygon } from 'geojson';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
+import {
+  TORONTO_ELLIPSOID_GROUND_M,
+  findBuildingAtLonLat,
+  simSecondsToTorontoIsoDate,
+} from './photorealHelpers';
 import type {
   ActiveVehiclePoint,
   BuildingsCollection,
   CascadeStepFrame,
   FlowPulsePoint,
   PermitsCollection,
+  PhotorealStatus,
   PipelinesPayload,
   ProposedMassingResult,
+  RenderMode3D,
   RewindDiffResponse,
   RoadRestrictionsCollection,
   RoadsCollection,
@@ -44,6 +59,11 @@ interface WorldScene3DProps {
   showPermits: boolean;
   showRoadRestrictions: boolean;
   selectedEntity: SelectedEntity | null;
+  renderMode: RenderMode3D;
+  simSeconds: number;
+  googleApiKey: string;
+  onSelectRenderMode: (mode: RenderMode3D) => void;
+  onSetSessionGoogleKey: (key: string) => void;
   onSelectEntity: (entity: SelectedEntity) => void;
   onPickCoordinate: (lon: number, lat: number) => void;
 }
@@ -87,16 +107,31 @@ export function WorldScene3D({
   showPermits,
   showRoadRestrictions,
   selectedEntity,
+  renderMode,
+  simSeconds,
+  googleApiKey,
+  onSelectRenderMode,
+  onSetSessionGoogleKey,
   onSelectEntity,
   onPickCoordinate,
 }: WorldScene3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
   const bldgPrimitiveRef = useRef<Primitive | null>(null);
+  const tilesetRef = useRef<Cesium3DTileset | null>(null);
   const overlayRef = useRef<CustomDataSource | null>(null);
   const livePointsRef = useRef<PointPrimitiveCollection | null>(null);
   const cesiumRef = useRef<typeof import('cesium') | null>(null);
+  const prevPhotorealRef = useRef<boolean>(false);
+
   const [ready, setReady] = useState(false);
+  const [photorealStatus, setPhotorealStatus] = useState<PhotorealStatus>('idle');
+  const [photorealMessage, setPhotorealMessage] = useState<string>('');
+  const [keyInputOpen, setKeyInputOpen] = useState(false);
+  const [keyDraft, setKeyDraft] = useState('');
+
+  const isPhotorealActive =
+    renderMode === 'photoreal' && (photorealStatus === 'loading' || photorealStatus === 'ready');
 
   const dataRefs = useRef({
     buildings,
@@ -105,6 +140,7 @@ export function WorldScene3D({
     permits,
     roadRestrictions,
     placementMode,
+    isPhotorealActive,
     onSelectEntity,
     onPickCoordinate,
   });
@@ -115,10 +151,12 @@ export function WorldScene3D({
     permits,
     roadRestrictions,
     placementMode,
+    isPhotorealActive,
     onSelectEntity,
     onPickCoordinate,
   };
 
+  // Initialize Cesium Viewer once
   useEffect(() => {
     if (!containerRef.current) return;
     let disposed = false;
@@ -140,7 +178,8 @@ export function WorldScene3D({
         selectionIndicator: false,
         infoBox: false,
         skyBox: false,
-        skyAtmosphere: false,
+        skyAtmosphere: new C.SkyAtmosphere(),
+        shadows: false,
         requestRenderMode: true,
         maximumRenderTimeChange: Infinity,
       });
@@ -176,56 +215,95 @@ export function WorldScene3D({
           permits: pmCol,
           roadRestrictions: rrCol,
           placementMode: isPlacing,
+          isPhotorealActive: photorealOn,
           onSelectEntity: select,
           onPickCoordinate: pickCoord,
         } = dataRefs.current;
 
         if (isPlacing) {
-          const ray = viewer.camera.getPickRay(movement.position);
-          if (ray) {
-            const cartesian = viewer.scene.globe.pick(ray, viewer.scene);
-            if (cartesian) {
-              const carto = C.Cartographic.fromCartesian(cartesian);
-              pickCoord(
-                Number(C.Math.toDegrees(carto.longitude).toFixed(6)),
-                Number(C.Math.toDegrees(carto.latitude).toFixed(6))
-              );
-              return;
+          let cartesian: import('cesium').Cartesian3 | undefined;
+          if (photorealOn && viewer.scene.pickPositionSupported) {
+            cartesian = viewer.scene.pickPosition(movement.position);
+          }
+          if (!cartesian) {
+            const ray = viewer.camera.getPickRay(movement.position);
+            if (ray) {
+              cartesian = viewer.scene.globe.pick(ray, viewer.scene);
             }
+          }
+          if (!cartesian) {
+            cartesian = viewer.camera.pickEllipsoid(movement.position, viewer.scene.globe.ellipsoid);
+          }
+          if (cartesian) {
+            const carto = C.Cartographic.fromCartesian(cartesian);
+            pickCoord(
+              Number(C.Math.toDegrees(carto.longitude).toFixed(6)),
+              Number(C.Math.toDegrees(carto.latitude).toFixed(6))
+            );
+            return;
           }
         }
 
         const picked = viewer.scene.pick(movement.position);
-        if (!picked || !picked.id) return;
+        if (picked && picked.id) {
+          if (typeof picked.id === 'string' && picked.id.startsWith('bldg-pick:')) {
+            const fid = picked.id.slice('bldg-pick:'.length);
+            const found = bCol?.features.find((f) => f.properties.feature_id === fid);
+            if (found) select({ kind: 'building', data: found.properties });
+            return;
+          }
 
-        if (typeof picked.id === 'string' && picked.id.startsWith('bldg-pick:')) {
-          const fid = picked.id.slice('bldg-pick:'.length);
-          const found = bCol?.features.find((f) => f.properties.feature_id === fid);
-          if (found) select({ kind: 'building', data: found.properties });
-          return;
+          const entId = typeof picked.id?.id === 'string' ? (picked.id.id as string) : '';
+          if (entId.startsWith('bldg-ar:')) {
+            const fid = entId.slice('bldg-ar:'.length).split(':')[0];
+            const found = bCol?.features.find((f) => f.properties.feature_id === fid);
+            if (found) select({ kind: 'building', data: found.properties });
+            return;
+          }
+          if (entId.startsWith('pipe:')) {
+            const sid = entId.slice('pipe:'.length);
+            const seg = pCol?.features.find((f) => f.properties.segment_id === sid);
+            if (seg) select({ kind: 'pipeline', data: seg.properties });
+            return;
+          }
+          if (entId.startsWith('anom:')) {
+            const aid = entId.slice('anom:'.length);
+            const anom = pCol?.anomalies.find((a) => a.anomaly_id === aid);
+            if (anom) select({ kind: 'anomaly', data: anom });
+            return;
+          }
+          if (entId.startsWith('road:')) {
+            const eid = Number(entId.slice('road:'.length));
+            const road = rCol?.features.find((f) => f.properties.edge_id === eid);
+            if (road) select({ kind: 'road', data: road.properties });
+            return;
+          }
+          if (entId.startsWith('permit:')) {
+            const pid = entId.slice('permit:'.length);
+            const perm = pmCol?.features.find((f) => f.properties.permit_id === pid);
+            if (perm) select({ kind: 'permit', data: perm.properties });
+            return;
+          }
+          if (entId.startsWith('restriction:')) {
+            const rid = entId.slice('restriction:'.length);
+            const rr = rrCol?.features.find((f) => f.properties.id === rid);
+            if (rr) select({ kind: 'restriction', data: rr.properties });
+            return;
+          }
         }
 
-        const entId = typeof picked.id?.id === 'string' ? (picked.id.id as string) : '';
-        if (entId.startsWith('pipe:')) {
-          const sid = entId.slice('pipe:'.length);
-          const seg = pCol?.features.find((f) => f.properties.segment_id === sid);
-          if (seg) select({ kind: 'pipeline', data: seg.properties });
-        } else if (entId.startsWith('anom:')) {
-          const aid = entId.slice('anom:'.length);
-          const anom = pCol?.anomalies.find((a) => a.anomaly_id === aid);
-          if (anom) select({ kind: 'anomaly', data: anom });
-        } else if (entId.startsWith('road:')) {
-          const eid = Number(entId.slice('road:'.length));
-          const road = rCol?.features.find((f) => f.properties.edge_id === eid);
-          if (road) select({ kind: 'road', data: road.properties });
-        } else if (entId.startsWith('permit:')) {
-          const pid = entId.slice('permit:'.length);
-          const perm = pmCol?.features.find((f) => f.properties.permit_id === pid);
-          if (perm) select({ kind: 'permit', data: perm.properties });
-        } else if (entId.startsWith('restriction:')) {
-          const rid = entId.slice('restriction:'.length);
-          const rr = rrCol?.features.find((f) => f.properties.id === rid);
-          if (rr) select({ kind: 'restriction', data: rr.properties });
+        // Fallback: click-to-inspect photorealistic 3D tile buildings via PostGIS footprint lookup
+        if (photorealOn && viewer.scene.pickPositionSupported) {
+          const hit = viewer.scene.pickPosition(movement.position);
+          if (hit) {
+            const carto = C.Cartographic.fromCartesian(hit);
+            const lon = C.Math.toDegrees(carto.longitude);
+            const lat = C.Math.toDegrees(carto.latitude);
+            const found = findBuildingAtLonLat(bCol, lon, lat);
+            if (found) {
+              select({ kind: 'building', data: found.properties });
+            }
+          }
         }
       }, C.ScreenSpaceEventType.LEFT_CLICK);
 
@@ -238,6 +316,7 @@ export function WorldScene3D({
       disposed = true;
       setReady(false);
       bldgPrimitiveRef.current = null;
+      tilesetRef.current = null;
       overlayRef.current = null;
       livePointsRef.current = null;
       cesiumRef.current = null;
@@ -248,9 +327,171 @@ export function WorldScene3D({
     };
   }, []);
 
-  // Rebuild batched 3D buildings primitive only on structural/band changes (never every tick)
+  // Google Photorealistic 3D Tiles lifecycle
   useEffect(() => {
-    if (!ready || !viewerRef.current || !buildings) return;
+    if (!ready || !viewerRef.current) return;
+    const viewer = viewerRef.current;
+
+    if (renderMode !== 'photoreal') {
+      if (tilesetRef.current && !viewer.isDestroyed()) {
+        viewer.scene.primitives.remove(tilesetRef.current);
+        tilesetRef.current = null;
+        viewer.scene.requestRender();
+      }
+      setPhotorealStatus('idle');
+      setPhotorealMessage('');
+      return;
+    }
+
+    const trimmedKey = googleApiKey.trim();
+    if (!trimmedKey) {
+      if (tilesetRef.current && !viewer.isDestroyed()) {
+        viewer.scene.primitives.remove(tilesetRef.current);
+        tilesetRef.current = null;
+      }
+      setPhotorealStatus('missing_key');
+      setPhotorealMessage(
+        'No Google Maps API key detected. Enter a browser key with Map Tiles API enabled, or switch to offline Sun & Shadows.'
+      );
+      return;
+    }
+
+    let cancelled = false;
+    let loadedTileset: Cesium3DTileset | null = null;
+    setPhotorealStatus('loading');
+    setPhotorealMessage('Streaming Google Photorealistic 3D Tiles…');
+
+    const failTiles = (detail?: string) => {
+      if (cancelled) return;
+      if (loadedTileset && !viewer.isDestroyed()) {
+        viewer.scene.primitives.remove(loadedTileset);
+        if (tilesetRef.current === loadedTileset) {
+          tilesetRef.current = null;
+        }
+      }
+      setPhotorealStatus('error');
+      setPhotorealMessage(
+        detail ||
+          'Google 3D Tiles blocked or failed. Ensure Map Tiles API is enabled and http://127.0.0.1:5180/* is allowed on your API key HTTP referrers.'
+      );
+    };
+
+    const timeout = window.setTimeout(() => {
+      failTiles();
+    }, 25000);
+
+    void (async () => {
+      try {
+        const C = await import('cesium');
+        if (cancelled || viewer.isDestroyed()) return;
+
+        const tileset = await C.createGooglePhotorealistic3DTileset(
+          { key: trimmedKey, onlyUsingWithGoogleGeocoder: true },
+          {
+            showCreditsOnScreen: true,
+            maximumScreenSpaceError: 8,
+            cacheBytes: 268435456,
+            maximumCacheOverflowBytes: 134217728,
+            enableCollision: false,
+          }
+        );
+
+        if (cancelled || viewer.isDestroyed()) {
+          viewer.scene.primitives.remove(tileset);
+          return;
+        }
+
+        loadedTileset = tileset;
+        tilesetRef.current = tileset;
+
+        let markedReady = false;
+        tileset.tileVisible.addEventListener(() => {
+          if (cancelled || markedReady) return;
+          markedReady = true;
+          window.clearTimeout(timeout);
+          setPhotorealStatus('ready');
+          setPhotorealMessage('Google Photorealistic 3D Tiles active · Visual context only');
+          if (!viewer.isDestroyed()) viewer.scene.requestRender();
+        });
+
+        tileset.tileFailed.addEventListener(() => {
+          window.clearTimeout(timeout);
+          failTiles();
+        });
+
+        viewer.scene.primitives.add(tileset);
+        viewer.scene.requestRender();
+      } catch {
+        window.clearTimeout(timeout);
+        failTiles();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+      if (loadedTileset && !viewer.isDestroyed()) {
+        viewer.scene.primitives.remove(loadedTileset);
+        if (tilesetRef.current === loadedTileset) {
+          tilesetRef.current = null;
+        }
+      }
+    };
+  }, [ready, renderMode, googleApiKey]);
+
+  // Environment, solar clock lighting, shadows, and camera ellipsoid offset transition
+  useEffect(() => {
+    const C = cesiumRef.current;
+    const viewer = viewerRef.current;
+    if (!ready || !C || !viewer || viewer.isDestroyed()) return;
+
+    viewer.clock.currentTime = C.JulianDate.fromIso8601(simSecondsToTorontoIsoDate(simSeconds));
+
+    if (isPhotorealActive) {
+      viewer.scene.globe.show = false;
+      viewer.shadows = false;
+      viewer.scene.backgroundColor = C.Color.fromCssColorString('#0b1628');
+      if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = true;
+    } else if (renderMode === 'architectural' || renderMode === 'photoreal') {
+      viewer.scene.globe.show = true;
+      viewer.scene.globe.baseColor = C.Color.fromCssColorString(subsurfaceXray ? '#0f172a' : '#1e293b');
+      viewer.scene.globe.enableLighting = true;
+      viewer.scene.backgroundColor = C.Color.fromCssColorString('#0f1d33');
+      if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = true;
+      viewer.shadows = !subsurfaceXray;
+      viewer.shadowMap.softShadows = true;
+      viewer.shadowMap.darkness = 0.42;
+      viewer.terrainShadows = C.ShadowMode.ENABLED;
+    } else {
+      viewer.scene.globe.show = true;
+      viewer.scene.globe.baseColor = C.Color.fromCssColorString('#030b14');
+      viewer.scene.globe.enableLighting = false;
+      viewer.scene.backgroundColor = C.Color.fromCssColorString('#02060c');
+      if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = false;
+      viewer.shadows = false;
+    }
+
+    if (isPhotorealActive !== prevPhotorealRef.current) {
+      prevPhotorealRef.current = isPhotorealActive;
+      const carto = viewer.camera.positionCartographic;
+      const delta = isPhotorealActive ? TORONTO_ELLIPSOID_GROUND_M : -TORONTO_ELLIPSOID_GROUND_M;
+      const nextHeight = Math.max(isPhotorealActive ? 160 : 60, carto.height + delta);
+      viewer.camera.setView({
+        destination: C.Cartesian3.fromRadians(carto.longitude, carto.latitude, nextHeight),
+        orientation: {
+          heading: viewer.camera.heading,
+          pitch: viewer.camera.pitch,
+          roll: viewer.camera.roll,
+        },
+      });
+    }
+
+    viewer.scene.requestRender();
+  }, [ready, renderMode, isPhotorealActive, subsurfaceXray, simSeconds]);
+
+  // Rebuild batched 3D buildings primitive only when Photoreal 3D Tiles are not active
+  useEffect(() => {
+    if (!ready || !viewerRef.current) return;
     let cancelled = false;
 
     void (async () => {
@@ -263,18 +504,16 @@ export function WorldScene3D({
         bldgPrimitiveRef.current = null;
       }
 
-      if (matrixMode) {
-        viewer.scene.backgroundColor = C.Color.fromCssColorString('#02060c');
-        viewer.scene.globe.baseColor = C.Color.fromCssColorString('#030b14');
-      } else {
-        viewer.scene.backgroundColor = C.Color.fromCssColorString('#060b16');
-        viewer.scene.globe.baseColor = C.Color.fromCssColorString(subsurfaceXray ? '#070f1e' : '#0c1526');
+      if (isPhotorealActive || !buildings) {
+        viewer.scene.requestRender();
+        return;
       }
 
       const selectedBldgId = selectedEntity?.kind === 'building' ? selectedEntity.data.feature_id : null;
       const changedIds = new Set(rewindDiff?.changed_features_4326.map((f) => f.properties.feature_id) ?? []);
       const dependentSet = new Set(dependentBuildingIds);
-      const alphaScale = subsurfaceXray ? 0.34 : matrixMode ? 0.88 : 1.0;
+      const isArchitectural = renderMode === 'architectural' || renderMode === 'photoreal';
+      const alphaScale = subsurfaceXray ? 0.34 : 1.0;
       const matrixNonPirHex =
         thermalBand >= 5 ? '#f59e0b' : thermalBand >= 3 ? '#10b981' : '#065f46';
       const instances: import('cesium').GeometryInstance[] = [];
@@ -290,16 +529,26 @@ export function WorldScene3D({
         } else if (changedIds.has(p.feature_id)) {
           color = C.Color.fromCssColorString('#10b981').withAlpha(subsurfaceXray ? 0.78 : 0.94);
         } else if (p.in_pir) {
-          color = C.Color.fromCssColorString('#ef4444').withAlpha(subsurfaceXray ? 0.68 : 0.9);
+          color = C.Color.fromCssColorString('#ef4444').withAlpha(subsurfaceXray ? 0.68 : 0.92);
         } else if (dependentSet.has(p.feature_id)) {
-          color = C.Color.fromCssColorString('#d946ef').withAlpha(subsurfaceXray ? 0.72 : 0.9);
-        } else if (matrixMode) {
+          color = C.Color.fromCssColorString('#d946ef').withAlpha(subsurfaceXray ? 0.72 : 0.92);
+        } else if (!isArchitectural && matrixMode) {
           if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
             color = C.Color.fromCssColorString(matrixNonPirHex).withAlpha(0.82 * (subsurfaceXray ? 0.45 : 1.0));
           } else if (p.estimated_four_plus_storeys) {
             color = C.Color.fromCssColorString('#064e3b').withAlpha(0.64 * (subsurfaceXray ? 0.45 : 1.0));
           } else {
             color = C.Color.fromCssColorString('#0f172a').withAlpha(0.45 * (subsurfaceXray ? 0.45 : 1.0));
+          }
+        } else if (isArchitectural) {
+          if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
+            color = C.Color.fromCssColorString('#f59e0b').withAlpha(0.92 * alphaScale);
+          } else if (p.in_200m_corridor) {
+            color = C.Color.fromCssColorString('#60a5fa').withAlpha(0.86 * alphaScale);
+          } else if (p.estimated_four_plus_storeys) {
+            color = C.Color.fromCssColorString('#cbd5e1').withAlpha(0.95 * alphaScale);
+          } else {
+            color = C.Color.fromCssColorString('#94a3b8').withAlpha(0.9 * alphaScale);
           }
         } else if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
           color = C.Color.fromCssColorString('#f59e0b').withAlpha(0.84 * alphaScale);
@@ -338,9 +587,10 @@ export function WorldScene3D({
         const primitive = new C.Primitive({
           geometryInstances: instances,
           appearance: new C.PerInstanceColorAppearance({
-            translucent: true,
+            translucent: isArchitectural ? subsurfaceXray : true,
             closed: true,
           }),
+          shadows: isArchitectural && !subsurfaceXray ? C.ShadowMode.ENABLED : C.ShadowMode.DISABLED,
           asynchronous: true,
         });
         viewer.scene.primitives.add(primitive);
@@ -352,7 +602,18 @@ export function WorldScene3D({
     return () => {
       cancelled = true;
     };
-  }, [ready, buildings, rewindDiff, dependentBuildingIds, subsurfaceXray, matrixMode, thermalBand, selectedEntity]);
+  }, [
+    ready,
+    buildings,
+    rewindDiff,
+    dependentBuildingIds,
+    subsurfaceXray,
+    matrixMode,
+    thermalBand,
+    selectedEntity,
+    isPhotorealActive,
+    renderMode,
+  ]);
 
   // High-frequency 60 FPS update of live TTC GTFS vehicles & subsurface gas flow pulses
   useEffect(() => {
@@ -363,23 +624,27 @@ export function WorldScene3D({
 
     ptsCol.removeAll();
     if (matrixMode) {
+      const baseZ = isPhotorealActive ? TORONTO_ELLIPSOID_GROUND_M : 0;
+      const depthTestDist = isPhotorealActive ? Number.POSITIVE_INFINITY : 0;
       const subwayColor = C.Color.fromCssColorString('#facc15');
       const busColor = C.Color.fromCssColorString('#22d3ee');
       const outlineDark = C.Color.fromCssColorString('#02060c');
+
       for (const v of activeVehicles) {
         const isSubway = v.mode === 'subway';
         ptsCol.add({
-          position: C.Cartesian3.fromDegrees(v.lon, v.lat, isSubway ? 12.0 : 9.0),
+          position: C.Cartesian3.fromDegrees(v.lon, v.lat, baseZ + (isSubway ? 18.0 : 14.0)),
           pixelSize: isSubway ? 10 : 8,
           color: isSubway ? subwayColor : busColor,
           outlineColor: outlineDark,
           outlineWidth: 1.5,
+          disableDepthTestDistance: depthTestDist,
         });
       }
 
       const flowActiveColor = C.Color.fromCssColorString('#34d399');
       const flowHaltedColor = C.Color.fromCssColorString('#ef4444');
-      const pipeZ = subsurfaceXray ? 6.5 : 2.8;
+      const pipeZ = baseZ + (subsurfaceXray ? 8.0 : 4.5);
       for (const p of flowPulses) {
         ptsCol.add({
           position: C.Cartesian3.fromDegrees(p.lon, p.lat, pipeZ),
@@ -387,13 +652,14 @@ export function WorldScene3D({
           color: p.halted ? flowHaltedColor : flowActiveColor,
           outlineColor: outlineDark,
           outlineWidth: 1,
+          disableDepthTestDistance: depthTestDist,
         });
       }
     }
     viewer.scene.requestRender();
-  }, [ready, matrixMode, activeVehicles, flowPulses, subsurfaceXray]);
+  }, [ready, matrixMode, activeVehicles, flowPulses, subsurfaceXray, isPhotorealActive]);
 
-  // Render roads, PIR/corridor buffers, pipelines, valves, anomalies, permits, and HYPOTHETICAL 3D tower
+  // Render roads, PIR/corridor buffers, AR highlights, pipelines, valves, anomalies, permits, and HYPOTHETICAL 3D tower
   useEffect(() => {
     if (!ready || !viewerRef.current || !overlayRef.current) return;
     let cancelled = false;
@@ -406,30 +672,111 @@ export function WorldScene3D({
 
       ds.entities.removeAll();
       const disabledSet = new Set(disabledEdgeIds);
+      const baseZ = isPhotorealActive ? TORONTO_ELLIPSOID_GROUND_M : 0;
+      const depthTestDist = isPhotorealActive ? Number.POSITIVE_INFINITY : undefined;
+      const isArchitectural = renderMode === 'architectural' || renderMode === 'photoreal';
 
       // 1. Metric 200m Corridor & PIR Buffer Zones
       const activeSeg = pipelines?.features.find((f) => f.properties.segment_id === selectedSegmentId);
       if (activeSeg) {
         for (const ring of extractRings(activeSeg.zones.corridor_200m_4326)) {
-          ds.entities.add({
-            polygon: {
-              hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(ring.flatMap((pt) => [pt[0], pt[1]]))),
-              height: 0.4,
-              material: C.Color.fromCssColorString('#f59e0b').withAlpha(0.08),
-              outline: true,
-              outlineColor: C.Color.fromCssColorString('#f59e0b').withAlpha(0.65),
-            },
-          });
+          const flat2d = ring.flatMap((pt) => [pt[0], pt[1]]);
+          if (isPhotorealActive) {
+            ds.entities.add({
+              polygon: {
+                hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                material: C.Color.fromCssColorString('#f59e0b').withAlpha(0.1),
+                outline: false,
+                classificationType: C.ClassificationType.CESIUM_3D_TILE,
+              },
+            });
+            ds.entities.add({
+              polyline: {
+                positions: C.Cartesian3.fromDegreesArray(flat2d),
+                width: 2.5,
+                material: C.Color.fromCssColorString('#f59e0b').withAlpha(0.85),
+                clampToGround: true,
+                classificationType: C.ClassificationType.CESIUM_3D_TILE,
+              },
+            });
+          } else {
+            ds.entities.add({
+              polygon: {
+                hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                height: 0.4,
+                material: C.Color.fromCssColorString('#f59e0b').withAlpha(0.08),
+                outline: true,
+                outlineColor: C.Color.fromCssColorString('#f59e0b').withAlpha(0.65),
+              },
+            });
+          }
         }
         for (const ring of extractRings(activeSeg.zones.pir_buffer_4326)) {
-          ds.entities.add({
-            polygon: {
-              hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(ring.flatMap((pt) => [pt[0], pt[1]]))),
-              height: 0.8,
-              material: C.Color.fromCssColorString('#ef4444').withAlpha(0.18),
-              outline: true,
-              outlineColor: C.Color.fromCssColorString('#ef4444').withAlpha(0.95),
-            },
+          const flat2d = ring.flatMap((pt) => [pt[0], pt[1]]);
+          if (isPhotorealActive) {
+            ds.entities.add({
+              polygon: {
+                hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                material: C.Color.fromCssColorString('#ef4444').withAlpha(0.18),
+                outline: false,
+                classificationType: C.ClassificationType.CESIUM_3D_TILE,
+              },
+            });
+            ds.entities.add({
+              polyline: {
+                positions: C.Cartesian3.fromDegreesArray(flat2d),
+                width: 3.5,
+                material: C.Color.fromCssColorString('#ef4444').withAlpha(0.95),
+                clampToGround: true,
+                classificationType: C.ClassificationType.CESIUM_3D_TILE,
+              },
+            });
+          } else {
+            ds.entities.add({
+              polygon: {
+                hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                height: 0.8,
+                material: C.Color.fromCssColorString('#ef4444').withAlpha(0.18),
+                outline: true,
+                outlineColor: C.Color.fromCssColorString('#ef4444').withAlpha(0.95),
+              },
+            });
+          }
+        }
+      }
+
+      // 1b. Photorealistic AR Building Highlights (draped onto Google 3D Tile meshes)
+      if (isPhotorealActive && buildings) {
+        const selectedBldgId = selectedEntity?.kind === 'building' ? selectedEntity.data.feature_id : null;
+        const changedIds = new Set(rewindDiff?.changed_features_4326.map((f) => f.properties.feature_id) ?? []);
+        const dependentSet = new Set(dependentBuildingIds);
+
+        for (const feat of buildings.features) {
+          const p = feat.properties;
+          let tint: import('cesium').Color | null = null;
+          if (p.feature_id === selectedBldgId) {
+            tint = C.Color.fromCssColorString('#22d3ee').withAlpha(0.45);
+          } else if (changedIds.has(p.feature_id)) {
+            tint = C.Color.fromCssColorString('#10b981').withAlpha(0.36);
+          } else if (p.in_pir) {
+            tint = C.Color.fromCssColorString('#ef4444').withAlpha(0.36);
+          } else if (dependentSet.has(p.feature_id)) {
+            tint = C.Color.fromCssColorString('#d946ef').withAlpha(0.36);
+          }
+          if (!tint) continue;
+
+          const rings = extractRings(feat.geometry);
+          rings.forEach((ring, idx) => {
+            if (ring.length < 4) return;
+            ds.entities.add({
+              id: `bldg-ar:${p.feature_id}:${idx}`,
+              polygon: {
+                hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(ring.flatMap((pt) => [pt[0], pt[1]]))),
+                material: tint!,
+                outline: false,
+                classificationType: C.ClassificationType.CESIUM_3D_TILE,
+              },
+            });
           });
         }
       }
@@ -440,73 +787,112 @@ export function WorldScene3D({
           const eid = road.properties.edge_id;
           const isClosed = disabledSet.has(eid);
           const isSelectedRoad = selectedEntity?.kind === 'road' && selectedEntity.data.edge_id === eid;
-          const z = isClosed ? 3.0 : 0.8;
-          const flat = road.geometry.coordinates.flatMap((c) => [c[0], c[1], z]);
-          ds.entities.add({
-            id: `road:${eid}`,
-            polyline: {
-              positions: C.Cartesian3.fromDegreesArrayHeights(flat),
-              width: isClosed ? 9 : isSelectedRoad ? 6 : 1.5,
-              material: isClosed
-                ? C.Color.fromCssColorString('#ec4899')
-                : isSelectedRoad
-                  ? C.Color.fromCssColorString('#22d3ee')
-                  : C.Color.fromCssColorString('#475569').withAlpha(0.48),
-            },
-          });
+          if (isPhotorealActive) {
+            if (!isClosed && !isSelectedRoad) continue;
+            const flat2d = road.geometry.coordinates.flatMap((c) => [c[0], c[1]]);
+            ds.entities.add({
+              id: `road:${eid}`,
+              polyline: {
+                positions: C.Cartesian3.fromDegreesArray(flat2d),
+                width: isClosed ? 9 : 6,
+                material: isClosed
+                  ? C.Color.fromCssColorString('#ec4899')
+                  : C.Color.fromCssColorString('#22d3ee'),
+                clampToGround: true,
+                classificationType: C.ClassificationType.CESIUM_3D_TILE,
+              },
+            });
+          } else {
+            const z = isClosed ? 3.0 : 0.8;
+            const flat = road.geometry.coordinates.flatMap((c) => [c[0], c[1], z]);
+            ds.entities.add({
+              id: `road:${eid}`,
+              polyline: {
+                positions: C.Cartesian3.fromDegreesArrayHeights(flat),
+                width: isClosed ? 9 : isSelectedRoad ? 6 : 1.5,
+                material: isClosed
+                  ? C.Color.fromCssColorString('#ec4899')
+                  : isSelectedRoad
+                    ? C.Color.fromCssColorString('#22d3ee')
+                    : C.Color.fromCssColorString(isArchitectural ? '#64748b' : '#475569').withAlpha(
+                        isArchitectural ? 0.65 : 0.48
+                      ),
+              },
+            });
+          }
         }
       }
 
       // 3. Subsurface Pipeline Segments, Valves & Anomalies
       if (pipelines) {
-        const pipeZ = subsurfaceXray ? 6.0 : 2.2;
+        const pipeZ = baseZ + (subsurfaceXray ? 7.5 : 3.5);
         for (const seg of pipelines.features) {
           const sid = seg.properties.segment_id;
           const isSelected = sid === selectedSegmentId;
-          const flat = seg.geometry.coordinates.flatMap((c) => [c[0], c[1], pipeZ]);
-          ds.entities.add({
-            id: `pipe:${sid}`,
-            polyline: {
-              positions: C.Cartesian3.fromDegreesArrayHeights(flat),
-              width: isSelected ? 8 : 5,
-              material: isSelected
-                ? C.Color.fromCssColorString('#22d3ee')
-                : C.Color.fromCssColorString('#0ea5e9').withAlpha(0.85),
-            },
-          });
+          if (isPhotorealActive) {
+            const flat2d = seg.geometry.coordinates.flatMap((c) => [c[0], c[1]]);
+            ds.entities.add({
+              id: `pipe:${sid}`,
+              polyline: {
+                positions: C.Cartesian3.fromDegreesArray(flat2d),
+                width: isSelected ? 9 : 6,
+                material: isSelected
+                  ? C.Color.fromCssColorString('#22d3ee')
+                  : C.Color.fromCssColorString('#0ea5e9').withAlpha(0.92),
+                clampToGround: true,
+                classificationType: C.ClassificationType.CESIUM_3D_TILE,
+              },
+            });
+          } else {
+            const nonPhotoZ = subsurfaceXray ? 6.0 : 2.2;
+            const flat = seg.geometry.coordinates.flatMap((c) => [c[0], c[1], nonPhotoZ]);
+            ds.entities.add({
+              id: `pipe:${sid}`,
+              polyline: {
+                positions: C.Cartesian3.fromDegreesArrayHeights(flat),
+                width: isSelected ? 8 : 5,
+                material: isSelected
+                  ? C.Color.fromCssColorString('#22d3ee')
+                  : C.Color.fromCssColorString('#0ea5e9').withAlpha(0.85),
+              },
+            });
+          }
         }
 
         for (const comp of pipelines.components) {
           const [lon, lat] = comp.geometry_4326.coordinates;
           ds.entities.add({
-            position: C.Cartesian3.fromDegrees(lon, lat, pipeZ + 1.5),
+            position: C.Cartesian3.fromDegrees(lon, lat, pipeZ),
             point: {
               pixelSize: 9,
               color: C.Color.fromCssColorString('#fde047'),
               outlineColor: C.Color.fromCssColorString('#0f172a'),
               outlineWidth: 2,
+              disableDepthTestDistance: depthTestDist,
             },
           });
         }
 
+        const anomTopOffset = isPhotorealActive ? 48 : 32;
         for (const anom of pipelines.anomalies) {
           const [lon, lat] = anom.geometry_4326.coordinates;
           const isCrit = anom.requires_integrity_dig;
           ds.entities.add({
             polyline: {
-              positions: C.Cartesian3.fromDegreesArrayHeights([lon, lat, 0, lon, lat, 32]),
+              positions: C.Cartesian3.fromDegreesArrayHeights([lon, lat, baseZ, lon, lat, baseZ + anomTopOffset]),
               width: 2.5,
               material: C.Color.fromCssColorString(isCrit ? '#ef4444' : '#f59e0b'),
             },
           });
           ds.entities.add({
             id: `anom:${anom.anomaly_id}`,
-            position: C.Cartesian3.fromDegrees(lon, lat, 32),
+            position: C.Cartesian3.fromDegrees(lon, lat, baseZ + anomTopOffset),
             point: {
               pixelSize: isCrit ? 15 : 11,
               color: C.Color.fromCssColorString(isCrit ? '#ef4444' : '#f59e0b'),
               outlineColor: C.Color.WHITE,
               outlineWidth: 2,
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },
             label: {
               text: `${anom.anomaly_id}${isCrit ? ' (DIG REQ)' : ''}`,
@@ -516,6 +902,7 @@ export function WorldScene3D({
               outlineWidth: 3,
               style: C.LabelStyle.FILL_AND_OUTLINE,
               pixelOffset: new C.Cartesian2(0, -20),
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },
           });
         }
@@ -527,14 +914,16 @@ export function WorldScene3D({
           const [lon, lat] = perm.geometry.coordinates;
           const isCrit30m = perm.properties.within_30m_critical;
           if (!isCrit30m && (perm.properties.distance_to_segment_m ?? 999) > 200) continue;
+          const zOffset = isPhotorealActive ? (isCrit30m ? 18 : 10) : isCrit30m ? 14 : 6;
           ds.entities.add({
             id: `permit:${perm.properties.permit_id}`,
-            position: C.Cartesian3.fromDegrees(lon, lat, isCrit30m ? 14 : 6),
+            position: C.Cartesian3.fromDegrees(lon, lat, baseZ + zOffset),
             point: {
               pixelSize: isCrit30m ? 9 : 6,
               color: C.Color.fromCssColorString(isCrit30m ? '#fb7185' : '#a855f7'),
               outlineColor: C.Color.fromCssColorString('#0f172a'),
               outlineWidth: 1.5,
+              disableDepthTestDistance: depthTestDist,
             },
           });
         }
@@ -543,17 +932,30 @@ export function WorldScene3D({
       // 5. Time-Stepped Cascade Congestion Spillover Layer
       if (activeCascadeFrame) {
         for (const edge of activeCascadeFrame.spilled_edges) {
-          const flat = edge.geometry_4326.coordinates.flatMap((c) => [c[0], c[1], 2.6]);
           const hex =
             edge.severity === 'gridlock' ? '#dc2626' : edge.severity === 'congested' ? '#f97316' : '#facc15';
           const width = edge.severity === 'gridlock' ? 9 : edge.severity === 'congested' ? 7 : 4.5;
-          ds.entities.add({
-            polyline: {
-              positions: C.Cartesian3.fromDegreesArrayHeights(flat),
-              width,
-              material: C.Color.fromCssColorString(hex),
-            },
-          });
+          if (isPhotorealActive) {
+            const flat2d = edge.geometry_4326.coordinates.flatMap((c) => [c[0], c[1]]);
+            ds.entities.add({
+              polyline: {
+                positions: C.Cartesian3.fromDegreesArray(flat2d),
+                width,
+                material: C.Color.fromCssColorString(hex),
+                clampToGround: true,
+                classificationType: C.ClassificationType.CESIUM_3D_TILE,
+              },
+            });
+          } else {
+            const flat = edge.geometry_4326.coordinates.flatMap((c) => [c[0], c[1], 2.6]);
+            ds.entities.add({
+              polyline: {
+                positions: C.Cartesian3.fromDegreesArrayHeights(flat),
+                width,
+                material: C.Color.fromCssColorString(hex),
+              },
+            });
+          }
         }
       }
 
@@ -563,25 +965,40 @@ export function WorldScene3D({
           const rid = rr.properties.id;
           const colorHex = rr.properties.max_impact === 'High' ? '#f97316' : '#fbbf24';
           if (rr.geometry.type === 'LineString') {
-            const flat = rr.geometry.coordinates.flatMap((c) => [c[0], c[1], 3.4]);
-            ds.entities.add({
-              id: `restriction:${rid}`,
-              polyline: {
-                positions: C.Cartesian3.fromDegreesArrayHeights(flat),
-                width: 6,
-                material: C.Color.fromCssColorString(colorHex),
-              },
-            });
+            if (isPhotorealActive) {
+              const flat2d = rr.geometry.coordinates.flatMap((c) => [c[0], c[1]]);
+              ds.entities.add({
+                id: `restriction:${rid}`,
+                polyline: {
+                  positions: C.Cartesian3.fromDegreesArray(flat2d),
+                  width: 6,
+                  material: C.Color.fromCssColorString(colorHex),
+                  clampToGround: true,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+            } else {
+              const flat = rr.geometry.coordinates.flatMap((c) => [c[0], c[1], 3.4]);
+              ds.entities.add({
+                id: `restriction:${rid}`,
+                polyline: {
+                  positions: C.Cartesian3.fromDegreesArrayHeights(flat),
+                  width: 6,
+                  material: C.Color.fromCssColorString(colorHex),
+                },
+              });
+            }
           } else {
             const [lon, lat] = rr.geometry.coordinates;
             ds.entities.add({
               id: `restriction:${rid}`,
-              position: C.Cartesian3.fromDegrees(lon, lat, 16),
+              position: C.Cartesian3.fromDegrees(lon, lat, baseZ + (isPhotorealActive ? 20 : 16)),
               point: {
                 pixelSize: 10,
                 color: C.Color.fromCssColorString(colorHex),
                 outlineColor: C.Color.BLACK,
                 outlineWidth: 2,
+                disableDepthTestDistance: depthTestDist,
               },
             });
           }
@@ -595,8 +1012,8 @@ export function WorldScene3D({
         ds.entities.add({
           polygon: {
             hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat)),
-            height: 0,
-            extrudedHeight: proposedMassing.height_m,
+            height: baseZ,
+            extrudedHeight: baseZ + proposedMassing.height_m,
             material: C.Color.fromCssColorString('#a855f7').withAlpha(0.84),
             outline: true,
             outlineColor: C.Color.WHITE,
@@ -606,7 +1023,7 @@ export function WorldScene3D({
           position: C.Cartesian3.fromDegrees(
             proposedMassing.lon,
             proposedMassing.lat,
-            proposedMassing.height_m + 14
+            baseZ + proposedMassing.height_m + 14
           ),
           label: {
             text: `HYPOTHETICAL · ${proposedMassing.height_m}m`,
@@ -615,6 +1032,7 @@ export function WorldScene3D({
             outlineColor: C.Color.BLACK,
             outlineWidth: 3,
             style: C.LabelStyle.FILL_AND_OUTLINE,
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
           },
         });
       }
@@ -627,6 +1045,9 @@ export function WorldScene3D({
     };
   }, [
     ready,
+    buildings,
+    rewindDiff,
+    dependentBuildingIds,
     roads,
     pipelines,
     permits,
@@ -639,13 +1060,16 @@ export function WorldScene3D({
     showPermits,
     showRoadRestrictions,
     selectedEntity,
+    isPhotorealActive,
+    renderMode,
   ]);
 
   async function resetCamera() {
     if (!viewerRef.current) return;
     const C = await import('cesium');
+    const zOffset = isPhotorealActive ? TORONTO_ELLIPSOID_GROUND_M : 0;
     viewerRef.current.camera.flyTo({
-      destination: C.Cartesian3.fromDegrees(HOME_CAMERA.lon, HOME_CAMERA.lat, HOME_CAMERA.height),
+      destination: C.Cartesian3.fromDegrees(HOME_CAMERA.lon, HOME_CAMERA.lat, HOME_CAMERA.height + zOffset),
       orientation: {
         heading: C.Math.toRadians(HOME_CAMERA.headingDeg),
         pitch: C.Math.toRadians(HOME_CAMERA.pitchDeg),
@@ -658,8 +1082,9 @@ export function WorldScene3D({
   async function focusIntersection() {
     if (!viewerRef.current) return;
     const C = await import('cesium');
+    const zOffset = isPhotorealActive ? TORONTO_ELLIPSOID_GROUND_M : 0;
     viewerRef.current.camera.flyTo({
-      destination: C.Cartesian3.fromDegrees(-79.3984, 43.7022, 460),
+      destination: C.Cartesian3.fromDegrees(-79.3984, 43.7022, 460 + zOffset),
       orientation: {
         heading: C.Math.toRadians(0),
         pitch: C.Math.toRadians(-35),
@@ -669,15 +1094,43 @@ export function WorldScene3D({
     });
   }
 
+  const modeLabel = isPhotorealActive
+    ? '3D WORLD SCENE · GOOGLE PHOTOREALISTIC 3D TILES (DRAPED POSTGIS)'
+    : renderMode === 'architectural' || renderMode === 'photoreal'
+      ? '3D WORLD SCENE · ARCHITECTURAL SUN & REAL-TIME SHADOWS'
+      : '3D WORLD SCENE · MATRIX TELEMETRY & SUBSURFACE X-RAY';
+
   return (
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
         <span className="viewport-label">
-          {placementMode
-            ? 'CLICK ANY SITE IN 3D OR 2D TO PLACE HYPOTHETICAL TOWER'
-            : '3D WORLD SCENE · CESIUMJS (EXTRUDED MASSING + SUBSURFACE)'}
+          {placementMode ? 'CLICK ANY SITE IN 3D OR 2D TO PLACE HYPOTHETICAL TOWER' : modeLabel}
         </span>
+
         <div className="viewport-btn-group">
+          <div className="segmented-group" role="group" aria-label="3D visual style">
+            <button
+              type="button"
+              className={renderMode === 'photoreal' ? 'seg-btn seg-btn-photoreal active' : 'seg-btn'}
+              onClick={() => onSelectRenderMode('photoreal')}
+            >
+              Photoreal 3D
+            </button>
+            <button
+              type="button"
+              className={renderMode === 'architectural' ? 'seg-btn active' : 'seg-btn'}
+              onClick={() => onSelectRenderMode('architectural')}
+            >
+              Sun &amp; Shadows
+            </button>
+            <button
+              type="button"
+              className={renderMode === 'matrix' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
+              onClick={() => onSelectRenderMode('matrix')}
+            >
+              Matrix
+            </button>
+          </div>
           <button type="button" className="mini-btn" onClick={() => void focusIntersection()}>
             Focus Yonge &amp; Eglinton
           </button>
@@ -686,6 +1139,58 @@ export function WorldScene3D({
           </button>
         </div>
       </div>
+
+      {renderMode === 'photoreal' && (
+        <div
+          className={
+            photorealStatus === 'error' || photorealStatus === 'missing_key'
+              ? 'photoreal-status-bar is-warning'
+              : 'photoreal-status-bar'
+          }
+          role="status"
+        >
+          <span>
+            {photorealMessage || 'Google Photorealistic 3D Tiles'} &middot; Zero geometry cached in PostGIS
+          </span>
+          <div className="photoreal-status-actions">
+            {(photorealStatus === 'error' || photorealStatus === 'missing_key') && (
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => onSelectRenderMode('architectural')}
+              >
+                Switch to Sun &amp; Shadows
+              </button>
+            )}
+            <button type="button" className="mini-btn" onClick={() => setKeyInputOpen((v) => !v)}>
+              {keyInputOpen ? 'Hide Key Input' : 'Enter Session API Key'}
+            </button>
+          </div>
+          {keyInputOpen && (
+            <form
+              className="photoreal-key-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSetSessionGoogleKey(keyDraft.trim());
+                setKeyDraft('');
+                setKeyInputOpen(false);
+              }}
+            >
+              <input
+                type="password"
+                className="world-input"
+                placeholder="Paste Google Maps Map Tiles API key (session only)"
+                value={keyDraft}
+                onChange={(e) => setKeyDraft(e.target.value)}
+              />
+              <button type="submit" className="mini-btn">
+                Apply
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
       <div ref={containerRef} className={placementMode ? 'viewport-canvas placing-cursor' : 'viewport-canvas'} />
       <div className="viewport-legend">
         <span><i className="swatch swatch-pir" /> PIR Hazard</span>

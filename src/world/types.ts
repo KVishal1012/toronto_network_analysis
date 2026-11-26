@@ -476,6 +476,9 @@ export interface CascadeSimulationResult {
   disclosures: string[];
 }
 
+export type RenderMode3D = 'photoreal' | 'architectural' | 'matrix';
+export type PhotorealStatus = 'idle' | 'loading' | 'ready' | 'missing_key' | 'error';
+
 export type SelectedEntity =
   | { kind: 'building'; data: BuildingProperties }
   | { kind: 'road'; data: RoadProperties }
