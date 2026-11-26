@@ -129,6 +129,8 @@ export function WorldScene3D({
   const [photorealMessage, setPhotorealMessage] = useState<string>('');
   const [keyInputOpen, setKeyInputOpen] = useState(false);
   const [keyDraft, setKeyDraft] = useState('');
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [legendCollapsed, setLegendCollapsed] = useState(false);
 
   const isPhotorealActive =
     renderMode === 'photoreal' && (photorealStatus === 'loading' || photorealStatus === 'ready');
@@ -895,11 +897,13 @@ export function WorldScene3D({
               disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },
             label: {
-              text: `${anom.anomaly_id}${isCrit ? ' (DIG REQ)' : ''}`,
-              font: '600 12px ui-monospace, SFMono-Regular, Menlo, monospace',
+              text: isCrit ? `Repair Site · ${anom.anomaly_id}` : anom.anomaly_id,
+              font: '600 11px Inter, -apple-system, BlinkMacSystemFont, sans-serif',
               fillColor: C.Color.WHITE,
               outlineColor: C.Color.BLACK,
-              outlineWidth: 3,
+              outlineWidth: 2,
+              showBackground: true,
+              backgroundColor: C.Color.fromCssColorString('#0f172a').withAlpha(0.82),
               style: C.LabelStyle.FILL_AND_OUTLINE,
               pixelOffset: new C.Cartesian2(0, -20),
               disableDepthTestDistance: Number.POSITIVE_INFINITY,
@@ -1094,27 +1098,20 @@ export function WorldScene3D({
     });
   }
 
-  const modeLabel = isPhotorealActive
-    ? '3D WORLD SCENE · GOOGLE PHOTOREALISTIC 3D TILES (DRAPED POSTGIS)'
-    : renderMode === 'architectural' || renderMode === 'photoreal'
-      ? '3D WORLD SCENE · ARCHITECTURAL SUN & REAL-TIME SHADOWS'
-      : '3D WORLD SCENE · MATRIX TELEMETRY & SUBSURFACE X-RAY';
+  const showPhotorealAlert =
+    renderMode === 'photoreal' && photorealStatus !== 'ready' && photorealStatus !== 'idle';
 
   return (
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
-        <span className="viewport-label">
-          {placementMode ? 'CLICK ANY SITE IN 3D OR 2D TO PLACE HYPOTHETICAL TOWER' : modeLabel}
-        </span>
-
-        <div className="viewport-btn-group">
+        <div className="viewport-toolbar-left">
           <div className="segmented-group" role="group" aria-label="3D visual style">
             <button
               type="button"
               className={renderMode === 'photoreal' ? 'seg-btn seg-btn-photoreal active' : 'seg-btn'}
               onClick={() => onSelectRenderMode('photoreal')}
             >
-              Photoreal 3D
+              Photoreal
             </button>
             <button
               type="button"
@@ -1131,16 +1128,29 @@ export function WorldScene3D({
               Matrix
             </button>
           </div>
+          {placementMode && (
+            <span className="placing-pill">Click any site on the map to place your proposed tower</span>
+          )}
+        </div>
+
+        <div className="viewport-btn-group">
           <button type="button" className="mini-btn" onClick={() => void focusIntersection()}>
-            Focus Yonge &amp; Eglinton
+            Yonge &amp; Eglinton
           </button>
           <button type="button" className="mini-btn" onClick={() => void resetCamera()}>
-            Corridor Overview
+            Reset View
+          </button>
+          <button
+            type="button"
+            className={guideOpen ? 'mini-btn active' : 'mini-btn'}
+            onClick={() => setGuideOpen((v) => !v)}
+          >
+            ? Map Guide
           </button>
         </div>
       </div>
 
-      {renderMode === 'photoreal' && (
+      {showPhotorealAlert && (
         <div
           className={
             photorealStatus === 'error' || photorealStatus === 'missing_key'
@@ -1149,9 +1159,7 @@ export function WorldScene3D({
           }
           role="status"
         >
-          <span>
-            {photorealMessage || 'Google Photorealistic 3D Tiles'} &middot; Zero geometry cached in PostGIS
-          </span>
+          <span>{photorealMessage}</span>
           <div className="photoreal-status-actions">
             {(photorealStatus === 'error' || photorealStatus === 'missing_key') && (
               <button
@@ -1163,7 +1171,7 @@ export function WorldScene3D({
               </button>
             )}
             <button type="button" className="mini-btn" onClick={() => setKeyInputOpen((v) => !v)}>
-              {keyInputOpen ? 'Hide Key Input' : 'Enter Session API Key'}
+              {keyInputOpen ? 'Hide Key' : 'API Key'}
             </button>
           </div>
           {keyInputOpen && (
@@ -1191,18 +1199,67 @@ export function WorldScene3D({
         </div>
       )}
 
+      {guideOpen && (
+        <div className="map-guide-popover" role="dialog" aria-label="How to read this 3D map">
+          <div className="map-guide-header">
+            <strong>How to Read This 3D Map</strong>
+            <button type="button" className="mini-btn" onClick={() => setGuideOpen(false)}>
+              Close
+            </button>
+          </div>
+          <ul className="map-guide-list">
+            <li>
+              <b>Cyan line underground:</b> Active buried high-pressure gas pipeline corridor.
+            </li>
+            <li>
+              <b>Red buildings &amp; shaded oval:</b> Structures inside the pipeline&rsquo;s rupture danger zone (PIR).
+            </li>
+            <li>
+              <b>Orange dashed/outlined perimeter:</b> 200 m high-rise safety review zone (CSA Z662 Class 4).
+            </li>
+            <li>
+              <b>Click anything to inspect:</b> Click any 3D tower, cyan pipe, or red pin for verified height and safety stats.
+            </li>
+            <li>
+              <b>Navigate 3D:</b> Left-drag to move, <code>Ctrl</code> + drag (or right-drag) to tilt, scroll to zoom.
+            </li>
+          </ul>
+        </div>
+      )}
+
       <div ref={containerRef} className={placementMode ? 'viewport-canvas placing-cursor' : 'viewport-canvas'} />
-      <div className="viewport-legend">
-        <span><i className="swatch swatch-pir" /> PIR Hazard</span>
-        <span><i className="swatch swatch-class4" /> 200m Class 4</span>
-        <span><i className="swatch swatch-added" /> Post-2018 Growth</span>
-        <span><i className="swatch swatch-hypo" /> Hypothetical Tower</span>
-        {matrixMode && (
-          <>
-            <span><i className="swatch swatch-subway" /> TTC Subway</span>
-            <span><i className="swatch swatch-bus" /> TTC Bus/LRT</span>
-            <span><i className="swatch swatch-flow" /> Gas Flow</span>
-          </>
+
+      <div className="map-key-card" aria-label="Map Key">
+        <div className="map-key-header">
+          <span>MAP KEY</span>
+          <button
+            type="button"
+            className="map-key-toggle"
+            onClick={() => setLegendCollapsed((c) => !c)}
+          >
+            {legendCollapsed ? 'Show' : 'Hide'}
+          </button>
+        </div>
+        {!legendCollapsed && (
+          <div className="map-key-list">
+            <span><i className="swatch swatch-pipe" /> Buried Gas Pipeline</span>
+            <span><i className="swatch swatch-pir" /> Rupture Danger Zone &amp; Buildings</span>
+            <span><i className="swatch swatch-corridor" /> 200m High-Rise Safety Zone</span>
+            <span><i className="swatch swatch-anomaly" /> Pipe Defect / Repair Site</span>
+            <span><i className="swatch swatch-valve" /> Shut-Off Valve</span>
+            {rewindDiff && <span><i className="swatch swatch-added" /> Built Since 2018</span>}
+            {proposedMassing && <span><i className="swatch swatch-hypo" /> Proposed Tower (Hypothetical)</span>}
+            {showPermits && <span><i className="swatch swatch-permit" /> Active Construction Permits</span>}
+            {showRoadRestrictions && <span><i className="swatch swatch-restriction" /> Active Road Closures</span>}
+            {activeCascadeFrame && <span><i className="swatch swatch-jam" /> Traffic Spillover Jam</span>}
+            {matrixMode && (
+              <>
+                <span><i className="swatch swatch-subway" /> TTC Subway Trains</span>
+                <span><i className="swatch swatch-bus" /> TTC Buses &amp; LRT</span>
+                <span><i className="swatch swatch-flow" /> Pipeline Gas Flow</span>
+              </>
+            )}
+          </div>
         )}
       </div>
     </div>

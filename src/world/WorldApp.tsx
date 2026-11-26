@@ -87,6 +87,15 @@ const SAMPLE_ENTERPRISE_GEOJSON = {
   ],
 };
 
+function formatAnomalySummary(anomalyType: string): string {
+  if (anomalyType === 'metal_loss_external') return 'Severe Pipe Corrosion';
+  if (anomalyType === 'dent') return 'Minor Pipe Dent';
+  return anomalyType
+    .split('_')
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+    .join(' ');
+}
+
 function triggerDownload(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
@@ -98,10 +107,12 @@ function triggerDownload(filename: string, content: string, mimeType: string) {
 }
 
 export function WorldApp() {
-  const [layout, setLayout] = useState<ViewLayout>('split');
+  const [layout, setLayout] = useState<ViewLayout>('3d');
+  const [activeTab, setActiveTab] = useState<'audit' | 'outage' | 'tower'>('audit');
+  const [layersMenuOpen, setLayersMenuOpen] = useState(false);
   const [timelineMode, setTimelineMode] = useState<TimelineMode>('2025');
   const [subsurfaceXray, setSubsurfaceXray] = useState(false);
-  const [showPermits, setShowPermits] = useState(true);
+  const [showPermits, setShowPermits] = useState(false);
 
   const [tenantId, setTenantId] = useState<string>('public_demo');
   const [tenants, setTenants] = useState<TenantSummaryItem[]>([]);
@@ -115,7 +126,9 @@ export function WorldApp() {
   const [roads, setRoads] = useState<RoadsCollection | null>(null);
   const [permits, setPermits] = useState<PermitsCollection | null>(null);
   const [roadRestrictions, setRoadRestrictions] = useState<RoadRestrictionsCollection | null>(null);
-  const [showRoadRestrictions, setShowRoadRestrictions] = useState(true);
+  const [showRoadRestrictions, setShowRoadRestrictions] = useState(false);
+  const [showKeyEditor, setShowKeyEditor] = useState(false);
+  const [keyDraft, setKeyDraft] = useState('');
 
   const [selectedSegmentId, setSelectedSegmentId] = useState<string>('SEG-YE-EGLINTON-01');
   const [audit, setAudit] = useState<CorridorAuditResult | null>(null);
@@ -515,6 +528,9 @@ export function WorldApp() {
       setCascadeResult(res);
       setCascadeStepIdx(res.steps.length - 1);
       setCascadePlaying(true);
+      if (includeRoadRestrictions) {
+        setShowRoadRestrictions(true);
+      }
       setDigScenario(null);
       setRoadScenario(null);
       setActiveAnomalyId(targetAnom);
@@ -544,72 +560,48 @@ export function WorldApp() {
     }
   }
 
+  const activeExtraLayersCount =
+    (showPermits ? 1 : 0) +
+    (showRoadRestrictions ? 1 : 0) +
+    (subsurfaceXray ? 1 : 0) +
+    (timelineMode !== '2025' ? 1 : 0);
+
   return (
     <div className="world-shell">
       <header className="world-topbar">
         <div className="brand-block">
           <div className="brand-title-row">
-            <h1>TORONTO URBAN &amp; SUBSURFACE INTELLIGENCE</h1>
+            <h1>TORONTO 3D DIGITAL TWIN</h1>
             <span
               className={isEnterpriseTenant ? 'safety-badge badge-enterprise' : 'safety-badge'}
               title="Unremovable asset classification disclosure"
             >
-              {isEnterpriseTenant ? `CUSTOMER ASSET LAYER (${tenantId})` : 'SYNTHETIC DEMO CORRIDOR'}
+              {isEnterpriseTenant ? `CUSTOMER PIPES (${tenantId})` : 'DEMO PIPELINES (SYNTHETIC)'}
             </span>
-            <span className="crs-badge">EPSG:2952 METRIC</span>
           </div>
           <p className="brand-subtitle">
             {summary
-              ? `${timelineMode === '2018' ? '2018 Historical Skyline' : '2025/2026 Baseline'} · ${summary.counts.buildings_3d.toLocaleString()} 3D Buildings · ${summary.counts.pipeline_segments} Pipe Segments · ${summary.counts.building_permits.toLocaleString()} Permits`
-              : 'Connecting to PostGIS Spatial World Engine…'}
+              ? `Yonge–Eglinton · ${summary.counts.buildings_3d.toLocaleString()} 3D Buildings · Real City of Toronto Data`
+              : 'Connecting to spatial database…'}
           </p>
         </div>
 
         <div className="topbar-controls">
-          {/* REWIND & REPLAY TIMELINE SCRUBBER */}
-          <div className="segmented-group" role="group" aria-label="Rewind and Replay timeline">
-            <button
-              type="button"
-              className={timelineMode === '2018' ? 'seg-btn active' : 'seg-btn'}
-              onClick={() => setTimelineMode('2018')}
-            >
-              2018 Skyline
-            </button>
-            <button
-              type="button"
-              className={timelineMode === '2025' ? 'seg-btn active' : 'seg-btn'}
-              onClick={() => setTimelineMode('2025')}
-            >
-              2025 Baseline
-            </button>
-            <button
-              type="button"
-              className={timelineMode === 'diff' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
-              onClick={() => setTimelineMode('diff')}
-            >
-              2018&rarr;2025 Diff
-            </button>
-          </div>
-
-          {/* ENTERPRISE TENANT SWITCHER + BYON UPLOAD */}
-          <select
-            aria-label="Active workspace tenant"
-            className="tenant-select"
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-          >
-            {tenants.map((t) => (
-              <option key={t.tenant_id} value={t.tenant_id}>
-                Tenant: {t.tenant_id} ({t.segment_count} seg)
-              </option>
-            ))}
-          </select>
-          <button type="button" className="toggle-chip" onClick={() => setByonModalOpen(true)}>
-            + BYON Upload
-          </button>
-
-          {/* VIEWPORT SWITCHER */}
           <div className="segmented-group" role="group" aria-label="Viewport layout">
+            <button
+              type="button"
+              className={layout === '3d' ? 'seg-btn active' : 'seg-btn'}
+              onClick={() => setLayout('3d')}
+            >
+              3D View
+            </button>
+            <button
+              type="button"
+              className={layout === '2d' ? 'seg-btn active' : 'seg-btn'}
+              onClick={() => setLayout('2d')}
+            >
+              2D Map
+            </button>
             <button
               type="button"
               className={layout === 'split' ? 'seg-btn active' : 'seg-btn'}
@@ -617,44 +609,98 @@ export function WorldApp() {
             >
               Split
             </button>
-            <button
-              type="button"
-              className={layout === '3d' ? 'seg-btn active' : 'seg-btn'}
-              onClick={() => setLayout('3d')}
-            >
-              3D
-            </button>
-            <button
-              type="button"
-              className={layout === '2d' ? 'seg-btn active' : 'seg-btn'}
-              onClick={() => setLayout('2d')}
-            >
-              2D
-            </button>
           </div>
 
-          <button
-            type="button"
-            className={showRoadRestrictions ? 'toggle-chip active' : 'toggle-chip'}
-            onClick={() => setShowRoadRestrictions((v) => !v)}
-          >
-            {`Closures: ${showRoadRestrictions ? 'ON' : 'OFF'} (${roadRestrictions?.returned ?? 0})`}
-          </button>
+          <div className="layers-menu-wrap">
+            <button
+              type="button"
+              className={layersMenuOpen || activeExtraLayersCount > 0 ? 'toggle-chip active' : 'toggle-chip'}
+              onClick={() => setLayersMenuOpen((v) => !v)}
+            >
+              Map Layers{activeExtraLayersCount > 0 ? ` (${activeExtraLayersCount})` : ''}
+            </button>
+
+            {layersMenuOpen && (
+              <div className="layers-popover" role="dialog" aria-label="Map Layers and Timeline">
+                <div className="layers-popover-header">
+                  <strong>Map Layers &amp; Year</strong>
+                  <button type="button" className="mini-btn" onClick={() => setLayersMenuOpen(false)}>
+                    Done
+                  </button>
+                </div>
+
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showPermits}
+                    onChange={(e) => setShowPermits(e.target.checked)}
+                  />
+                  <div>
+                    <span>Active Construction Permits</span>
+                    <small>Show nearby excavation sites</small>
+                  </div>
+                </label>
+
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showRoadRestrictions}
+                    onChange={(e) => setShowRoadRestrictions(e.target.checked)}
+                  />
+                  <div>
+                    <span>Active Road Closures ({roadRestrictions?.returned ?? 0})</span>
+                    <small>City of Toronto street work</small>
+                  </div>
+                </label>
+
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={subsurfaceXray}
+                    onChange={(e) => setSubsurfaceXray(e.target.checked)}
+                  />
+                  <div>
+                    <span>X-Ray Buildings</span>
+                    <small>Make towers see-through (Sun / Matrix views)</small>
+                  </div>
+                </label>
+
+                <div className="layers-timeline-block">
+                  <span className="field-label">Skyline Year</span>
+                  <div className="segmented-group" role="group" aria-label="Skyline year">
+                    <button
+                      type="button"
+                      className={timelineMode === '2025' ? 'seg-btn active' : 'seg-btn'}
+                      onClick={() => setTimelineMode('2025')}
+                    >
+                      2025 Now
+                    </button>
+                    <button
+                      type="button"
+                      className={timelineMode === '2018' ? 'seg-btn active' : 'seg-btn'}
+                      onClick={() => setTimelineMode('2018')}
+                    >
+                      2018 Past
+                    </button>
+                    <button
+                      type="button"
+                      className={timelineMode === 'diff' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
+                      onClick={() => setTimelineMode('diff')}
+                    >
+                      Growth
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
             className={matrixMode ? 'toggle-chip toggle-matrix active' : 'toggle-chip toggle-matrix'}
             onClick={() => setMatrixMode((v) => !v)}
           >
-            {matrixMode ? 'Matrix Pulse: ON' : 'Matrix Pulse'}
-          </button>
-
-          <button
-            type="button"
-            className={subsurfaceXray ? 'toggle-chip active' : 'toggle-chip'}
-            onClick={() => setSubsurfaceXray((v) => !v)}
-          >
-            {subsurfaceXray ? 'X-Ray: ON' : 'X-Ray'}
+            {matrixMode ? 'Live City (24h): ON' : 'Live City (24h)'}
           </button>
 
           <button
@@ -663,7 +709,7 @@ export function WorldApp() {
             disabled={!!busyAction || loading}
             onClick={() => void handleExportBrief()}
           >
-            Export Brief
+            Export Report
           </button>
         </div>
       </header>
@@ -683,391 +729,489 @@ export function WorldApp() {
       <div className="world-main-grid">
         {/* LEFT CONTROL RAIL */}
         <aside className="panel-rail left-rail">
-          {/* 1. SUBSURFACE CORRIDOR AUDIT */}
-          <section className="panel-section">
-            <div className="section-header">
-              <h2>1. Corridor Compliance Audit</h2>
-              <span className="pill-tag">CSA Z662 / PIR</span>
-            </div>
-
-            <select
-              aria-label="Active pipeline segment"
-              className="world-select"
-              value={selectedSegmentId}
-              onChange={(e) => setSelectedSegmentId(e.target.value)}
+          <div className="sidebar-tabs" role="tablist" aria-label="Workspace modes">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'audit'}
+              className={activeTab === 'audit' ? 'sidebar-tab active' : 'sidebar-tab'}
+              onClick={() => setActiveTab('audit')}
             >
-              {pipelines?.features.map((f) => (
-                <option key={f.properties.segment_id} value={f.properties.segment_id}>
-                  {f.properties.segment_id} ({f.properties.nominal_diameter_mm}mm @ {f.properties.maop_kpa} kPa)
-                </option>
-              ))}
-            </select>
+              Safety Audit
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'outage'}
+              className={activeTab === 'outage' ? 'sidebar-tab active' : 'sidebar-tab'}
+              onClick={() => setActiveTab('outage')}
+            >
+              Outage Sim
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'tower'}
+              className={activeTab === 'tower' ? 'sidebar-tab active' : 'sidebar-tab'}
+              onClick={() => setActiveTab('tower')}
+            >
+              New Tower
+            </button>
+          </div>
 
-            {audit && (
-              <>
-                {audit.class_upgrade_review_triggered && (
-                  <div className="upgrade-alert">
-                    <strong>CLASS UPGRADE REVIEW TRIGGERED</strong>
-                    <span>
-                      Reported Class {audit.reported_class_location} &rarr; Screened{' '}
-                      <b>Class {audit.recommended_class_location}</b> ({audit.four_plus_storey_proxy_in_200m} towers &ge;
-                      12m)
-                    </span>
-                  </div>
-                )}
+          {activeTab === 'audit' && (
+            <>
+              <section className="panel-section">
+                <p className="tab-intro">
+                  Inspect which buildings sit inside a buried gas pipeline&rsquo;s danger zone and how 2018&ndash;2025
+                  high-rise growth changed safety rules.
+                </p>
 
-                <div className="kpi-grid">
-                  <div className="kpi-box">
-                    <span className="kpi-label">PIR Radius</span>
-                    <strong className="kpi-value text-danger">{audit.pir_m.toFixed(1)} m</strong>
-                    <span className="kpi-sub">{audit.buildings_in_pir} bldgs in PIR</span>
-                  </div>
-                  <div className="kpi-box">
-                    <span className="kpi-label">200m Corridor</span>
-                    <strong className="kpi-value text-amber">{audit.buildings_in_200m_corridor}</strong>
-                    <span className="kpi-sub">{audit.four_plus_storey_proxy_in_200m} Class 4 (&ge;12m)</span>
-                  </div>
-                </div>
-              </>
-            )}
-          </section>
-
-          {/* 2. REWIND & REPLAY ENCROACHMENT PANEL */}
-          {rewindDiff && (
-            <section className="panel-section diff-highlight-panel">
-              <div className="section-header">
-                <h2>Rewind &amp; Replay (2018&rarr;2025)</h2>
-                <span className="pill-tag text-emerald">Observed Diff</span>
-              </div>
-              <div className="kpi-grid">
-                <div className="kpi-box">
-                  <span className="kpi-label">Added Structures</span>
-                  <strong className="kpi-value text-emerald">+{rewindDiff.corridor_added_buildings}</strong>
-                  <span className="kpi-sub">New footprints in 200m</span>
-                </div>
-                <div className="kpi-box">
-                  <span className="kpi-label">Vertical Redevelopments</span>
-                  <strong className="kpi-value text-emerald">+{rewindDiff.corridor_vertical_redevelopments}</strong>
-                  <span className="kpi-sub">&Delta;Height &ge; +6.0 m</span>
-                </div>
-                <div className="kpi-box">
-                  <span className="kpi-label">Class 4 Tower Delta</span>
-                  <strong className="kpi-value text-amber">
-                    {rewindDiff.net_four_plus_200m_delta >= 0
-                      ? `+${rewindDiff.net_four_plus_200m_delta}`
-                      : rewindDiff.net_four_plus_200m_delta}
-                  </strong>
-                  <span className="kpi-sub">
-                    {rewindDiff.from_metrics.four_plus_in_200m} &rarr; {rewindDiff.to_metrics.four_plus_in_200m} towers
-                  </span>
-                </div>
-                <div className="kpi-box">
-                  <span className="kpi-label">Quarantined Edits</span>
-                  <strong className="kpi-value">{rewindDiff.corridor_ambiguous_edits_flagged}</strong>
-                  <span className="kpi-sub">Polygon shifts excluded</span>
-                </div>
-              </div>
-            </section>
-          )}
-
-          {/* 3. 3D WHAT-IF PROPOSED MASSING SIMULATOR */}
-          <section className="panel-section">
-            <div className="section-header">
-              <h2>2. 3D What-If Tower Massing</h2>
-              <span className="pill-tag badge-hypo">HYPOTHETICAL</span>
-            </div>
-
-            <div className="form-row-2">
-              <div>
-                <label className="field-label">Anchor Lon</label>
-                <input
-                  type="number"
-                  step="0.0002"
-                  className="world-input"
-                  value={propLon}
-                  onChange={(e) => setPropLon(Number(e.target.value))}
-                />
-              </div>
-              <div>
-                <label className="field-label">Anchor Lat</label>
-                <input
-                  type="number"
-                  step="0.0002"
-                  className="world-input"
-                  value={propLat}
-                  onChange={(e) => setPropLat(Number(e.target.value))}
-                />
-              </div>
-            </div>
-
-            <div className="form-row-3">
-              <div>
-                <label className="field-label">Height (m)</label>
-                <input
-                  type="number"
-                  min={6}
-                  max={300}
-                  className="world-input"
-                  value={propHeight}
-                  onChange={(e) => setPropHeight(Number(e.target.value))}
-                />
-              </div>
-              <div>
-                <label className="field-label">Width (m)</label>
-                <input
-                  type="number"
-                  min={10}
-                  max={180}
-                  className="world-input"
-                  value={propWidth}
-                  onChange={(e) => setPropWidth(Number(e.target.value))}
-                />
-              </div>
-              <div>
-                <label className="field-label">Depth (m)</label>
-                <input
-                  type="number"
-                  min={10}
-                  max={180}
-                  className="world-input"
-                  value={propDepth}
-                  onChange={(e) => setPropDepth(Number(e.target.value))}
-                />
-              </div>
-            </div>
-
-            <div className="stack-buttons">
-              <button
-                type="button"
-                className={placementMode ? 'sim-btn sim-btn-cyan active' : 'sim-btn'}
-                onClick={() => setPlacementMode((v) => !v)}
-              >
-                <span>{placementMode ? 'Click 3D/2D Map Now… (Cancel)' : 'Pick Site on 3D / 2D Map'}</span>
-              </button>
-              <button
-                type="button"
-                className="sim-btn sim-btn-violet"
-                disabled={!!busyAction}
-                onClick={() => void handleRunProposedMassing()}
-              >
-                <span>
-                  <b>Simulate Hypothetical Massing</b> ({propHeight}m)
-                </span>
-              </button>
-              {proposedMassing && (
-                <button type="button" className="restore-btn" onClick={() => setProposedMassing(null)}>
-                  Clear Hypothetical Volume
-                </button>
-              )}
-            </div>
-
-            {proposedMassing && (
-              <div className="hypo-result-card">
-                <div className="hypo-card-title">
-                  HYPOTHETICAL · {proposedMassing.height_m}m ({proposedMassing.footprint_area_m2} m&sup2;)
-                </div>
-                <div className="ripple-metrics-row">
-                  <div>
-                    <span>Pipeline Distance</span>
-                    <strong className={proposedMassing.encroaches_30m_critical_zone ? 'text-danger' : ''}>
-                      {proposedMassing.distance_to_pipeline_m.toFixed(1)} m
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Inside PIR / 30m</span>
-                    <strong>
-                      {proposedMassing.inside_pir ? 'IN PIR' : 'Outside'} /{' '}
-                      {proposedMassing.encroaches_30m_critical_zone ? 'ALERT <30m' : 'Clear'}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Replaced Footprints</span>
-                    <strong>{proposedMassing.replaced_existing_buildings} existing</strong>
-                  </div>
-                  <div>
-                    <span>Class 4 Towers (200m)</span>
-                    <strong>
-                      {proposedMassing.baseline_four_plus_200m} &rarr; {proposedMassing.scenario_four_plus_200m}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* 4. CITY RIPPLE & INTEGRITY DIG SIMULATOR */}
-          <section className="panel-section">
-            <div className="section-header">
-              <h2>3. City Ripple &amp; Cascade Physics</h2>
-              <span className="pill-tag">Dig &amp; Spillover</span>
-            </div>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={includeRoadRestrictions}
-                onChange={(e) => setIncludeRoadRestrictions(e.target.checked)}
-              />
-              <span>Include {roadRestrictions?.returned ?? 0} Toronto Road Restrictions</span>
-            </label>
-
-            <div className="stack-buttons">
-              <button
-                type="button"
-                className={cascadeResult ? 'sim-btn sim-btn-cascade active' : 'sim-btn sim-btn-cascade'}
-                disabled={!!busyAction}
-                onClick={() => void handleRunCascade()}
-              >
-                <span>
-                  <b>Run 30-Min Cascade Physics</b> @ {formatClock(simSeconds).slice(0, 5)}
-                </span>
-                <small>
-                  BPR congestion spillover + pipe pressure decay ({ambientTempC > 0 ? `+${ambientTempC}°C` : `${ambientTempC}°C`})
-                </small>
-              </button>
-
-              {pipelines?.anomalies.map((anom) => (
-                <button
-                  key={anom.anomaly_id}
-                  type="button"
-                  className={
-                    activeAnomalyId === anom.anomaly_id
-                      ? 'sim-btn sim-btn-danger active'
-                      : anom.requires_integrity_dig
-                        ? 'sim-btn sim-btn-danger'
-                        : 'sim-btn'
-                  }
-                  disabled={!!busyAction}
-                  onClick={() => void handleRunIntegrityDig(anom.anomaly_id)}
-                >
-                  <span>
-                    Simulate Integrity Dig · <b>{anom.anomaly_id}</b>
-                  </span>
-                  <small>
-                    {anom.anomaly_type} ({anom.depth_pct}% depth · ERF {anom.estimated_repair_factor})
-                  </small>
-                </button>
-              ))}
-
-              {selectedEntity?.kind === 'road' && (
-                <button
-                  type="button"
-                  className="sim-btn sim-btn-cyan"
-                  disabled={!!busyAction}
-                  onClick={() => void handleRunRoadClosure(selectedEntity.data.edge_id)}
-                >
-                  <span>
-                    Close Selected Street · <b>#{selectedEntity.data.edge_id}</b>
-                  </span>
-                  <small>
-                    {selectedEntity.data.street_name} ({selectedEntity.data.length_m} m)
-                  </small>
-                </button>
-              )}
-
-              {(activeRipple || cascadeResult) && (
-                <button type="button" className="restore-btn" onClick={handleRestoreBaseline}>
-                  Restore Baseline Network
-                </button>
-              )}
-            </div>
-
-            {cascadeResult && activeCascadeFrame && (
-              <div className="cascade-card">
-                <div className="cascade-card-header">
-                  <strong>
-                    30-MIN CASCADE · t+{activeCascadeFrame.t_min}m ({cascadeResult.clock_label})
-                  </strong>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => setCascadePlaying((p) => !p)}
-                  >
-                    {cascadePlaying ? 'Pause Wave' : 'Play Wave'}
+                <div className="section-header">
+                  <h2>Pipeline Dataset</h2>
+                  <button type="button" className="mini-btn" onClick={() => setByonModalOpen(true)}>
+                    + Upload Your Pipes
                   </button>
                 </div>
 
+                <select
+                  aria-label="Active pipeline dataset"
+                  className="world-select"
+                  value={tenantId}
+                  onChange={(e) => setTenantId(e.target.value)}
+                >
+                  {tenants.map((t) => (
+                    <option key={t.tenant_id} value={t.tenant_id}>
+                      {t.tenant_id === 'public_demo' ? 'Toronto Pilot Demo' : t.tenant_id} ({t.segment_count} pipes)
+                    </option>
+                  ))}
+                </select>
+
+                <div className="section-header">
+                  <h2>Selected Pipeline</h2>
+                  <span className="pill-tag">Safety Zone</span>
+                </div>
+
+                <select
+                  aria-label="Active pipeline segment"
+                  className="world-select"
+                  value={selectedSegmentId}
+                  onChange={(e) => setSelectedSegmentId(e.target.value)}
+                >
+                  {pipelines?.features.map((f) => (
+                    <option key={f.properties.segment_id} value={f.properties.segment_id}>
+                      {f.properties.segment_id} ({f.properties.nominal_diameter_mm}mm &middot; {f.properties.maop_kpa} kPa)
+                    </option>
+                  ))}
+                </select>
+
+                {audit && (
+                  <>
+                    {audit.class_upgrade_review_triggered && (
+                      <div className="upgrade-alert">
+                        <strong>SAFETY UPGRADE REVIEW NEEDED</strong>
+                        <span>
+                          High-rise growth pushed this corridor from Class {audit.reported_class_location} &rarr;{' '}
+                          <b>Class {audit.recommended_class_location}</b> ({audit.four_plus_storey_proxy_in_200m}{' '}
+                          high-rises &ge;12m)
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="kpi-grid">
+                      <div className="kpi-box">
+                        <span className="kpi-label">Danger Zone Radius</span>
+                        <strong className="kpi-value text-danger">{audit.pir_m.toFixed(1)} m</strong>
+                        <span className="kpi-sub">{audit.buildings_in_pir} buildings inside</span>
+                      </div>
+                      <div className="kpi-box">
+                        <span className="kpi-label">200m Safety Zone</span>
+                        <strong className="kpi-value text-amber">{audit.buildings_in_200m_corridor}</strong>
+                        <span className="kpi-sub">{audit.four_plus_storey_proxy_in_200m} high-rises (&ge;4 floors)</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </section>
+
+              <section className={rewindDiff ? 'panel-section diff-highlight-panel' : 'panel-section'}>
+                <div className="section-header">
+                  <h2>Skyline Growth (2018 vs. 2025)</h2>
+                  <span className="pill-tag text-emerald">Time Compare</span>
+                </div>
+
+                <div className="segmented-group full-width-seg" role="group" aria-label="Skyline comparison">
+                  <button
+                    type="button"
+                    className={timelineMode === '2025' ? 'seg-btn active' : 'seg-btn'}
+                    onClick={() => setTimelineMode('2025')}
+                  >
+                    2025 Now
+                  </button>
+                  <button
+                    type="button"
+                    className={timelineMode === '2018' ? 'seg-btn active' : 'seg-btn'}
+                    onClick={() => setTimelineMode('2018')}
+                  >
+                    2018 Past
+                  </button>
+                  <button
+                    type="button"
+                    className={timelineMode === 'diff' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
+                    onClick={() => setTimelineMode('diff')}
+                  >
+                    Show New Growth
+                  </button>
+                </div>
+
+                {rewindDiff && (
+                  <div className="kpi-grid">
+                    <div className="kpi-box">
+                      <span className="kpi-label">New Buildings</span>
+                      <strong className="kpi-value text-emerald">+{rewindDiff.corridor_added_buildings}</strong>
+                      <span className="kpi-sub">Added inside 200m</span>
+                    </div>
+                    <div className="kpi-box">
+                      <span className="kpi-label">Tall Redevelopments</span>
+                      <strong className="kpi-value text-emerald">
+                        +{rewindDiff.corridor_vertical_redevelopments}
+                      </strong>
+                      <span className="kpi-sub">Height up &ge; 6 m</span>
+                    </div>
+                    <div className="kpi-box">
+                      <span className="kpi-label">New High-Rises</span>
+                      <strong className="kpi-value text-amber">
+                        {rewindDiff.net_four_plus_200m_delta >= 0
+                          ? `+${rewindDiff.net_four_plus_200m_delta}`
+                          : rewindDiff.net_four_plus_200m_delta}
+                      </strong>
+                      <span className="kpi-sub">
+                        {rewindDiff.from_metrics.four_plus_in_200m} &rarr; {rewindDiff.to_metrics.four_plus_in_200m}{' '}
+                        towers
+                      </span>
+                    </div>
+                    <div className="kpi-box">
+                      <span className="kpi-label">Minor Edits Ignored</span>
+                      <strong className="kpi-value">{rewindDiff.corridor_ambiguous_edits_flagged}</strong>
+                      <span className="kpi-sub">Outline shifts excluded</span>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
+          {activeTab === 'outage' && (
+            <section className="panel-section">
+              <p className="tab-intro">
+                Test what happens if crews close a street to dig up and repair a damaged pipe: see 30-minute traffic
+                jams, gas pressure drop, and how much gridlock is avoided by working at 2:30 AM.
+              </p>
+
+              <label className="checkbox-row">
                 <input
-                  aria-label="Cascade wave time step"
-                  className="matrix-time-scrubber"
-                  type="range"
-                  min={0}
-                  max={cascadeResult.steps.length - 1}
-                  value={cascadeStepIdx}
-                  onChange={(e) => {
-                    setCascadePlaying(false);
-                    setCascadeStepIdx(Number(e.target.value));
-                  }}
+                  type="checkbox"
+                  checked={includeRoadRestrictions}
+                  onChange={(e) => setIncludeRoadRestrictions(e.target.checked)}
                 />
+                <span>Factor in {roadRestrictions?.returned ?? 0} active Toronto road closures</span>
+              </label>
 
-                <div className="ripple-metrics-row">
-                  <div>
-                    <span>Isolated Pipe Pressure</span>
-                    <strong className="text-amber">{activeCascadeFrame.isolated_pipe_pressure_kpa.toFixed(0)} kPa</strong>
-                  </div>
-                  <div>
-                    <span>Max Road V/C Ratio</span>
-                    <strong className={activeCascadeFrame.max_vc_ratio >= 1.15 ? 'text-danger' : 'text-amber'}>
-                      {activeCascadeFrame.max_vc_ratio.toFixed(2)}x
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Congested / Gridlock</span>
+              <div className="stack-buttons">
+                <button
+                  type="button"
+                  className={cascadeResult ? 'sim-btn sim-btn-cascade active' : 'sim-btn sim-btn-cascade'}
+                  disabled={!!busyAction}
+                  onClick={() => void handleRunCascade()}
+                >
+                  <span>
+                    <b>Run 30-Min Street &amp; Gas Outage Sim</b> &middot; {formatClock(simSeconds).slice(0, 5)}
+                  </span>
+                  <small>
+                    Traffic spillover + winter heating risk at {formatClock(simSeconds).slice(0, 5)} (
+                    {ambientTempC > 0 ? `+${ambientTempC}°C` : `${ambientTempC}°C`})
+                  </small>
+                </button>
+
+                {pipelines?.anomalies.map((anom) => (
+                  <button
+                    key={anom.anomaly_id}
+                    type="button"
+                    className={
+                      activeAnomalyId === anom.anomaly_id
+                        ? 'sim-btn sim-btn-danger active'
+                        : anom.requires_integrity_dig
+                          ? 'sim-btn sim-btn-danger'
+                          : 'sim-btn'
+                    }
+                    disabled={!!busyAction}
+                    onClick={() => void handleRunIntegrityDig(anom.anomaly_id)}
+                  >
+                    <div className="sim-btn-top-row">
+                      <span>
+                        Test Street Dig: <b>{anom.anomaly_id}</b>
+                      </span>
+                      <span className={anom.requires_integrity_dig ? 'status-chip chip-danger' : 'status-chip'}>
+                        {anom.requires_integrity_dig ? 'Dig Needed' : 'Monitor Only'}
+                      </span>
+                    </div>
+                    <small>
+                      {formatAnomalySummary(anom.anomaly_type)} ({anom.depth_pct}% pipe depth)
+                    </small>
+                  </button>
+                ))}
+
+                {selectedEntity?.kind === 'road' && (
+                  <button
+                    type="button"
+                    className="sim-btn sim-btn-cyan"
+                    disabled={!!busyAction}
+                    onClick={() => void handleRunRoadClosure(selectedEntity.data.edge_id)}
+                  >
+                    <span>
+                      Close Selected Street &middot; <b>{selectedEntity.data.street_name}</b>
+                    </span>
+                    <small>
+                      Segment #{selectedEntity.data.edge_id} ({selectedEntity.data.length_m} m)
+                    </small>
+                  </button>
+                )}
+
+                {(activeRipple || cascadeResult) && (
+                  <button type="button" className="restore-btn" onClick={handleRestoreBaseline}>
+                    Restore Normal Traffic
+                  </button>
+                )}
+              </div>
+
+              {cascadeResult && activeCascadeFrame && (
+                <div className="cascade-card">
+                  <div className="cascade-card-header">
                     <strong>
-                      {activeCascadeFrame.congested_edge_count} / {activeCascadeFrame.gridlock_edge_count} streets
+                      30-MIN OUTAGE WAVE &middot; t+{activeCascadeFrame.t_min}m ({cascadeResult.clock_label})
                     </strong>
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      onClick={() => setCascadePlaying((p) => !p)}
+                    >
+                      {cascadePlaying ? 'Pause Wave' : 'Play Wave'}
+                    </button>
                   </div>
-                  <div>
-                    <span>Lateral Supply Risk</span>
-                    <strong className={cascadeResult.winter_heating_risk_level === 'CRITICAL' ? 'text-danger' : ''}>
-                      {cascadeResult.dependent_buildings_count} bldgs ({cascadeResult.winter_heating_risk_level})
-                    </strong>
+
+                  <input
+                    aria-label="Outage wave time step"
+                    className="matrix-time-scrubber"
+                    type="range"
+                    min={0}
+                    max={cascadeResult.steps.length - 1}
+                    value={cascadeStepIdx}
+                    onChange={(e) => {
+                      setCascadePlaying(false);
+                      setCascadeStepIdx(Number(e.target.value));
+                    }}
+                  />
+
+                  <div className="ripple-metrics-row">
+                    <div>
+                      <span>Pipe Pressure</span>
+                      <strong className="text-amber">{activeCascadeFrame.isolated_pipe_pressure_kpa.toFixed(0)} kPa</strong>
+                    </div>
+                    <div>
+                      <span>Peak Street Congestion</span>
+                      <strong className={activeCascadeFrame.max_vc_ratio >= 1.15 ? 'text-danger' : 'text-amber'}>
+                        {activeCascadeFrame.max_vc_ratio.toFixed(2)}x
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Jammed / Gridlocked Streets</span>
+                      <strong>
+                        {activeCascadeFrame.congested_edge_count} / {activeCascadeFrame.gridlock_edge_count} streets
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Buildings Needing Backup Heat</span>
+                      <strong className={cascadeResult.winter_heating_risk_level === 'CRITICAL' ? 'text-danger' : ''}>
+                        {cascadeResult.dependent_buildings_count} ({cascadeResult.winter_heating_risk_level})
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="deferral-callout">
+                    2:30 AM Night Work Savings:{' '}
+                    <b>{cascadeResult.congestion_reduction_pct_if_deferred_to_night.toFixed(0)}% less traffic spillover</b>{' '}
+                    (overnight congested streets: {cascadeResult.offpeak_congested_edges})
                   </div>
                 </div>
+              )}
 
-                <div className="deferral-callout">
-                  Night Window ROI (02:30 AM):{' '}
-                  <b>{cascadeResult.congestion_reduction_pct_if_deferred_to_night.toFixed(0)}% less street spillover</b>{' '}
-                  (off-peak congested: {cascadeResult.offpeak_congested_edges})
+              {activeRipple && (
+                <div className="ripple-result-card">
+                  <div className="ripple-card-title">
+                    {digScenario
+                      ? `STREET DIG DETOURS: ${digScenario.anomaly_id}`
+                      : `STREET CLOSURE: ${activeRipple.disabled_streets.join(', ')}`}
+                  </div>
+                  <div className="ripple-metrics-row">
+                    <div>
+                      <span>Closed Street</span>
+                      <strong>{activeRipple.disabled_streets.join(', ')}</strong>
+                    </div>
+                    <div>
+                      <span>Avg / Max Detour</span>
+                      <strong>
+                        {activeRipple.mean_detour_m !== null ? `+${activeRipple.mean_detour_m.toFixed(0)}m` : '—'} /{' '}
+                        {activeRipple.max_detour_m !== null ? `+${activeRipple.max_detour_m.toFixed(0)}m` : '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Rerouted Trips</span>
+                      <strong>
+                        {activeRipple.affected_pairs} / {activeRipple.evaluated_pairs}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Cut Off</span>
+                      <strong className={activeRipple.newly_unreachable_pairs > 0 ? 'text-danger' : ''}>
+                        {activeRipple.newly_unreachable_pairs}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === 'tower' && (
+            <section className="panel-section">
+              <p className="tab-intro">
+                Drop a proposed condo tower onto any lot to test if it sits too close to buried pipes or triggers
+                stricter safety rules.
+              </p>
+
+              <div className="section-header">
+                <h2>Proposed Building</h2>
+                <span className="pill-tag badge-hypo">HYPOTHETICAL</span>
+              </div>
+
+              <div className="form-row-2">
+                <div>
+                  <label className="field-label">Lot Longitude</label>
+                  <input
+                    type="number"
+                    step="0.0002"
+                    className="world-input"
+                    value={propLon}
+                    onChange={(e) => setPropLon(Number(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Lot Latitude</label>
+                  <input
+                    type="number"
+                    step="0.0002"
+                    className="world-input"
+                    value={propLat}
+                    onChange={(e) => setPropLat(Number(e.target.value))}
+                  />
                 </div>
               </div>
-            )}
 
-            {activeRipple && (
-              <div className="ripple-result-card">
-                <div className="ripple-card-title">
-                  {digScenario
-                    ? `INTEGRITY DIG: ${digScenario.anomaly_id}`
-                    : `STREET CLOSURE: #${activeRipple.disabled_edge_ids.join(', #')}`}
+              <div className="form-row-3">
+                <div>
+                  <label className="field-label">Height (m)</label>
+                  <input
+                    type="number"
+                    min={6}
+                    max={300}
+                    className="world-input"
+                    value={propHeight}
+                    onChange={(e) => setPropHeight(Number(e.target.value))}
+                  />
                 </div>
-                <div className="ripple-metrics-row">
-                  <div>
-                    <span>Closed Street</span>
-                    <strong>{activeRipple.disabled_streets.join(', ')}</strong>
-                  </div>
-                  <div>
-                    <span>Mean / Max Detour</span>
-                    <strong>
-                      {activeRipple.mean_detour_m !== null ? `+${activeRipple.mean_detour_m.toFixed(0)}m` : '—'} /{' '}
-                      {activeRipple.max_detour_m !== null ? `+${activeRipple.max_detour_m.toFixed(0)}m` : '—'}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Affected Pairs</span>
-                    <strong>
-                      {activeRipple.affected_pairs} / {activeRipple.evaluated_pairs}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Unreachable</span>
-                    <strong className={activeRipple.newly_unreachable_pairs > 0 ? 'text-danger' : ''}>
-                      {activeRipple.newly_unreachable_pairs}
-                    </strong>
-                  </div>
+                <div>
+                  <label className="field-label">Width (m)</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={180}
+                    className="world-input"
+                    value={propWidth}
+                    onChange={(e) => setPropWidth(Number(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Depth (m)</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={180}
+                    className="world-input"
+                    value={propDepth}
+                    onChange={(e) => setPropDepth(Number(e.target.value))}
+                  />
                 </div>
               </div>
-            )}
-          </section>
+
+              <div className="stack-buttons">
+                <button
+                  type="button"
+                  className={placementMode ? 'sim-btn sim-btn-cyan active' : 'sim-btn'}
+                  onClick={() => setPlacementMode((v) => !v)}
+                >
+                  <span>{placementMode ? 'Click Any Lot on Map Now… (Cancel)' : 'Click Map to Choose Lot'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="sim-btn sim-btn-violet"
+                  disabled={!!busyAction}
+                  onClick={() => void handleRunProposedMassing()}
+                >
+                  <span>
+                    <b>Preview Proposed Tower</b> ({propHeight}m)
+                  </span>
+                </button>
+                {proposedMassing && (
+                  <button type="button" className="restore-btn" onClick={() => setProposedMassing(null)}>
+                    Clear Proposed Tower
+                  </button>
+                )}
+              </div>
+
+              {proposedMassing && (
+                <div className="hypo-result-card">
+                  <div className="hypo-card-title">
+                    HYPOTHETICAL &middot; {proposedMassing.height_m}m ({proposedMassing.footprint_area_m2} m&sup2;)
+                  </div>
+                  <div className="ripple-metrics-row">
+                    <div>
+                      <span>Distance to Pipe</span>
+                      <strong className={proposedMassing.encroaches_30m_critical_zone ? 'text-danger' : ''}>
+                        {proposedMassing.distance_to_pipeline_m.toFixed(1)} m
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Inside Danger Zone / &lt;30m</span>
+                      <strong>
+                        {proposedMassing.inside_pir ? 'IN DANGER ZONE' : 'Outside'} /{' '}
+                        {proposedMassing.encroaches_30m_critical_zone ? 'ALERT <30m' : 'Clear'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Existing Buildings Replaced</span>
+                      <strong>{proposedMassing.replaced_existing_buildings} existing</strong>
+                    </div>
+                    <div>
+                      <span>Nearby High-Rises (200m)</span>
+                      <strong>
+                        {proposedMassing.baseline_four_plus_200m} &rarr; {proposedMassing.scenario_four_plus_200m}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
         </aside>
 
         {/* CENTER VIEWPORTS + MATRIX PULSE CLOCK DOCK */}
@@ -1240,16 +1384,26 @@ export function WorldApp() {
           <section className="panel-section">
             <div className="section-header">
               <h2>Feature Inspector</h2>
-              <button type="button" className="mini-btn" onClick={() => setShowPermits((v) => !v)}>
-                {showPermits ? 'Hide Permits' : 'Show Permits'}
-              </button>
             </div>
 
             {!selectedEntity ? (
-              <p className="empty-hint">
-                Select any 3D building, street, buried pipeline, ILI anomaly, or active building permit in 3D or 2D to
-                inspect verified PostGIS attributes.
-              </p>
+              <div className="starter-guide-card">
+                <strong>How to Use This Map</strong>
+                <ol className="starter-steps">
+                  <li>
+                    <b>Click any 3D building, cyan pipe, or red pin</b> to inspect verified City of Toronto height and
+                    safety stats here.
+                  </li>
+                  <li>
+                    <b>Move around in 3D:</b> Drag to pan &middot; <code>Ctrl</code> + drag (or right-drag) to tilt
+                    &middot; Scroll to zoom.
+                  </li>
+                  <li>
+                    <b>Run simulations:</b> Use the left tabs to compare 2018&ndash;2025 growth, test a street dig
+                    outage, or drop a new condo tower.
+                  </li>
+                </ol>
+              </div>
             ) : selectedEntity.kind === 'building' ? (
               <dl className="inspector-dl">
                 <dt>Entity Type</dt>
@@ -1371,12 +1525,42 @@ export function WorldApp() {
           <section className="panel-section disclosures-section">
             <h2>Epistemic &amp; Licence Disclosures</h2>
             <ul className="disclosure-list">
-              <li>Contains information licensed under the Open Government Licence – Toronto.</li>
+              <li>Contains information licensed under the Open Government Licence &ndash; Toronto.</li>
+              <li>Metric safety zones computed in PostGIS EPSG:2952 (NAD83 / MTM Zone 10).</li>
               <li>2018 vs. 2025 Rewind &amp; Replay reconciles footprints spatially and quarantines minor polygon edits.</li>
               <li>Enterprise BYON uploads stay isolated per <code>tenant_id</code> and never overwrite <code>public_demo</code>.</li>
               <li>3D What-If towers are strictly hypothetical and never modify baseline records.</li>
               <li>Google Photorealistic 3D Tiles (when active) are strictly visual context; zero tile geometry is cached or used in PostGIS calculations.</li>
             </ul>
+            <button
+              type="button"
+              className="mini-btn disclosure-key-btn"
+              onClick={() => setShowKeyEditor((v) => !v)}
+            >
+              {showKeyEditor ? 'Hide Google Maps API Key' : 'Configure Google Maps API Key'}
+            </button>
+            {showKeyEditor && (
+              <form
+                className="photoreal-key-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSetSessionGoogleKey(keyDraft.trim());
+                  setKeyDraft('');
+                  setShowKeyEditor(false);
+                }}
+              >
+                <input
+                  type="password"
+                  className="world-input"
+                  placeholder="Session-only Map Tiles key"
+                  value={keyDraft}
+                  onChange={(e) => setKeyDraft(e.target.value)}
+                />
+                <button type="submit" className="mini-btn">
+                  Apply
+                </button>
+              </form>
+            )}
           </section>
         </aside>
       </div>

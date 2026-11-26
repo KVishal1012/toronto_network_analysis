@@ -638,24 +638,25 @@ export function WorldMap2D({
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
         <span className="viewport-label">
-          {placementMode
-            ? 'CLICK PARCEL ON 2D PLAN TO SET PROPOSED MASSING ANCHOR'
-            : '2D ENGINEERING PLAN · METRIC POSTGIS BUFFERS (EPSG:2952 \u2192 4326)'}
+          {placementMode ? 'Click any lot to place proposed tower' : '2D Top-Down Map'}
         </span>
         <button
           type="button"
           className="mini-btn"
           onClick={() => mapRef.current?.flyTo({ center: [-79.3984, 43.7068], zoom: 14.4, duration: 800 })}
         >
-          Recenter Plan
+          Recenter
         </button>
       </div>
       <div ref={containerRef} className="viewport-canvas" />
-      <div className="viewport-legend">
-        <span><i className="swatch swatch-corridor" /> 200m Corridor</span>
-        <span><i className="swatch swatch-added" /> 2018&rarr;2025 Added</span>
-        <span><i className="swatch swatch-hypo" /> Hypothetical</span>
-        <span><i className="swatch swatch-permit" /> 30m Permit</span>
+      <div className="viewport-legend viewport-legend-2d">
+        <span><i className="swatch swatch-pipe" /> Buried Pipe</span>
+        <span><i className="swatch swatch-pir" /> Danger Zone</span>
+        <span><i className="swatch swatch-corridor" /> 200m Safety Zone</span>
+        {rewindDiff && <span><i className="swatch swatch-added" /> Built Since 2018</span>}
+        {proposedMassing && <span><i className="swatch swatch-hypo" /> Proposed Tower</span>}
+        {showPermits && <span><i className="swatch swatch-permit" /> Permits</span>}
+        {showRoadRestrictions && <span><i className="swatch swatch-restriction" /> Road Closures</span>}
         {matrixMode && (
           <>
             <span><i className="swatch swatch-subway" /> Subway</span>
