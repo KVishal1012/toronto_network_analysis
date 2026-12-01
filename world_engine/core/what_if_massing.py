@@ -33,6 +33,7 @@ from world_engine.config import (
     YONGE_EGLINTON_PILOT,
 )
 from world_engine.core.pipeline_audit import compute_recommended_class
+from world_engine.core.terrain_elevation import sample_lidar_elevation
 from world_engine.db import get_connection
 
 TO_METRIC = Transformer.from_crs(f"EPSG:{DISPLAY_SRID}", f"EPSG:{METRIC_SRID}", always_xy=True).transform
@@ -69,6 +70,11 @@ class ProposedMassingResult(BaseModel):
     baseline_class_location: int
     scenario_class_location: int
     triggers_class_upgrade: bool
+    zoning_code: str | None = None
+    zoning_height_cap_m: float | None = None
+    exceeds_zoning_height_cap: bool | None = None
+    height_over_cap_m: float | None = None
+    ground_elevation_cgvd2013_m: float | None = None
     proposed_feature_4326: dict[str, Any]
     tool_version: str
     input_hash_sha256: str
@@ -193,6 +199,46 @@ def simulate_proposed_massing(
                 ),
             )
             cnts = cur.fetchone()
+
+            zoning_code: str | None = None
+            zoning_cap_m: float | None = None
+            try:
+                cur.execute(
+                    """
+                    SELECT zn_zone
+                    FROM zoning_areas
+                    WHERE ST_Intersects(geom_2952, ST_GeomFromText(%s, 2952))
+                    ORDER BY ST_Area(ST_Intersection(geom_2952, ST_GeomFromText(%s, 2952))) DESC
+                    LIMIT 1
+                    """,
+                    (prop_wkt, prop_wkt),
+                )
+                zr = cur.fetchone()
+                if zr:
+                    zoning_code = str(zr["zn_zone"])
+                cur.execute(
+                    """
+                    SELECT ht_label_m
+                    FROM zoning_height_overlays
+                    WHERE ST_Intersects(geom_2952, ST_GeomFromText(%s, 2952))
+                    ORDER BY ht_label_m DESC NULLS LAST
+                    LIMIT 1
+                    """,
+                    (prop_wkt,),
+                )
+                hr = cur.fetchone()
+                if hr and hr["ht_label_m"] is not None:
+                    zoning_cap_m = float(hr["ht_label_m"])
+            except Exception:
+                conn.rollback()
+
+    exceeds_cap: bool | None = None
+    over_cap_m: float | None = None
+    if zoning_cap_m is not None:
+        exceeds_cap = height_m > zoning_cap_m
+        over_cap_m = round(height_m - zoning_cap_m, 2)
+
+    lidar = sample_lidar_elevation(lon, lat)
 
     in_200m = bool(z["in_200m"])
     in_pir = bool(z["in_pir"])
@@ -329,6 +375,11 @@ def simulate_proposed_massing(
         baseline_class_location=base_class,
         scenario_class_location=scen_class,
         triggers_class_upgrade=scen_class > base_class,
+        zoning_code=zoning_code,
+        zoning_height_cap_m=zoning_cap_m,
+        exceeds_zoning_height_cap=exceeds_cap,
+        height_over_cap_m=over_cap_m,
+        ground_elevation_cgvd2013_m=lidar.elevation_cgvd2013_m,
         proposed_feature_4326=proposed_feature_4326,
         tool_version=TOOL_VERSION,
         input_hash_sha256=input_hash,

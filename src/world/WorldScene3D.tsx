@@ -26,16 +26,20 @@ import type {
   ActiveVehiclePoint,
   BuildingsCollection,
   CascadeStepFrame,
+  EnergyFacilitiesCollection,
   FlowPulsePoint,
+  FlyToTarget,
   PermitsCollection,
   PhotorealStatus,
   PipelinesPayload,
+  PlanningAppsCollection,
   ProposedMassingResult,
   RenderMode3D,
   RewindDiffResponse,
   RoadRestrictionsCollection,
   RoadsCollection,
   SelectedEntity,
+  ZoningCollection,
 } from './types';
 
 interface WorldScene3DProps {
@@ -44,6 +48,9 @@ interface WorldScene3DProps {
   pipelines: PipelinesPayload | null;
   permits: PermitsCollection | null;
   roadRestrictions: RoadRestrictionsCollection | null;
+  zoning: ZoningCollection | null;
+  planningApps: PlanningAppsCollection | null;
+  energyFacilities: EnergyFacilitiesCollection | null;
   rewindDiff: RewindDiffResponse | null;
   proposedMassing: ProposedMassingResult | null;
   activeCascadeFrame: CascadeStepFrame | null;
@@ -58,6 +65,10 @@ interface WorldScene3DProps {
   subsurfaceXray: boolean;
   showPermits: boolean;
   showRoadRestrictions: boolean;
+  showZoning: boolean;
+  showPlanningApps: boolean;
+  showEnergyFacilities: boolean;
+  flyToTarget: FlyToTarget | null;
   selectedEntity: SelectedEntity | null;
   renderMode: RenderMode3D;
   simSeconds: number;
@@ -92,6 +103,9 @@ export function WorldScene3D({
   pipelines,
   permits,
   roadRestrictions,
+  zoning,
+  planningApps,
+  energyFacilities,
   rewindDiff,
   proposedMassing,
   activeCascadeFrame,
@@ -106,6 +120,10 @@ export function WorldScene3D({
   subsurfaceXray,
   showPermits,
   showRoadRestrictions,
+  showZoning,
+  showPlanningApps,
+  showEnergyFacilities,
+  flyToTarget,
   selectedEntity,
   renderMode,
   simSeconds,
@@ -141,6 +159,8 @@ export function WorldScene3D({
     pipelines,
     permits,
     roadRestrictions,
+    planningApps,
+    energyFacilities,
     placementMode,
     isPhotorealActive,
     onSelectEntity,
@@ -152,6 +172,8 @@ export function WorldScene3D({
     pipelines,
     permits,
     roadRestrictions,
+    planningApps,
+    energyFacilities,
     placementMode,
     isPhotorealActive,
     onSelectEntity,
@@ -216,6 +238,8 @@ export function WorldScene3D({
           pipelines: pCol,
           permits: pmCol,
           roadRestrictions: rrCol,
+          planningApps: paCol,
+          energyFacilities: efCol,
           placementMode: isPlacing,
           isPhotorealActive: photorealOn,
           onSelectEntity: select,
@@ -290,6 +314,18 @@ export function WorldScene3D({
             const rid = entId.slice('restriction:'.length);
             const rr = rrCol?.features.find((f) => f.properties.id === rid);
             if (rr) select({ kind: 'restriction', data: rr.properties });
+            return;
+          }
+          if (entId.startsWith('planapp:')) {
+            const aid = entId.slice('planapp:'.length);
+            const app = paCol?.features.find((f) => f.properties.application_id === aid);
+            if (app) select({ kind: 'planning_app', data: app.properties });
+            return;
+          }
+          if (entId.startsWith('energyfac:')) {
+            const fid = entId.slice('energyfac:'.length);
+            const fac = efCol?.features.find((f) => f.properties.facility_id === fid);
+            if (fac) select({ kind: 'energy_facility', data: fac.properties });
             return;
           }
         }
@@ -1009,7 +1045,107 @@ export function WorldScene3D({
         }
       }
 
-      // 7. 3D What-If HYPOTHETICAL Proposed Massing Volume
+      // 7. ASTER Ontology Layers (Zoning By-law 569-2013, Development Applications, Energy Facilities)
+      if (showZoning && zoning) {
+        for (const zf of zoning.features) {
+          const rings = extractRings(zf.geometry);
+          for (const ring of rings) {
+            if (ring.length < 4) continue;
+            const flat2d = ring.flatMap((pt) => [pt[0], pt[1]]);
+            if (isPhotorealActive) {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  material: C.Color.fromCssColorString('#38bdf8').withAlpha(0.14),
+                  outline: false,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+              ds.entities.add({
+                polyline: {
+                  positions: C.Cartesian3.fromDegreesArray(flat2d),
+                  width: 1.5,
+                  material: C.Color.fromCssColorString('#38bdf8').withAlpha(0.65),
+                  clampToGround: true,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+            } else {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  height: 0.25,
+                  material: C.Color.fromCssColorString('#38bdf8').withAlpha(0.12),
+                  outline: true,
+                  outlineColor: C.Color.fromCssColorString('#38bdf8').withAlpha(0.6),
+                },
+              });
+            }
+          }
+        }
+      }
+
+      if (showPlanningApps && planningApps) {
+        for (const app of planningApps.features) {
+          const [lon, lat] = app.geometry.coordinates;
+          ds.entities.add({
+            id: `planapp:${app.properties.application_id}`,
+            position: C.Cartesian3.fromDegrees(lon, lat, baseZ + (isPhotorealActive ? 22 : 18)),
+            point: {
+              pixelSize: 10,
+              color: C.Color.fromCssColorString('#14b8a6'),
+              outlineColor: C.Color.fromCssColorString('#ecfeff'),
+              outlineWidth: 2,
+              disableDepthTestDistance: depthTestDist,
+            },
+          });
+        }
+      }
+
+      if (showEnergyFacilities && energyFacilities) {
+        for (const fac of energyFacilities.features) {
+          const [lon, lat] = fac.geometry.coordinates;
+          ds.entities.add({
+            id: `energyfac:${fac.properties.facility_id}`,
+            position: C.Cartesian3.fromDegrees(lon, lat, baseZ + (isPhotorealActive ? 24 : 20)),
+            point: {
+              pixelSize: 11,
+              color: C.Color.fromCssColorString('#22c55e'),
+              outlineColor: C.Color.fromCssColorString('#052e16'),
+              outlineWidth: 2,
+              disableDepthTestDistance: depthTestDist,
+            },
+          });
+        }
+      }
+
+      // 8. Unified Search Fly-To Pin (when user picks an address/project from top search)
+      if (flyToTarget) {
+        ds.entities.add({
+          position: C.Cartesian3.fromDegrees(flyToTarget.lon, flyToTarget.lat, baseZ + (isPhotorealActive ? 54 : 38)),
+          point: {
+            pixelSize: 14,
+            color: C.Color.fromCssColorString('#38bdf8'),
+            outlineColor: C.Color.WHITE,
+            outlineWidth: 2.5,
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          },
+          label: {
+            text: flyToTarget.label,
+            font: '700 11px Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+            fillColor: C.Color.WHITE,
+            outlineColor: C.Color.BLACK,
+            outlineWidth: 2,
+            showBackground: true,
+            backgroundColor: C.Color.fromCssColorString('#0c4a6e').withAlpha(0.9),
+            style: C.LabelStyle.FILL_AND_OUTLINE,
+            pixelOffset: new C.Cartesian2(0, -18),
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          },
+        });
+      }
+
+      // 9. 3D What-If HYPOTHETICAL Proposed Massing Volume
       if (proposedMassing) {
         const ring = proposedMassing.proposed_feature_4326.geometry.coordinates[0];
         const flat = ring.flatMap((pt) => [pt[0], pt[1]]);
@@ -1063,10 +1199,41 @@ export function WorldScene3D({
     subsurfaceXray,
     showPermits,
     showRoadRestrictions,
+    zoning,
+    showZoning,
+    planningApps,
+    showPlanningApps,
+    energyFacilities,
+    showEnergyFacilities,
+    flyToTarget,
     selectedEntity,
     isPhotorealActive,
     renderMode,
   ]);
+
+  // Smooth camera flight when user selects a search hit from the Omnibox
+  useEffect(() => {
+    if (!ready || !flyToTarget || !viewerRef.current) return;
+    let cancelled = false;
+    void (async () => {
+      const C = await import('cesium');
+      const viewer = viewerRef.current;
+      if (cancelled || !viewer || viewer.isDestroyed()) return;
+      const zOffset = isPhotorealActive ? TORONTO_ELLIPSOID_GROUND_M : 0;
+      viewer.camera.flyTo({
+        destination: C.Cartesian3.fromDegrees(flyToTarget.lon, flyToTarget.lat - 0.0022, 340 + zOffset),
+        orientation: {
+          heading: C.Math.toRadians(0),
+          pitch: C.Math.toRadians(-38),
+          roll: 0,
+        },
+        duration: 1.0,
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, flyToTarget, isPhotorealActive]);
 
   async function resetCamera() {
     if (!viewerRef.current) return;
@@ -1251,6 +1418,9 @@ export function WorldScene3D({
             {proposedMassing && <span><i className="swatch swatch-hypo" /> Proposed Tower (Hypothetical)</span>}
             {showPermits && <span><i className="swatch swatch-permit" /> Active Construction Permits</span>}
             {showRoadRestrictions && <span><i className="swatch swatch-restriction" /> Active Road Closures</span>}
+            {showZoning && <span><i className="swatch swatch-zoning" /> Zoning By-law Zones</span>}
+            {showPlanningApps && <span><i className="swatch swatch-planning" /> Development Applications</span>}
+            {showEnergyFacilities && <span><i className="swatch swatch-energy" /> Energy &amp; GHG Facilities</span>}
             {activeCascadeFrame && <span><i className="swatch swatch-jam" /> Traffic Spillover Jam</span>}
             {matrixMode && (
               <>

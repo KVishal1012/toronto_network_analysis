@@ -270,6 +270,11 @@ export interface ProposedMassingResult {
   baseline_class_location: number;
   scenario_class_location: number;
   triggers_class_upgrade: boolean;
+  zoning_code?: string | null;
+  zoning_height_cap_m?: number | null;
+  exceeds_zoning_height_cap?: boolean | null;
+  height_over_cap_m?: number | null;
+  ground_elevation_cgvd2013_m?: number | null;
   proposed_feature_4326: Feature<Polygon>;
   tool_version: string;
   input_hash_sha256: string;
@@ -479,10 +484,151 @@ export interface CascadeSimulationResult {
 export type RenderMode3D = 'photoreal' | 'architectural' | 'matrix';
 export type PhotorealStatus = 'idle' | 'loading' | 'ready' | 'missing_key' | 'error';
 
+export interface UnifiedSearchItem {
+  kind: 'address' | 'pipeline' | 'planning' | 'energy';
+  id: string;
+  label: string;
+  subtitle: string;
+  lon: number;
+  lat: number;
+  in_pilot_bounds: boolean;
+}
+
+export interface TerrainElevationResult {
+  lon: number;
+  lat: number;
+  easting_2952: number;
+  northing_2952: number;
+  elevation_cgvd2013_m: number | null;
+  approx_wgs84_ellipsoid_m: number | null;
+  source_triangle_row: number | null;
+  vertical_datum: string;
+  horizontal_crs: string;
+  source_sha256: string | null;
+  coverage_status: string;
+  limitation: string;
+}
+
+export interface NearbyPlanningApp {
+  application_id: string;
+  application_num: string;
+  application_type: string | null;
+  status: string | null;
+  address: string | null;
+  date_submitted: string | null;
+  description: string | null;
+  application_url: string | null;
+  distance_m: number;
+}
+
+export interface EnergyBenchmarkSummary {
+  matched_facility_name: string | null;
+  matched_facility_distance_m: number | null;
+  property_type: string;
+  reporting_year: number;
+  reporting_records: number;
+  median_site_eui_gj_m2: number | null;
+  median_gas_gj_m2: number | null;
+  median_electricity_gj_m2: number | null;
+  median_ghg_kgco2e_m2: number | null;
+  limitation: string;
+}
+
+export interface BuildingProfile360 {
+  feature_id: string;
+  snapshot_id: string;
+  lon: number;
+  lat: number;
+  max_height_m: number | null;
+  height_source: string | null;
+  estimated_four_plus_storeys: boolean;
+  historical_2018_height_m: number | null;
+  height_delta_since_2018_m: number | null;
+  matched_address: string | null;
+  zoning_code: string | null;
+  zoning_holding: string | null;
+  zoning_fsi_total: number | null;
+  zoning_height_cap_m: number | null;
+  zoning_height_cap_stories: number | null;
+  lidar_elevation: TerrainElevationResult;
+  nearest_pipeline_id: string | null;
+  distance_to_pipeline_m: number | null;
+  in_pir: boolean;
+  in_200m_corridor: boolean;
+  active_permits_within_35m: number;
+  nearby_planning_applications: NearbyPlanningApp[];
+  energy_benchmark: EnergyBenchmarkSummary | null;
+  disclosures: string[];
+}
+
+export interface ZoningProperties {
+  zone_id: string;
+  zn_zone: string;
+  gen_zone: number | null;
+  zn_holding: string | null;
+  fsi_total: number | null;
+  ht_label_m: number | null;
+}
+
+export type ZoningCollection = FeatureCollection<Polygon | MultiPolygon, ZoningProperties> & {
+  returned: number;
+};
+
+export interface PlanningAppProperties {
+  application_id: string;
+  application_num: string;
+  application_type: string | null;
+  status: string | null;
+  address: string | null;
+  ward_name: string | null;
+  date_submitted: string | null;
+  description: string | null;
+  application_url: string | null;
+}
+
+export type PlanningAppsCollection = FeatureCollection<Point, PlanningAppProperties> & {
+  returned: number;
+};
+
+export interface EnergyFacilityProperties {
+  facility_id: string;
+  publisher_id: string | null;
+  name: string;
+  address: string | null;
+  property_type: string | null;
+  region: string | null;
+}
+
+export interface EnergyCohortRow {
+  cohort_id: string;
+  property_type: string;
+  reporting_year: number;
+  reporting_records: number;
+  median_site_eui: number | null;
+  median_gas_intensity: number | null;
+  median_electricity_intensity: number | null;
+  median_water_intensity: number | null;
+  median_ghg_intensity: number | null;
+}
+
+export type EnergyFacilitiesCollection = FeatureCollection<Point, EnergyFacilityProperties> & {
+  returned: number;
+  cohorts: EnergyCohortRow[];
+};
+
+export interface FlyToTarget {
+  lon: number;
+  lat: number;
+  label: string;
+  nonce: number;
+}
+
 export type SelectedEntity =
   | { kind: 'building'; data: BuildingProperties }
   | { kind: 'road'; data: RoadProperties }
   | { kind: 'pipeline'; data: PipelineSegmentProperties }
   | { kind: 'anomaly'; data: PipelineAnomaly }
   | { kind: 'permit'; data: PermitProperties }
-  | { kind: 'restriction'; data: RoadRestrictionProperties };
+  | { kind: 'restriction'; data: RoadRestrictionProperties }
+  | { kind: 'planning_app'; data: PlanningAppProperties }
+  | { kind: 'energy_facility'; data: EnergyFacilityProperties };

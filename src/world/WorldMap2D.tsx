@@ -19,14 +19,18 @@ import type {
   ActiveVehiclePoint,
   BuildingsCollection,
   CascadeStepFrame,
+  EnergyFacilitiesCollection,
   FlowPulsePoint,
+  FlyToTarget,
   PermitsCollection,
   PipelinesPayload,
+  PlanningAppsCollection,
   ProposedMassingResult,
   RewindDiffResponse,
   RoadRestrictionsCollection,
   RoadsCollection,
   SelectedEntity,
+  ZoningCollection,
 } from './types';
 
 interface WorldMap2DProps {
@@ -35,6 +39,9 @@ interface WorldMap2DProps {
   pipelines: PipelinesPayload | null;
   permits: PermitsCollection | null;
   roadRestrictions: RoadRestrictionsCollection | null;
+  zoning: ZoningCollection | null;
+  planningApps: PlanningAppsCollection | null;
+  energyFacilities: EnergyFacilitiesCollection | null;
   rewindDiff: RewindDiffResponse | null;
   proposedMassing: ProposedMassingResult | null;
   activeCascadeFrame: CascadeStepFrame | null;
@@ -47,6 +54,10 @@ interface WorldMap2DProps {
   disabledEdgeIds: number[];
   showPermits: boolean;
   showRoadRestrictions: boolean;
+  showZoning: boolean;
+  showPlanningApps: boolean;
+  showEnergyFacilities: boolean;
+  flyToTarget: FlyToTarget | null;
   onSelectEntity: (entity: SelectedEntity) => void;
   onPickCoordinate: (lon: number, lat: number) => void;
 }
@@ -72,6 +83,9 @@ export function WorldMap2D({
   pipelines,
   permits,
   roadRestrictions,
+  zoning,
+  planningApps,
+  energyFacilities,
   rewindDiff,
   proposedMassing,
   activeCascadeFrame,
@@ -84,6 +98,10 @@ export function WorldMap2D({
   disabledEdgeIds,
   showPermits,
   showRoadRestrictions,
+  showZoning,
+  showPlanningApps,
+  showEnergyFacilities,
+  flyToTarget,
   onSelectEntity,
   onPickCoordinate,
 }: WorldMap2DProps) {
@@ -97,6 +115,8 @@ export function WorldMap2D({
     pipelines,
     permits,
     roadRestrictions,
+    planningApps,
+    energyFacilities,
     placementMode,
     onSelectEntity,
     onPickCoordinate,
@@ -107,6 +127,8 @@ export function WorldMap2D({
     pipelines,
     permits,
     roadRestrictions,
+    planningApps,
+    energyFacilities,
     placementMode,
     onSelectEntity,
     onPickCoordinate,
@@ -129,6 +151,7 @@ export function WorldMap2D({
     map.on('load', () => {
       map.addSource('zones-200m', { type: 'geojson', data: EMPTY_FC });
       map.addSource('zones-pir', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('zoning-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('buildings-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('dependent-bldgs-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('rewind-diff-src', { type: 'geojson', data: EMPTY_FC });
@@ -138,11 +161,26 @@ export function WorldMap2D({
       map.addSource('cascade-spill-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('restrictions-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('permits-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('planning-apps-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('energy-fac-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('pipelines-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('valves-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('anomalies-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-flow-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-transit-src', { type: 'geojson', data: EMPTY_FC });
+
+      map.addLayer({
+        id: 'zoning-2d-fill',
+        type: 'fill',
+        source: 'zoning-src',
+        paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.1 },
+      });
+      map.addLayer({
+        id: 'zoning-2d-line',
+        type: 'line',
+        source: 'zoning-src',
+        paint: { 'line-color': '#38bdf8', 'line-width': 1, 'line-opacity': 0.55 },
+      });
 
       map.addLayer({
         id: 'zones-200m-fill',
@@ -325,6 +363,30 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'planning-apps-2d',
+        type: 'circle',
+        source: 'planning-apps-src',
+        paint: {
+          'circle-radius': 6,
+          'circle-color': '#14b8a6',
+          'circle-stroke-color': '#ecfeff',
+          'circle-stroke-width': 1.5,
+        },
+      });
+
+      map.addLayer({
+        id: 'energy-fac-2d',
+        type: 'circle',
+        source: 'energy-fac-src',
+        paint: {
+          'circle-radius': 6.5,
+          'circle-color': '#22c55e',
+          'circle-stroke-color': '#052e16',
+          'circle-stroke-width': 1.8,
+        },
+      });
+
+      map.addLayer({
         id: 'pipelines-2d',
         type: 'line',
         source: 'pipelines-src',
@@ -385,6 +447,8 @@ export function WorldMap2D({
       const interactiveLayers = [
         'anomalies-2d',
         'pipelines-2d',
+        'planning-apps-2d',
+        'energy-fac-2d',
         'restrictions-line-2d',
         'restrictions-pt-2d',
         'permits-2d',
@@ -399,6 +463,8 @@ export function WorldMap2D({
           pipelines: pCol,
           permits: pmCol,
           roadRestrictions: rrCol,
+          planningApps: paCol,
+          energyFacilities: efCol,
           placementMode: isPlacing,
           onSelectEntity: select,
           onPickCoordinate: pickCoord,
@@ -421,6 +487,14 @@ export function WorldMap2D({
           const sid = String(top.properties?.segment_id);
           const found = pCol?.features.find((f) => f.properties.segment_id === sid);
           if (found) select({ kind: 'pipeline', data: found.properties });
+        } else if (top.layer.id === 'planning-apps-2d') {
+          const paid = String(top.properties?.application_id);
+          const found = paCol?.features.find((f) => f.properties.application_id === paid);
+          if (found) select({ kind: 'planning_app', data: found.properties });
+        } else if (top.layer.id === 'energy-fac-2d') {
+          const efid = String(top.properties?.facility_id);
+          const found = efCol?.features.find((f) => f.properties.facility_id === efid);
+          if (found) select({ kind: 'energy_facility', data: found.properties });
         } else if (top.layer.id === 'restrictions-line-2d' || top.layer.id === 'restrictions-pt-2d') {
           const rid = String(top.properties?.id);
           const found = rrCol?.features.find((f) => f.properties.id === rid);
@@ -522,6 +596,24 @@ export function WorldMap2D({
       (map.getSource('restrictions-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
+    if (zoning && showZoning) {
+      (map.getSource('zoning-src') as GeoJSONSource | undefined)?.setData(zoning);
+    } else {
+      (map.getSource('zoning-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (planningApps && showPlanningApps) {
+      (map.getSource('planning-apps-src') as GeoJSONSource | undefined)?.setData(planningApps);
+    } else {
+      (map.getSource('planning-apps-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (energyFacilities && showEnergyFacilities) {
+      (map.getSource('energy-fac-src') as GeoJSONSource | undefined)?.setData(energyFacilities);
+    } else {
+      (map.getSource('energy-fac-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
     if (activeCascadeFrame) {
       (map.getSource('cascade-spill-src') as GeoJSONSource | undefined)?.setData({
         type: 'FeatureCollection',
@@ -602,7 +694,18 @@ export function WorldMap2D({
     disabledEdgeIds,
     showPermits,
     showRoadRestrictions,
+    zoning,
+    showZoning,
+    planningApps,
+    showPlanningApps,
+    energyFacilities,
+    showEnergyFacilities,
   ]);
+
+  useEffect(() => {
+    if (!loaded || !mapRef.current || !flyToTarget) return;
+    mapRef.current.flyTo({ center: [flyToTarget.lon, flyToTarget.lat], zoom: 16.4, duration: 900 });
+  }, [loaded, flyToTarget]);
 
   // High-frequency live TTC transit & gas flow pulse updates
   useEffect(() => {
@@ -657,6 +760,9 @@ export function WorldMap2D({
         {proposedMassing && <span><i className="swatch swatch-hypo" /> Proposed Tower</span>}
         {showPermits && <span><i className="swatch swatch-permit" /> Permits</span>}
         {showRoadRestrictions && <span><i className="swatch swatch-restriction" /> Road Closures</span>}
+        {showZoning && <span><i className="swatch swatch-zoning" /> Zoning</span>}
+        {showPlanningApps && <span><i className="swatch swatch-planning" /> Dev Apps</span>}
+        {showEnergyFacilities && <span><i className="swatch swatch-energy" /> Energy</span>}
         {matrixMode && (
           <>
             <span><i className="swatch swatch-subway" /> Subway</span>

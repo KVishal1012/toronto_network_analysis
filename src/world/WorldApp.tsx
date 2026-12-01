@@ -17,16 +17,20 @@ import {
   interpolatePipelineFlowPulses,
 } from './matrixSim';
 import type {
+  BuildingProfile360,
   BuildingsCollection,
   ByonUploadResult,
   CascadeSimulationResult,
   CorridorAuditResult,
+  EnergyFacilitiesCollection,
   EvidenceBriefResponse,
+  FlyToTarget,
   IntegrityDigRippleResult,
   MatrixTelemetryResponse,
   MatrixTransitSchedule,
   PermitsCollection,
   PipelinesPayload,
+  PlanningAppsCollection,
   ProposedMassingResult,
   RenderMode3D,
   RewindDiffResponse,
@@ -36,6 +40,8 @@ import type {
   SelectedEntity,
   StudyAreaSummary,
   TenantSummaryItem,
+  UnifiedSearchItem,
+  ZoningCollection,
 } from './types';
 import { WorldMap2D } from './WorldMap2D';
 import { WorldScene3D } from './WorldScene3D';
@@ -127,6 +133,18 @@ export function WorldApp() {
   const [permits, setPermits] = useState<PermitsCollection | null>(null);
   const [roadRestrictions, setRoadRestrictions] = useState<RoadRestrictionsCollection | null>(null);
   const [showRoadRestrictions, setShowRoadRestrictions] = useState(false);
+  const [zoning, setZoning] = useState<ZoningCollection | null>(null);
+  const [showZoning, setShowZoning] = useState(false);
+  const [planningApps, setPlanningApps] = useState<PlanningAppsCollection | null>(null);
+  const [showPlanningApps, setShowPlanningApps] = useState(false);
+  const [energyFacilities, setEnergyFacilities] = useState<EnergyFacilitiesCollection | null>(null);
+  const [showEnergyFacilities, setShowEnergyFacilities] = useState(false);
+  const [buildingProfile, setBuildingProfile] = useState<BuildingProfile360 | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<UnifiedSearchItem[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [flyToTarget, setFlyToTarget] = useState<FlyToTarget | null>(null);
   const [showKeyEditor, setShowKeyEditor] = useState(false);
   const [keyDraft, setKeyDraft] = useState('');
 
@@ -563,8 +581,98 @@ export function WorldApp() {
   const activeExtraLayersCount =
     (showPermits ? 1 : 0) +
     (showRoadRestrictions ? 1 : 0) +
+    (showZoning ? 1 : 0) +
+    (showPlanningApps ? 1 : 0) +
+    (showEnergyFacilities ? 1 : 0) +
     (subsurfaceXray ? 1 : 0) +
     (timelineMode !== '2025' ? 1 : 0);
+
+  // Lazy-load ASTER ontology layers when toggled ON in Map Layers
+  useEffect(() => {
+    if (!showZoning || zoning) return;
+    worldApi.getZoning().then(setZoning).catch(() => {});
+  }, [showZoning, zoning]);
+
+  useEffect(() => {
+    if (!showPlanningApps || planningApps) return;
+    worldApi.getPlanningApplications().then(setPlanningApps).catch(() => {});
+  }, [showPlanningApps, planningApps]);
+
+  useEffect(() => {
+    if (!showEnergyFacilities || energyFacilities) return;
+    worldApi.getEnergyFacilities().then(setEnergyFacilities).catch(() => {});
+  }, [showEnergyFacilities, energyFacilities]);
+
+  // Resolve full 360-degree linked ontology profile whenever a 3D/2D building is clicked
+  useEffect(() => {
+    if (!selectedEntity || selectedEntity.kind !== 'building') {
+      setBuildingProfile(null);
+      setProfileLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setProfileLoading(true);
+    worldApi
+      .getBuildingProfile360(
+        selectedEntity.data.feature_id,
+        activeBuildingSnapshot,
+        selectedSegmentId,
+        tenantId
+      )
+      .then((profile) => {
+        if (!cancelled) setBuildingProfile(profile);
+      })
+      .catch(() => {
+        if (!cancelled) setBuildingProfile(null);
+      })
+      .finally(() => {
+        if (!cancelled) setProfileLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedEntity, activeBuildingSnapshot, selectedSegmentId, tenantId]);
+
+  // Debounced Omnibox unified search across 525k Toronto addresses, pipes, planning & energy
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSearchResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      worldApi
+        .search(q, tenantId, 10)
+        .then((items) => {
+          if (!cancelled) {
+            setSearchResults(items);
+            setSearchOpen(true);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults([]);
+        });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, tenantId]);
+
+  function handlePickSearchResult(item: UnifiedSearchItem) {
+    setFlyToTarget({ lon: item.lon, lat: item.lat, label: item.label, nonce: Date.now() });
+    setSearchOpen(false);
+    setSearchQuery(item.label);
+    if (item.kind === 'pipeline') {
+      const seg = pipelines?.features.find((f) => f.properties.segment_id === item.id);
+      if (seg) handleSelectEntity({ kind: 'pipeline', data: seg.properties });
+    } else if (item.kind === 'planning') {
+      setShowPlanningApps(true);
+    } else if (item.kind === 'energy') {
+      setShowEnergyFacilities(true);
+    }
+  }
 
   return (
     <div className="world-shell">
@@ -581,9 +689,46 @@ export function WorldApp() {
           </div>
           <p className="brand-subtitle">
             {summary
-              ? `Yonge–Eglinton · ${summary.counts.buildings_3d.toLocaleString()} 3D Buildings · Real City of Toronto Data`
+              ? `Yonge–Eglinton · ${summary.counts.buildings_3d.toLocaleString()} 3D Buildings · Citywide Toronto Address, Zoning, Energy & LiDAR Ontology`
               : 'Connecting to spatial database…'}
           </p>
+        </div>
+
+        <div className="omnibox-wrap">
+          <input
+            type="search"
+            aria-label="Search Toronto addresses, pipelines, planning apps, or energy facilities"
+            className="omnibox-input"
+            placeholder="Search address, pipe, zoning, or project…"
+            value={searchQuery}
+            onFocus={() => searchResults.length > 0 && setSearchOpen(true)}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setSearchOpen(false);
+              if (e.key === 'Enter' && searchResults.length > 0) {
+                e.preventDefault();
+                handlePickSearchResult(searchResults[0]);
+              }
+            }}
+          />
+          {searchOpen && searchResults.length > 0 && (
+            <div className="omnibox-dropdown" role="listbox" aria-label="Search matches">
+              {searchResults.map((item) => (
+                <button
+                  key={`${item.kind}:${item.id}`}
+                  type="button"
+                  className="omnibox-item"
+                  onClick={() => handlePickSearchResult(item)}
+                >
+                  <div className="omnibox-item-top">
+                    <strong>{item.label}</strong>
+                    <span className="status-chip">{item.kind.toUpperCase()}</span>
+                  </div>
+                  <small>{item.subtitle}</small>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="topbar-controls">
@@ -662,6 +807,42 @@ export function WorldApp() {
                   <div>
                     <span>X-Ray Buildings</span>
                     <small>Make towers see-through (Sun / Matrix views)</small>
+                  </div>
+                </label>
+
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showZoning}
+                    onChange={(e) => setShowZoning(e.target.checked)}
+                  />
+                  <div>
+                    <span>Zoning &amp; Height Caps</span>
+                    <small>By-law 569-2013 zones &amp; max permitted heights</small>
+                  </div>
+                </label>
+
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showPlanningApps}
+                    onChange={(e) => setShowPlanningApps(e.target.checked)}
+                  />
+                  <div>
+                    <span>Development Applications</span>
+                    <small>Official City of Toronto AIC rezoning &amp; site plans</small>
+                  </div>
+                </label>
+
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showEnergyFacilities}
+                    onChange={(e) => setShowEnergyFacilities(e.target.checked)}
+                  />
+                  <div>
+                    <span>Energy &amp; GHG Facilities</span>
+                    <small>Ontario EWRB &amp; municipal energy reporting sites</small>
                   </div>
                 </label>
 
@@ -1207,6 +1388,29 @@ export function WorldApp() {
                         {proposedMassing.baseline_four_plus_200m} &rarr; {proposedMassing.scenario_four_plus_200m}
                       </strong>
                     </div>
+                    {proposedMassing.zoning_code && (
+                      <div>
+                        <span>Zoning &amp; Height Cap</span>
+                        <strong className={proposedMassing.exceeds_zoning_height_cap ? 'text-danger' : 'text-emerald'}>
+                          {proposedMassing.zoning_code}
+                          {proposedMassing.zoning_height_cap_m !== null &&
+                          proposedMassing.zoning_height_cap_m !== undefined
+                            ? ` (Cap ${proposedMassing.zoning_height_cap_m.toFixed(0)}m${
+                                proposedMassing.exceeds_zoning_height_cap
+                                  ? ` · +${proposedMassing.height_over_cap_m?.toFixed(1)}m over`
+                                  : ' · Compliant'
+                              })`
+                            : ''}
+                        </strong>
+                      </div>
+                    )}
+                    {proposedMassing.ground_elevation_cgvd2013_m !== null &&
+                      proposedMassing.ground_elevation_cgvd2013_m !== undefined && (
+                        <div>
+                          <span>2023 LiDAR Ground</span>
+                          <strong>{proposedMassing.ground_elevation_cgvd2013_m.toFixed(2)} m CGVD2013</strong>
+                        </div>
+                      )}
                   </div>
                 </div>
               )}
@@ -1224,6 +1428,9 @@ export function WorldApp() {
                 pipelines={pipelines}
                 permits={permits}
                 roadRestrictions={roadRestrictions}
+                zoning={zoning}
+                planningApps={planningApps}
+                energyFacilities={energyFacilities}
                 rewindDiff={rewindDiff}
                 proposedMassing={proposedMassing}
                 activeCascadeFrame={activeCascadeFrame}
@@ -1238,6 +1445,10 @@ export function WorldApp() {
                 subsurfaceXray={subsurfaceXray}
                 showPermits={showPermits}
                 showRoadRestrictions={showRoadRestrictions}
+                showZoning={showZoning}
+                showPlanningApps={showPlanningApps}
+                showEnergyFacilities={showEnergyFacilities}
+                flyToTarget={flyToTarget}
                 selectedEntity={selectedEntity}
                 renderMode={renderMode}
                 simSeconds={simSeconds}
@@ -1255,6 +1466,9 @@ export function WorldApp() {
                 pipelines={pipelines}
                 permits={permits}
                 roadRestrictions={roadRestrictions}
+                zoning={zoning}
+                planningApps={planningApps}
+                energyFacilities={energyFacilities}
                 rewindDiff={rewindDiff}
                 proposedMassing={proposedMassing}
                 activeCascadeFrame={activeCascadeFrame}
@@ -1267,6 +1481,10 @@ export function WorldApp() {
                 disabledEdgeIds={disabledEdgeIds}
                 showPermits={showPermits}
                 showRoadRestrictions={showRoadRestrictions}
+                showZoning={showZoning}
+                showPlanningApps={showPlanningApps}
+                showEnergyFacilities={showEnergyFacilities}
+                flyToTarget={flyToTarget}
                 onSelectEntity={handleSelectEntity}
                 onPickCoordinate={handlePickCoordinate}
               />
@@ -1405,29 +1623,142 @@ export function WorldApp() {
                 </ol>
               </div>
             ) : selectedEntity.kind === 'building' ? (
+              <>
+                <dl className="inspector-dl">
+                  <dt>Entity Type</dt>
+                  <dd>3D Building Object ({timelineMode === '2018' ? '2018 Historical' : '2025 Baseline'})</dd>
+                  {buildingProfile?.matched_address && (
+                    <>
+                      <dt>Street Address</dt>
+                      <dd><strong>{buildingProfile.matched_address}</strong></dd>
+                    </>
+                  )}
+                  <dt>Feature ID</dt>
+                  <dd><code>{selectedEntity.data.feature_id}</code></dd>
+                  <dt>Roof Height (AVG_HEIGHT)</dt>
+                  <dd>
+                    {selectedEntity.data.max_height_m !== null
+                      ? `${selectedEntity.data.max_height_m.toFixed(2)} m`
+                      : 'Missing (NULL preserved)'}
+                    {buildingProfile?.height_delta_since_2018_m !== null &&
+                    buildingProfile?.height_delta_since_2018_m !== undefined
+                      ? ` (${buildingProfile.height_delta_since_2018_m >= 0 ? '+' : ''}${buildingProfile.height_delta_since_2018_m.toFixed(1)} m since 2018)`
+                      : ''}
+                  </dd>
+                  <dt>2023 LiDAR Ground Elevation</dt>
+                  <dd>
+                    {profileLoading
+                      ? 'Sampling LiDAR TIN…'
+                      : buildingProfile?.lidar_elevation.elevation_cgvd2013_m !== null &&
+                          buildingProfile?.lidar_elevation.elevation_cgvd2013_m !== undefined
+                        ? `${buildingProfile.lidar_elevation.elevation_cgvd2013_m.toFixed(2)} m CGVD2013`
+                        : 'Outside TIN coverage'}
+                  </dd>
+                  <dt>Pipeline Corridor Exposure</dt>
+                  <dd>
+                    {selectedEntity.data.in_pir
+                      ? 'INSIDE PIR DANGER ZONE'
+                      : selectedEntity.data.in_200m_corridor
+                        ? `Inside 200m Safety Zone (${buildingProfile?.distance_to_pipeline_m?.toFixed(1) ?? '—'} m)`
+                        : `Outside corridor (${buildingProfile?.distance_to_pipeline_m?.toFixed(1) ?? '—'} m)`}
+                  </dd>
+                  <dt>CSA Z662 Class 4 Proxy</dt>
+                  <dd>{selectedEntity.data.estimated_four_plus_storeys ? 'YES (>= 12.0 m)' : 'No (< 12.0 m)'}</dd>
+                </dl>
+
+                {buildingProfile && (
+                  <>
+                    <div className="profile-360-group">
+                      <h3>Zoning &amp; Planning (ASTER)</h3>
+                      <dl className="inspector-dl">
+                        <dt>Zoning By-law 569-2013</dt>
+                        <dd>
+                          <b>{buildingProfile.zoning_code || '—'}</b>
+                          {buildingProfile.zoning_height_cap_m !== null
+                            ? ` · Height Cap ${buildingProfile.zoning_height_cap_m}m`
+                            : ''}
+                          {buildingProfile.zoning_fsi_total !== null
+                            ? ` · FSI ${buildingProfile.zoning_fsi_total}`
+                            : ''}
+                        </dd>
+                        <dt>Permits within 35 m</dt>
+                        <dd>{buildingProfile.active_permits_within_35m} administrative records</dd>
+                      </dl>
+                      {buildingProfile.nearby_planning_applications.length > 0 && (
+                        <ul className="profile-app-list">
+                          {buildingProfile.nearby_planning_applications.slice(0, 3).map((app) => (
+                            <li key={app.application_id}>
+                              <div>
+                                <b>{app.application_num}</b> &middot; {app.status || 'Recorded'} ({app.distance_m}m)
+                              </div>
+                              <div>{app.address || app.application_type}</div>
+                              {app.application_url && (
+                                <a href={app.application_url} target="_blank" rel="noreferrer">
+                                  City AIC Record &#8599;
+                                </a>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {buildingProfile.energy_benchmark && (
+                      <div className="profile-360-group">
+                        <h3>Energy &amp; Carbon (Ontario EWRB)</h3>
+                        <dl className="inspector-dl">
+                          <dt>Cohort Benchmark ({buildingProfile.energy_benchmark.reporting_year})</dt>
+                          <dd>
+                            {buildingProfile.energy_benchmark.property_type} (
+                            {buildingProfile.energy_benchmark.reporting_records} Toronto properties)
+                          </dd>
+                          <dt>Median Gas / Site EUI</dt>
+                          <dd>
+                            {buildingProfile.energy_benchmark.median_gas_gj_m2 !== null
+                              ? `${buildingProfile.energy_benchmark.median_gas_gj_m2.toFixed(2)} GJ/m²`
+                              : '—'}{' '}
+                            gas &middot;{' '}
+                            {buildingProfile.energy_benchmark.median_site_eui_gj_m2 !== null
+                              ? `${buildingProfile.energy_benchmark.median_site_eui_gj_m2.toFixed(2)} GJ/m²`
+                              : '—'}{' '}
+                            site
+                          </dd>
+                          <dt>Median GHG Intensity</dt>
+                          <dd>
+                            {buildingProfile.energy_benchmark.median_ghg_kgco2e_m2 !== null
+                              ? `${buildingProfile.energy_benchmark.median_ghg_kgco2e_m2.toFixed(1)} kgCO₂e/m²`
+                              : '—'}
+                          </dd>
+                        </dl>
+                        <p className="energy-note-small">{buildingProfile.energy_benchmark.limitation}</p>
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            ) : selectedEntity.kind === 'planning_app' ? (
               <dl className="inspector-dl">
                 <dt>Entity Type</dt>
-                <dd>3D Building Massing ({timelineMode === '2018' ? '2018 Historical' : '2025 Baseline'})</dd>
-                <dt>Feature ID</dt>
-                <dd><code>{selectedEntity.data.feature_id}</code></dd>
-                <dt>Roof Height (AVG_HEIGHT)</dt>
-                <dd>
-                  {selectedEntity.data.max_height_m !== null
-                    ? `${selectedEntity.data.max_height_m.toFixed(2)} m`
-                    : 'Missing (NULL preserved)'}
-                </dd>
-                <dt>CSA Z662 Class 4 Proxy</dt>
-                <dd>{selectedEntity.data.estimated_four_plus_storeys ? 'YES (>= 12.0 m)' : 'No (< 12.0 m)'}</dd>
-                <dt>Corridor Exposure</dt>
-                <dd>
-                  {selectedEntity.data.in_pir
-                    ? 'INSIDE PIR HAZARD ZONE'
-                    : selectedEntity.data.in_200m_corridor
-                      ? 'Inside 200 m Corridor'
-                      : 'Outside corridor'}
-                </dd>
-                <dt>Height Source</dt>
-                <dd>{selectedEntity.data.height_source || 'Unspecified'}</dd>
+                <dd>City Development Application</dd>
+                <dt>Application #</dt>
+                <dd><code>{selectedEntity.data.application_num}</code></dd>
+                <dt>Address / Ward</dt>
+                <dd>{selectedEntity.data.address || '—'} ({selectedEntity.data.ward_name || 'Toronto'})</dd>
+                <dt>Publisher Status</dt>
+                <dd><strong>{selectedEntity.data.status || 'Unspecified'}</strong></dd>
+                <dt>Description</dt>
+                <dd>{selectedEntity.data.description || '—'}</dd>
+              </dl>
+            ) : selectedEntity.kind === 'energy_facility' ? (
+              <dl className="inspector-dl">
+                <dt>Entity Type</dt>
+                <dd>Municipal Energy Reporting Facility</dd>
+                <dt>Name</dt>
+                <dd><strong>{selectedEntity.data.name}</strong></dd>
+                <dt>Address / Type</dt>
+                <dd>{selectedEntity.data.address || '—'} · {selectedEntity.data.property_type || 'Facility'}</dd>
+                <dt>Publisher ID</dt>
+                <dd><code>{selectedEntity.data.publisher_id || selectedEntity.data.facility_id}</code></dd>
               </dl>
             ) : selectedEntity.kind === 'road' ? (
               <dl className="inspector-dl">

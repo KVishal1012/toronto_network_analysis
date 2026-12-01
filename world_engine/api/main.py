@@ -52,6 +52,16 @@ from world_engine.core.rewind_replay import (
     compare_corridor_snapshots,
 )
 from world_engine.core.road_restrictions import load_pilot_road_restrictions
+from world_engine.core.terrain_elevation import TerrainElevationResult, sample_lidar_elevation
+from world_engine.core.unified_ontology import (
+    BuildingProfile360,
+    UnifiedSearchItem,
+    get_building_profile_360,
+    get_energy_facilities_geojson,
+    get_planning_applications_geojson,
+    get_zoning_geojson,
+    unified_search,
+)
 from world_engine.core.what_if_massing import ProposedMassingResult, simulate_proposed_massing
 from world_engine.db import get_connection
 
@@ -657,3 +667,71 @@ def run_cascade_physics(req: CascadeRequest) -> CascadeSimulationResult:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/v1/search", response_model=list[UnifiedSearchItem])
+def search_unified_objects(
+    q: str = Query(..., min_length=2),
+    limit: int = Query(12, ge=1, le=30),
+    tenant_id: str = Query(DEFAULT_TENANT_ID),
+) -> list[UnifiedSearchItem]:
+    """Search across pipelines, municipal energy facilities, planning apps, and Toronto addresses."""
+    return unified_search(q, limit=limit, tenant_id=tenant_id)
+
+
+@app.get("/v1/objects/building/{feature_id}", response_model=BuildingProfile360)
+def get_unified_building_object(
+    feature_id: str,
+    snapshot_id: str = Query(DEFAULT_SNAPSHOT_ID),
+    segment_id: str | None = Query(None),
+    tenant_id: str = Query(DEFAULT_TENANT_ID),
+) -> BuildingProfile360:
+    """Return 360-degree linked spatial profile for a 3D building."""
+    try:
+        return get_building_profile_360(
+            feature_id,
+            snapshot_id=snapshot_id,
+            segment_id=segment_id,
+            tenant_id=tenant_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/v1/terrain/elevation", response_model=TerrainElevationResult)
+def get_lidar_elevation(
+    lon: float = Query(..., ge=-80.5, le=-78.5),
+    lat: float = Query(..., ge=43.4, le=44.1),
+) -> TerrainElevationResult:
+    """Sample verified 2023 City of Toronto bare-earth LiDAR TIN elevation (CGVD2013 m)."""
+    return sample_lidar_elevation(lon, lat)
+
+
+@app.get("/v1/planning/zoning")
+def get_zoning_layer(
+    west: float = Query(YONGE_EGLINTON_PILOT.west),
+    south: float = Query(YONGE_EGLINTON_PILOT.south),
+    east: float = Query(YONGE_EGLINTON_PILOT.east),
+    north: float = Query(YONGE_EGLINTON_PILOT.north),
+    limit: int = Query(450, ge=1, le=1200),
+) -> dict[str, Any]:
+    """Return Zoning By-law 569-2013 polygons with height caps inside bbox."""
+    return get_zoning_geojson(west=west, south=south, east=east, north=north, limit=limit)
+
+
+@app.get("/v1/planning/applications")
+def get_planning_applications_layer(
+    west: float = Query(YONGE_EGLINTON_PILOT.west),
+    south: float = Query(YONGE_EGLINTON_PILOT.south),
+    east: float = Query(YONGE_EGLINTON_PILOT.east),
+    north: float = Query(YONGE_EGLINTON_PILOT.north),
+    limit: int = Query(250, ge=1, le=1000),
+) -> dict[str, Any]:
+    """Return City of Toronto Development Applications inside bbox."""
+    return get_planning_applications_geojson(west=west, south=south, east=east, north=north, limit=limit)
+
+
+@app.get("/v1/energy/facilities")
+def get_energy_facilities_layer() -> dict[str, Any]:
+    """Return municipal energy facilities and citywide Ontario EWRB cohort medians."""
+    return get_energy_facilities_geojson()

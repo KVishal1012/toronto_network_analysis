@@ -993,6 +993,135 @@ body,
   width: 100%;
 }
 
+.swatch-zoning {
+  background: rgba(56, 189, 248, 0.35);
+  border: 1.5px solid #38bdf8;
+}
+
+.swatch-planning {
+  background: #14b8a6;
+  border: 1.5px solid #ecfeff;
+  border-radius: 50%;
+}
+
+.swatch-energy {
+  background: #22c55e;
+  border: 1.5px solid #052e16;
+  border-radius: 50%;
+}
+
+.omnibox-wrap {
+  position: relative;
+  min-width: 240px;
+  max-width: 310px;
+  flex: 1;
+}
+
+.omnibox-input {
+  width: 100%;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+}
+
+.omnibox-input:focus {
+  outline: none;
+  border-color: var(--accent-cyan);
+}
+
+.omnibox-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 45;
+  background: rgba(11, 18, 33, 0.97);
+  backdrop-filter: blur(10px);
+  border: 1px solid #334155;
+  border-radius: 8px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.omnibox-item {
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.omnibox-item:hover {
+  background: rgba(34, 211, 238, 0.12);
+}
+
+.omnibox-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #f8fafc;
+}
+
+.omnibox-item small {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.profile-360-group {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.profile-360-group h3 {
+  margin: 0 0 6px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-cyan);
+}
+
+.profile-app-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.profile-app-list li {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 10.5px;
+}
+
+.profile-app-list li a {
+  color: var(--accent-cyan);
+  text-decoration: none;
+}
+
+.energy-note-small {
+  margin: 5px 0 0;
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
 .center-stage-column {
   display: flex;
   flex-direction: column;

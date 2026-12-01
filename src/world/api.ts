@@ -3,16 +3,19 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import type {
+  BuildingProfile360,
   BuildingsCollection,
   ByonUploadResult,
   CascadeSimulationResult,
   CorridorAuditResult,
+  EnergyFacilitiesCollection,
   EvidenceBriefResponse,
   IntegrityDigRippleResult,
   MatrixTelemetryResponse,
   MatrixTransitSchedule,
   PermitsCollection,
   PipelinesPayload,
+  PlanningAppsCollection,
   ProposedMassingResult,
   RewindDiffResponse,
   RoadClosureRippleResult,
@@ -20,6 +23,9 @@ import type {
   RoadsCollection,
   StudyAreaSummary,
   TenantSummaryItem,
+  TerrainElevationResult,
+  UnifiedSearchItem,
+  ZoningCollection,
 } from './types';
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -156,4 +162,31 @@ export const worldApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+
+  search: (q: string, tenantId = 'public_demo', limit = 12) =>
+    fetchJson<UnifiedSearchItem[]>(
+      `/v1/search?q=${encodeURIComponent(q)}&limit=${limit}&tenant_id=${encodeURIComponent(tenantId)}`
+    ),
+
+  getBuildingProfile360: (
+    featureId: string,
+    snapshotId: string,
+    segmentId?: string | null,
+    tenantId = 'public_demo'
+  ) => {
+    const params = new URLSearchParams({ snapshot_id: snapshotId, tenant_id: tenantId });
+    if (segmentId) params.set('segment_id', segmentId);
+    return fetchJson<BuildingProfile360>(
+      `/v1/objects/building/${encodeURIComponent(featureId)}?${params.toString()}`
+    );
+  },
+
+  getTerrainElevation: (lon: number, lat: number) =>
+    fetchJson<TerrainElevationResult>(`/v1/terrain/elevation?lon=${lon}&lat=${lat}`),
+
+  getZoning: () => fetchJson<ZoningCollection>('/v1/planning/zoning'),
+
+  getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
+
+  getEnergyFacilities: () => fetchJson<EnergyFacilitiesCollection>('/v1/energy/facilities'),
 };

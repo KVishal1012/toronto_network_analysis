@@ -230,3 +230,100 @@ CREATE TABLE IF NOT EXISTS scenario_results (
     limitations_note TEXT NOT NULL,
     computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- 7. Unified ASTER Ontology Layers (Citywide Toronto Addresses, Zoning, Planning & EWRB Energy)
+CREATE TABLE IF NOT EXISTS address_points (
+    address_point_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    full_address TEXT NOT NULL,
+    address_number TEXT,
+    street_name TEXT,
+    municipality TEXT NOT NULL DEFAULT 'Toronto',
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_address_points_geom ON address_points USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_address_points_prefix ON address_points (lower(full_address) text_pattern_ops);
+CREATE INDEX IF NOT EXISTS idx_address_points_fts ON address_points USING GIN (to_tsvector('simple', full_address));
+
+CREATE TABLE IF NOT EXISTS zoning_areas (
+    zone_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    zn_zone TEXT NOT NULL,
+    gen_zone INTEGER,
+    zn_holding TEXT,
+    fsi_total DOUBLE PRECISION,
+    density DOUBLE PRECISION,
+    units INTEGER,
+    attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
+    geom_2952 GEOMETRY(MultiPolygon, 2952) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_zoning_areas_geom ON zoning_areas USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS zoning_height_overlays (
+    overlay_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    ht_label_m DOUBLE PRECISION,
+    ht_stories INTEGER,
+    ht_string TEXT,
+    geom_2952 GEOMETRY(MultiPolygon, 2952) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_zoning_heights_geom ON zoning_height_overlays USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS planning_applications (
+    application_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    application_num TEXT NOT NULL,
+    application_type TEXT,
+    status TEXT,
+    address TEXT,
+    ward_name TEXT,
+    date_submitted DATE,
+    description TEXT,
+    application_url TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_planning_apps_geom ON planning_applications USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_planning_apps_fts ON planning_applications USING GIN (
+    to_tsvector('simple', COALESCE(address, '') || ' ' || COALESCE(application_num, '') || ' ' || COALESCE(description, ''))
+);
+
+CREATE TABLE IF NOT EXISTS energy_cohorts (
+    cohort_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    property_type TEXT NOT NULL,
+    reporting_year INTEGER NOT NULL DEFAULT 2024,
+    reporting_records INTEGER NOT NULL DEFAULT 0,
+    median_site_eui DOUBLE PRECISION,
+    median_gas_intensity DOUBLE PRECISION,
+    median_electricity_intensity DOUBLE PRECISION,
+    median_water_intensity DOUBLE PRECISION,
+    median_ghg_intensity DOUBLE PRECISION,
+    metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS energy_facilities (
+    facility_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    publisher_id TEXT,
+    name TEXT NOT NULL,
+    address TEXT,
+    property_type TEXT,
+    region TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL,
+    attributes JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_energy_facilities_geom ON energy_facilities USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_energy_facilities_fts ON energy_facilities USING GIN (
+    to_tsvector('simple', COALESCE(name, '') || ' ' || COALESCE(address, ''))
+);
