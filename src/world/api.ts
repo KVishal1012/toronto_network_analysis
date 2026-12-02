@@ -9,10 +9,15 @@ import type {
   BuildingsCollection,
   ByonUploadResult,
   CascadeSimulationResult,
+  CivicApplicationsResponse,
+  CivicEnergyResponse,
+  CivicRoadRestrictionsResponse,
+  CivicSummary,
   CorridorAuditResult,
   EnergyFacilitiesCollection,
   EvidenceBriefResponse,
   IntegrityDigRippleResult,
+  MapBbox,
   MatrixTelemetryResponse,
   MatrixTransitSchedule,
   PermitsCollection,
@@ -24,6 +29,7 @@ import type {
   RoadRestrictionsCollection,
   RoadsCollection,
   ShadowHousingResult,
+  SiteDossier,
   SolarDatePreset,
   StudyAreaSummary,
   TenantSummaryItem,
@@ -188,7 +194,100 @@ export const worldApi = {
   getTerrainElevation: (lon: number, lat: number) =>
     fetchJson<TerrainElevationResult>(`/v1/terrain/elevation?lon=${lon}&lat=${lat}`),
 
-  getZoning: () => fetchJson<ZoningCollection>('/v1/planning/zoning'),
+  getZoning: (bbox?: MapBbox) => {
+    const params = new URLSearchParams();
+    if (bbox) {
+      params.set('west', String(bbox.west));
+      params.set('south', String(bbox.south));
+      params.set('east', String(bbox.east));
+      params.set('north', String(bbox.north));
+    }
+    const qs = params.toString();
+    return fetchJson<ZoningCollection>(`/v1/planning/zoning${qs ? `?${qs}` : ''}`);
+  },
+
+  getCivicSummary: () => fetchJson<CivicSummary>('/v1/civic/summary'),
+
+  getCitywideBuildings: (bbox: MapBbox, limit = 2500) => {
+    const params = new URLSearchParams({
+      west: String(bbox.west),
+      south: String(bbox.south),
+      east: String(bbox.east),
+      north: String(bbox.north),
+      limit: String(limit),
+    });
+    return fetchJson<BuildingsCollection & { zoom_required?: boolean }>(`/v1/civic/buildings?${params.toString()}`);
+  },
+
+  queryApplications: (args: {
+    q?: string;
+    ward?: string;
+    status?: string;
+    appType?: string;
+    bbox?: MapBbox | null;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (args.q) params.set('q', args.q);
+    if (args.ward) params.set('ward', args.ward);
+    if (args.status) params.set('status', args.status);
+    if (args.appType) params.set('app_type', args.appType);
+    if (args.bbox) {
+      params.set('west', String(args.bbox.west));
+      params.set('south', String(args.bbox.south));
+      params.set('east', String(args.bbox.east));
+      params.set('north', String(args.bbox.north));
+    }
+    if (args.limit !== undefined) params.set('limit', String(args.limit));
+    if (args.offset !== undefined) params.set('offset', String(args.offset));
+    return fetchJson<CivicApplicationsResponse>(`/v1/civic/applications?${params.toString()}`);
+  },
+
+  queryCitywideRoadRestrictions: (args: {
+    q?: string;
+    impact?: string;
+    source?: string;
+    bbox?: MapBbox | null;
+    limit?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (args.q) params.set('q', args.q);
+    if (args.impact) params.set('impact', args.impact);
+    if (args.source) params.set('source', args.source);
+    if (args.bbox) {
+      params.set('west', String(args.bbox.west));
+      params.set('south', String(args.bbox.south));
+      params.set('east', String(args.bbox.east));
+      params.set('north', String(args.bbox.north));
+    }
+    if (args.limit !== undefined) params.set('limit', String(args.limit));
+    return fetchJson<CivicRoadRestrictionsResponse>(`/v1/civic/road-restrictions?${params.toString()}`);
+  },
+
+  queryCitywideEnergy: (args: {
+    q?: string;
+    propertyType?: string;
+    bbox?: MapBbox | null;
+  }) => {
+    const params = new URLSearchParams();
+    if (args.q) params.set('q', args.q);
+    if (args.propertyType) params.set('property_type', args.propertyType);
+    if (args.bbox) {
+      params.set('west', String(args.bbox.west));
+      params.set('south', String(args.bbox.south));
+      params.set('east', String(args.bbox.east));
+      params.set('north', String(args.bbox.north));
+    }
+    const qs = params.toString();
+    return fetchJson<CivicEnergyResponse>(`/v1/civic/energy${qs ? `?${qs}` : ''}`);
+  },
+
+  getSiteDossier: (lon: number, lat: number, featureId?: string | null) => {
+    const params = new URLSearchParams({ lon: String(lon), lat: String(lat) });
+    if (featureId) params.set('feature_id', featureId);
+    return fetchJson<SiteDossier>(`/v1/civic/site-dossier?${params.toString()}`);
+  },
 
   getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
 

@@ -34,6 +34,14 @@ from world_engine.core.byon_upload import (
     list_available_tenants,
 )
 from world_engine.core.cascade_physics import CascadeSimulationResult, run_cascade_simulation
+from world_engine.core.civic_workbench import (
+    get_civic_summary,
+    get_citywide_site_dossier,
+    query_citywide_buildings,
+    query_citywide_energy,
+    query_citywide_road_restrictions,
+    query_planning_applications,
+)
 from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
 from world_engine.core.matrix_pulse import (
     MatrixTelemetryResponse,
@@ -815,5 +823,113 @@ def run_accessibility_scenario(req: AccessibilityRequest) -> AccessibilityResult
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Citywide Toronto Civic GIS Workbench Endpoints (/v1/civic/*)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/v1/civic/summary")
+def civic_summary() -> dict[str, Any]:
+    """Return citywide Toronto record counts and filter facets."""
+    return get_civic_summary()
+
+
+@app.get("/v1/civic/buildings")
+def civic_buildings(
+    west: float = Query(...),
+    south: float = Query(...),
+    east: float = Query(...),
+    north: float = Query(...),
+    limit: int = Query(2500, ge=1, le=4000),
+) -> dict[str, Any]:
+    """Stream citywide 3D building footprints for the requested map viewport."""
+    return query_citywide_buildings(west=west, south=south, east=east, north=north, limit=limit)
+
+
+@app.get("/v1/civic/applications")
+def civic_applications(
+    q: str | None = Query(None),
+    ward: str | None = Query(None),
+    status: str | None = Query(None),
+    app_type: str | None = Query(None),
+    west: float | None = Query(None),
+    south: float | None = Query(None),
+    east: float | None = Query(None),
+    north: float | None = Query(None),
+    limit: int = Query(150, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    """Filter, search, and paginate real City of Toronto AIC development applications."""
+    return query_planning_applications(
+        q=q,
+        ward=ward,
+        status=status,
+        app_type=app_type,
+        west=west,
+        south=south,
+        east=east,
+        north=north,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/v1/civic/road-restrictions")
+def civic_road_restrictions(
+    q: str | None = Query(None),
+    impact: str | None = Query(None),
+    source: str | None = Query(None),
+    west: float | None = Query(None),
+    south: float | None = Query(None),
+    east: float | None = Query(None),
+    north: float | None = Query(None),
+    limit: int = Query(250, ge=1, le=1000),
+) -> dict[str, Any]:
+    """Filter all 2,489 citywide Toronto Road Restrictions."""
+    return query_citywide_road_restrictions(
+        q=q,
+        impact=impact,
+        source=source,
+        west=west,
+        south=south,
+        east=east,
+        north=north,
+        limit=limit,
+    )
+
+
+@app.get("/v1/civic/energy")
+def civic_energy(
+    q: str | None = Query(None),
+    property_type: str | None = Query(None),
+    west: float | None = Query(None),
+    south: float | None = Query(None),
+    east: float | None = Query(None),
+    north: float | None = Query(None),
+) -> dict[str, Any]:
+    """Filter citywide Municipal Energy Facilities and 2024 Ontario EWRB cohorts."""
+    return query_citywide_energy(
+        q=q,
+        property_type=property_type,
+        west=west,
+        south=south,
+        east=east,
+        north=north,
+    )
+
+
+@app.get("/v1/civic/site-dossier")
+def civic_site_dossier(
+    lon: float = Query(...),
+    lat: float = Query(...),
+    feature_id: str | None = Query(None),
+) -> dict[str, Any]:
+    """Resolve full Zoning, Massing, LiDAR, AIC Applications, Road Ops & EWRB dossier for any Toronto point."""
+    try:
+        return get_citywide_site_dossier(lon=lon, lat=lat, feature_id=feature_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

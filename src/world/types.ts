@@ -775,3 +775,151 @@ export interface AccessibilityResult {
   input_hash_sha256: string;
   disclosures: string[];
 }
+
+// ---------------------------------------------------------------------------
+// Citywide Toronto Civic GIS Workbench Types
+// ---------------------------------------------------------------------------
+
+export type WorkbenchTab = 'applications' | 'roads' | 'energy' | 'tools';
+
+export interface MapBbox {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}
+
+export interface CivicSummary {
+  city: string;
+  tool_version: string;
+  bounds_4326: [number, number, number, number];
+  counts: {
+    buildings_3d_citywide: number;
+    address_points: number;
+    zoning_areas: number;
+    zoning_height_overlays: number;
+    planning_applications: number;
+    planning_applications_under_review: number;
+    road_restrictions_citywide: number;
+    road_restrictions_high_impact: number;
+    energy_facilities: number;
+    energy_cohorts: number;
+  };
+  facets: {
+    wards: string[];
+    statuses: { value: string; count: number }[];
+    application_types: { value: string; count: number }[];
+    road_sources: string[];
+    energy_property_types: string[];
+  };
+}
+
+export interface CivicApplicationRow extends PlanningAppProperties {
+  lon: number;
+  lat: number;
+}
+
+export interface CivicApplicationsResponse {
+  total_matching: number;
+  returned: number;
+  offset: number;
+  features: FeatureCollection<Point, CivicApplicationRow> & { returned: number };
+  rows: CivicApplicationRow[];
+}
+
+export interface CivicRoadRestrictionRow {
+  id: string;
+  road: string;
+  name: string;
+  source: string;
+  work_event_type: string;
+  contractor: string;
+  max_impact: string;
+  curr_impact: string;
+  directions_affected: string;
+  schedule: string;
+  description: string;
+  capacity_penalty: number;
+  lon: number;
+  lat: number;
+}
+
+export interface CivicRoadRestrictionsResponse {
+  total_matching: number;
+  returned: number;
+  impact_counts: { High: number; Medium: number; Low: number };
+  receipt: {
+    name: string;
+    sha256: string;
+    retrieved_at: string | null;
+    source_url: string | null;
+  };
+  features: FeatureCollection<Point | LineString, CivicRoadRestrictionRow> & { returned: number };
+  rows: CivicRoadRestrictionRow[];
+}
+
+export interface CivicEnergyFacilityRow extends EnergyFacilityProperties {
+  lon: number;
+  lat: number;
+}
+
+export interface CivicEnergyResponse {
+  total_facilities: number;
+  returned: number;
+  features: FeatureCollection<Point, CivicEnergyFacilityRow> & { returned: number };
+  facilities: CivicEnergyFacilityRow[];
+  cohorts: EnergyCohortRow[];
+}
+
+export interface SiteDossier {
+  lon: number;
+  lat: number;
+  matched_address: string | null;
+  ward_name: string | null;
+  zoning: {
+    zn_zone: string | null;
+    zn_holding: string | null;
+    fsi_total: number | null;
+    density: number | null;
+    units: number | null;
+    height_cap_m: number | null;
+    height_cap_stories: number | null;
+    height_label: string | null;
+  };
+  building: {
+    feature_id: string;
+    source_building_id: string;
+    max_height_m: number | null;
+    estimated_storeys: number | null;
+    footprint_area_m2: number;
+    height_source: string | null;
+    building_source: string | null;
+  } | null;
+  lidar_elevation: TerrainElevationResult;
+  building_permits_within_50m: number;
+  nearby_applications: (CivicApplicationRow & { distance_m: number })[];
+  nearby_road_restrictions: (CivicRoadRestrictionRow & { distance_m: number })[];
+  nearby_civic_facilities: (CivicEnergyFacilityRow & { distance_m: number })[];
+  energy_benchmark: {
+    property_type: string;
+    reporting_year: number;
+    reporting_records: number;
+    median_site_eui_gj_m2: number | null;
+    median_gas_gj_m2: number | null;
+    median_electricity_gj_m2: number | null;
+    median_ghg_kgco2e_m2: number | null;
+  } | null;
+  dossier_sha256: string;
+  markdown: string;
+}
+
+export interface SavedSiteItem {
+  id: string;
+  label: string;
+  subtitle: string;
+  lon: number;
+  lat: number;
+  zoningCode: string | null;
+  heightCapM: number | null;
+  savedAt: string;
+}

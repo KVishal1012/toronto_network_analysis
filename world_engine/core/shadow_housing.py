@@ -23,8 +23,10 @@ from typing import Any
 from pydantic import BaseModel
 from pyproj import Transformer
 from shapely.affinity import rotate, translate
-from shapely.geometry import MultiPolygon, Polygon, box, mapping
+from shapely.geometry import MultiPolygon, Polygon, box, mapping, shape
 from shapely.ops import transform, unary_union
+
+import duckdb
 
 from world_engine.config import (
     DEFAULT_SNAPSHOT_ID,
@@ -32,8 +34,8 @@ from world_engine.config import (
     DISPLAY_SRID,
     METRIC_SRID,
     TOOL_VERSION,
-    YONGE_EGLINTON_PILOT,
 )
+from world_engine.core.civic_workbench import BUILDINGS_DUCKDB_PATH, in_toronto_bounds
 from world_engine.core.terrain_elevation import sample_lidar_elevation
 from world_engine.db import get_connection
 
@@ -295,11 +297,8 @@ def simulate_shadow_and_housing(
     dsn: str | None = None,
 ) -> ShadowHousingResult:
     """Compute hourly 3D cast shadows, sun-access impacts, and pro-forma housing yield."""
-    if not (
-        YONGE_EGLINTON_PILOT.west - 0.02 <= lon <= YONGE_EGLINTON_PILOT.east + 0.02
-        and YONGE_EGLINTON_PILOT.south - 0.02 <= lat <= YONGE_EGLINTON_PILOT.north + 0.02
-    ):
-        raise ValueError("Shadow & housing anchor must lie within or adjacent to the Yonge-Eglinton pilot bounds.")
+    if not in_toronto_bounds(lon, lat):
+        raise ValueError("Shadow & housing anchor must lie within City of Toronto bounds.")
     if not (5.0 <= width_m <= 250.0 and 5.0 <= depth_m <= 250.0 and 3.0 <= height_m <= 400.0):
         raise ValueError("Dimensions out of bounds (width/depth: 5–250 m, height: 3–400 m).")
     if not (6.0 <= selected_hour <= 20.0):
@@ -492,6 +491,36 @@ def simulate_shadow_and_housing(
                 ec = cur.fetchone()
             if ec and ec["median_ghg_intensity"] is not None:
                 ewrb_ghg_intensity = round(float(ec["median_ghg_intensity"]), 2)
+
+    # Citywide fallback via 428k DuckDB buildings for sites outside the Yonge-Eglinton PostGIS subset
+    if replaced_cnt == 0 and not shaded_hour_ids and shaded_sweep_cnt == 0 and BUILDINGS_DUCKDB_PATH.exists():
+        prop_4326 = transform(TO_DISPLAY, rect_2952)
+        sel_4326 = transform(TO_DISPLAY, sel_shadow_2952) if sel_shadow_2952 is not None and not sel_shadow_2952.is_empty else None
+        sweep_4326 = transform(TO_DISPLAY, sweep_2952) if sweep_2952 is not None and not sweep_2952.is_empty else None
+        q_poly = sweep_4326 if sweep_4326 is not None else prop_4326
+        minx, miny, maxx, maxy = q_poly.bounds
+        with duckdb.connect(str(BUILDINGS_DUCKDB_PATH), read_only=True) as dcon:
+            drows = dcon.execute(
+                """
+                SELECT id, geometry_json
+                FROM buildings
+                WHERE east >= ? AND west <= ? AND north >= ? AND south <= ?
+                LIMIT 3000
+                """,
+                [minx, maxx, miny, maxy],
+            ).fetchall()
+        for bid, gj in drows:
+            try:
+                bg = shape(json.loads(gj))
+            except Exception:
+                continue
+            if bg.intersects(prop_4326):
+                replaced_cnt += 1
+                continue
+            if sel_4326 is not None and bg.intersects(sel_4326) and len(shaded_hour_ids) < 400:
+                shaded_hour_ids.append(f"citywide:{bid}")
+            if sweep_4326 is not None and bg.intersects(sweep_4326):
+                shaded_sweep_cnt += 1
 
     exceeds_cap: bool | None = None
     over_cap_m: float | None = None

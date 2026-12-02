@@ -20,9 +20,13 @@ import type {
   ActiveVehiclePoint,
   BuildingsCollection,
   CascadeStepFrame,
+  CivicApplicationsResponse,
+  CivicEnergyResponse,
+  CivicRoadRestrictionsResponse,
   EnergyFacilitiesCollection,
   FlowPulsePoint,
   FlyToTarget,
+  MapBbox,
   PermitsCollection,
   PipelinesPayload,
   PlanningAppsCollection,
@@ -40,10 +44,10 @@ interface WorldMap2DProps {
   roads: RoadsCollection | null;
   pipelines: PipelinesPayload | null;
   permits: PermitsCollection | null;
-  roadRestrictions: RoadRestrictionsCollection | null;
+  roadRestrictions: RoadRestrictionsCollection | CivicRoadRestrictionsResponse['features'] | null;
   zoning: ZoningCollection | null;
-  planningApps: PlanningAppsCollection | null;
-  energyFacilities: EnergyFacilitiesCollection | null;
+  planningApps: PlanningAppsCollection | CivicApplicationsResponse['features'] | null;
+  energyFacilities: EnergyFacilitiesCollection | CivicEnergyResponse['features'] | null;
   rewindDiff: RewindDiffResponse | null;
   proposedMassing: ProposedMassingResult | null;
   shadowHousing: ShadowHousingResult | null;
@@ -57,7 +61,9 @@ interface WorldMap2DProps {
   activeVehicles: ActiveVehiclePoint[];
   flowPulses: FlowPulsePoint[];
   selectedSegmentId: string | null;
+  selectedSitePoint?: { lon: number; lat: number } | null;
   disabledEdgeIds: number[];
+  showBuildings?: boolean;
   showPermits: boolean;
   showRoadRestrictions: boolean;
   showZoning: boolean;
@@ -67,19 +73,39 @@ interface WorldMap2DProps {
   flyToTarget: FlyToTarget | null;
   onSelectEntity: (entity: SelectedEntity) => void;
   onPickCoordinate: (lon: number, lat: number) => void;
+  onInspectCoordinate?: (lon: number, lat: number, featureId?: string | null) => void;
+  onViewportChange?: (bbox: MapBbox) => void;
 }
 
 const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
-const COMMERCIAL_SAFE_DARK_STYLE: StyleSpecification = {
+const DAYLIGHT_CIVIC_STYLE: StyleSpecification = {
   version: 8,
-  name: 'Toronto Engineering Dark Plan (OGL-Toronto Native Vector)',
-  sources: {},
+  name: 'Toronto Daylight Civic GIS Basemap',
+  sources: {
+    'carto-light': {
+      type: 'raster',
+      tiles: [
+        'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+        'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+        'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+        'https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+      ],
+      tileSize: 256,
+      attribution: '© OpenStreetMap contributors · © CARTO · City of Toronto Open Data',
+    },
+  },
   layers: [
     {
       id: 'background',
       type: 'background',
-      paint: { 'background-color': '#070d19' },
+      paint: { 'background-color': '#eef2f6' },
+    },
+    {
+      id: 'carto-light-basemap',
+      type: 'raster',
+      source: 'carto-light',
+      paint: { 'raster-opacity': 0.96 },
     },
   ],
 };
@@ -106,7 +132,9 @@ export function WorldMap2D({
   activeVehicles,
   flowPulses,
   selectedSegmentId,
+  selectedSitePoint,
   disabledEdgeIds,
+  showBuildings = true,
   showPermits,
   showRoadRestrictions,
   showZoning,
@@ -116,6 +144,8 @@ export function WorldMap2D({
   flyToTarget,
   onSelectEntity,
   onPickCoordinate,
+  onInspectCoordinate,
+  onViewportChange,
 }: WorldMap2DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -132,6 +162,8 @@ export function WorldMap2D({
     placementMode,
     onSelectEntity,
     onPickCoordinate,
+    onInspectCoordinate,
+    onViewportChange,
   });
   refs.current = {
     buildings,
@@ -144,6 +176,8 @@ export function WorldMap2D({
     placementMode,
     onSelectEntity,
     onPickCoordinate,
+    onInspectCoordinate,
+    onViewportChange,
   };
 
   useEffect(() => {
@@ -152,9 +186,9 @@ export function WorldMap2D({
 
     const map = new MapLibreMap({
       container: containerRef.current,
-      style: customStyle || COMMERCIAL_SAFE_DARK_STYLE,
+      style: customStyle || DAYLIGHT_CIVIC_STYLE,
       center: [-79.3984, 43.7068],
-      zoom: 14.4,
+      zoom: 14.2,
       attributionControl: false,
     });
 
@@ -186,18 +220,19 @@ export function WorldMap2D({
       map.addSource('anomalies-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-flow-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-transit-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('selected-site-src', { type: 'geojson', data: EMPTY_FC });
 
       map.addLayer({
         id: 'zoning-2d-fill',
         type: 'fill',
         source: 'zoning-src',
-        paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.1 },
+        paint: { 'fill-color': '#0284c7', 'fill-opacity': 0.1 },
       });
       map.addLayer({
         id: 'zoning-2d-line',
         type: 'line',
         source: 'zoning-src',
-        paint: { 'line-color': '#38bdf8', 'line-width': 1, 'line-opacity': 0.55 },
+        paint: { 'line-color': '#0369a1', 'line-width': 1.2, 'line-opacity': 0.6 },
       });
 
       map.addLayer({
@@ -247,8 +282,8 @@ export function WorldMap2D({
             '#334155',
             '#1e293b',
           ],
-          'fill-opacity': 0.82,
-          'fill-outline-color': '#0f172a',
+          'fill-opacity': 0.72,
+          'fill-outline-color': '#64748b',
         },
       });
 
@@ -442,9 +477,19 @@ export function WorldMap2D({
         source: 'planning-apps-src',
         paint: {
           'circle-radius': 6,
-          'circle-color': '#14b8a6',
-          'circle-stroke-color': '#ecfeff',
-          'circle-stroke-width': 1.5,
+          'circle-color': [
+            'match',
+            ['get', 'status'],
+            ['Under Review', 'Application Received'],
+            '#2563eb',
+            ['OMB Appeal', 'Appeal Received'],
+            '#d97706',
+            ['Council Approved', 'NOAC Issued', 'OMB Approved', 'Final Approval Completed', 'Draft Plan Approved'],
+            '#059669',
+            '#64748b',
+          ],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.6,
         },
       });
 
@@ -453,10 +498,10 @@ export function WorldMap2D({
         type: 'circle',
         source: 'energy-fac-src',
         paint: {
-          'circle-radius': 6.5,
-          'circle-color': '#22c55e',
-          'circle-stroke-color': '#052e16',
-          'circle-stroke-width': 1.8,
+          'circle-radius': 6,
+          'circle-color': '#059669',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.6,
         },
       });
 
@@ -536,9 +581,21 @@ export function WorldMap2D({
         source: 'access-origin-src',
         paint: {
           'circle-radius': 8,
-          'circle-color': '#22d3ee',
+          'circle-color': '#0284c7',
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 2.2,
+        },
+      });
+
+      map.addLayer({
+        id: 'selected-site-pt',
+        type: 'circle',
+        source: 'selected-site-src',
+        paint: {
+          'circle-radius': 9,
+          'circle-color': '#2563eb',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2.5,
         },
       });
 
@@ -566,15 +623,22 @@ export function WorldMap2D({
           placementMode: isPlacing,
           onSelectEntity: select,
           onPickCoordinate: pickCoord,
+          onInspectCoordinate: inspectCoord,
         } = refs.current;
 
+        const lng = Number(e.lngLat.lng.toFixed(6));
+        const lat = Number(e.lngLat.lat.toFixed(6));
+
         if (isPlacing) {
-          pickCoord(Number(e.lngLat.lng.toFixed(6)), Number(e.lngLat.lat.toFixed(6)));
+          pickCoord(lng, lat);
           return;
         }
 
         const hits = map.queryRenderedFeatures(e.point, { layers: interactiveLayers });
-        if (!hits.length) return;
+        if (!hits.length) {
+          inspectCoord?.(lng, lat, null);
+          return;
+        }
         const top = hits[0];
 
         if (top.layer.id === 'anomalies-2d') {
@@ -588,15 +652,23 @@ export function WorldMap2D({
         } else if (top.layer.id === 'planning-apps-2d') {
           const paid = String(top.properties?.application_id);
           const found = paCol?.features.find((f) => f.properties.application_id === paid);
-          if (found) select({ kind: 'planning_app', data: found.properties });
+          if (found) {
+            select({ kind: 'planning_app', data: found.properties });
+            const pt = found.geometry.coordinates;
+            inspectCoord?.(pt[0], pt[1], null);
+          }
         } else if (top.layer.id === 'energy-fac-2d') {
           const efid = String(top.properties?.facility_id);
           const found = efCol?.features.find((f) => f.properties.facility_id === efid);
-          if (found) select({ kind: 'energy_facility', data: found.properties });
+          if (found) {
+            select({ kind: 'energy_facility', data: found.properties });
+            const pt = found.geometry.coordinates;
+            inspectCoord?.(pt[0], pt[1], null);
+          }
         } else if (top.layer.id === 'restrictions-line-2d' || top.layer.id === 'restrictions-pt-2d') {
           const rid = String(top.properties?.id);
           const found = rrCol?.features.find((f) => f.properties.id === rid);
-          if (found) select({ kind: 'restriction', data: found.properties });
+          if (found) select({ kind: 'restriction', data: found.properties as never });
         } else if (top.layer.id === 'permits-2d') {
           const pid = String(top.properties?.permit_id);
           const found = pmCol?.features.find((f) => f.properties.permit_id === pid);
@@ -609,8 +681,25 @@ export function WorldMap2D({
           const fid = String(top.properties?.feature_id);
           const found = bCol?.features.find((f) => f.properties.feature_id === fid);
           if (found) select({ kind: 'building', data: found.properties });
+          inspectCoord?.(lng, lat, fid);
         }
       });
+
+      const emitBounds = () => {
+        const b = map.getBounds();
+        refs.current.onViewportChange?.({
+          west: Number(b.getWest().toFixed(5)),
+          south: Number(b.getSouth().toFixed(5)),
+          east: Number(b.getEast().toFixed(5)),
+          north: Number(b.getNorth().toFixed(5)),
+        });
+      };
+      let moveTimer: number | undefined;
+      map.on('moveend', () => {
+        if (moveTimer) window.clearTimeout(moveTimer);
+        moveTimer = window.setTimeout(emitBounds, 220);
+      });
+      emitBounds();
 
       for (const lyr of interactiveLayers) {
         map.on('mouseenter', lyr, () => {
@@ -641,7 +730,7 @@ export function WorldMap2D({
     if (!loaded || !mapRef.current) return;
     const map = mapRef.current;
 
-    if (buildings) {
+    if (buildings && showBuildings) {
       (map.getSource('buildings-src') as GeoJSONSource | undefined)?.setData(buildings);
       map.setPaintProperty(
         'buildings-2d',
@@ -660,10 +749,10 @@ export function WorldMap2D({
               ['boolean', ['get', 'in_200m_corridor'], false],
               '#0284c7',
               ['boolean', ['get', 'estimated_four_plus_storeys'], false],
-              '#334155',
-              '#1e293b',
+              '#94a3b8',
+              '#cbd5e1',
             ]
-          : ['case', ['boolean', ['get', 'estimated_four_plus_storeys'], false], '#475569', '#1e293b']
+          : ['case', ['boolean', ['get', 'estimated_four_plus_storeys'], false], '#94a3b8', '#cbd5e1']
       );
       if (dependentBuildingIds.length > 0) {
         const depSet = new Set(dependentBuildingIds);
@@ -674,6 +763,9 @@ export function WorldMap2D({
       } else {
         (map.getSource('dependent-bldgs-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
       }
+    } else {
+      (map.getSource('buildings-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('dependent-bldgs-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
     if (rewindDiff) {
@@ -800,9 +892,24 @@ export function WorldMap2D({
     }
 
     if (roadRestrictions && showRoadRestrictions) {
-      (map.getSource('restrictions-src') as GeoJSONSource | undefined)?.setData(roadRestrictions);
+      (map.getSource('restrictions-src') as GeoJSONSource | undefined)?.setData(roadRestrictions as FeatureCollection);
     } else {
       (map.getSource('restrictions-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (selectedSitePoint) {
+      (map.getSource('selected-site-src') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [selectedSitePoint.lon, selectedSitePoint.lat] },
+            properties: {},
+          },
+        ],
+      });
+    } else {
+      (map.getSource('selected-site-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
     if (zoning && showZoning) {
@@ -909,7 +1016,9 @@ export function WorldMap2D({
     activeCascadeFrame,
     dependentBuildingIds,
     selectedSegmentId,
+    selectedSitePoint,
     disabledEdgeIds,
+    showBuildings,
     showPermits,
     showRoadRestrictions,
     zoning,
@@ -962,7 +1071,9 @@ export function WorldMap2D({
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
         <span className="viewport-label">
-          {placementMode ? pickModeLabel || 'Click any lot to place proposed tower' : '2D Top-Down Map'}
+          {placementMode
+            ? pickModeLabel || 'Click any site on the map'
+            : 'Toronto Daylight Map · Click any parcel or building to inspect'}
         </span>
         <button
           type="button"
