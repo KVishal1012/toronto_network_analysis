@@ -26,6 +26,7 @@ from world_engine.config import (
     WORLD_SOURCE_DIR,
     YONGE_EGLINTON_PILOT,
 )
+from world_engine.core.accessibility_sim import AccessibilityMode, AccessibilityResult, simulate_accessibility
 from world_engine.core.byon_upload import (
     ByonUploadResult,
     TenantSummaryItem,
@@ -52,6 +53,7 @@ from world_engine.core.rewind_replay import (
     compare_corridor_snapshots,
 )
 from world_engine.core.road_restrictions import load_pilot_road_restrictions
+from world_engine.core.shadow_housing import ShadowHousingResult, simulate_shadow_and_housing
 from world_engine.core.terrain_elevation import TerrainElevationResult, sample_lidar_elevation
 from world_engine.core.unified_ontology import (
     BuildingProfile360,
@@ -123,6 +125,38 @@ class CascadeRequest(BaseModel):
     include_road_restrictions: bool = True
     snapshot_id: str = DEFAULT_SNAPSHOT_ID
     tenant_id: str = DEFAULT_TENANT_ID
+
+
+class ShadowHousingRequest(BaseModel):
+    lon: float
+    lat: float
+    width_m: float = 38.0
+    depth_m: float = 28.0
+    height_m: float = 120.0
+    rotation_deg: float = 16.0
+    label: str = "Hypothetical 38-Storey Transit Tower"
+    date_preset: str = "spring_equinox"
+    selected_hour: float = 12.0
+    floor_to_floor_m: float = 3.1
+    efficiency_ratio: float = 0.82
+    avg_unit_area_m2: float = 65.0
+    lot_area_m2: float | None = None
+    snapshot_id: str = DEFAULT_SNAPSHOT_ID
+    tenant_id: str = DEFAULT_TENANT_ID
+    persist: bool = True
+
+
+class AccessibilityRequest(BaseModel):
+    lon: float
+    lat: float
+    origin_label: str = "Yonge & Eglinton"
+    mode: AccessibilityMode = "walk"
+    include_road_restrictions: bool = True
+    extra_disabled_edge_ids: list[int] = Field(default_factory=list)
+    minute_of_day: int = Field(495, ge=0, le=1439)
+    snapshot_id: str = DEFAULT_SNAPSHOT_ID
+    tenant_id: str = DEFAULT_TENANT_ID
+    persist: bool = True
 
 
 @app.get("/v1/health")
@@ -735,3 +769,51 @@ def get_planning_applications_layer(
 def get_energy_facilities_layer() -> dict[str, Any]:
     """Return municipal energy facilities and citywide Ontario EWRB cohort medians."""
     return get_energy_facilities_geojson()
+
+
+@app.post("/v1/scenarios/shadow-housing", response_model=ShadowHousingResult)
+def run_shadow_housing_scenario(req: ShadowHousingRequest) -> ShadowHousingResult:
+    try:
+        return simulate_shadow_and_housing(
+            lon=req.lon,
+            lat=req.lat,
+            width_m=req.width_m,
+            depth_m=req.depth_m,
+            height_m=req.height_m,
+            rotation_deg=req.rotation_deg,
+            label=req.label,
+            date_preset=req.date_preset,
+            selected_hour=req.selected_hour,
+            floor_to_floor_m=req.floor_to_floor_m,
+            efficiency_ratio=req.efficiency_ratio,
+            avg_unit_area_m2=req.avg_unit_area_m2,
+            lot_area_m2=req.lot_area_m2,
+            snapshot_id=req.snapshot_id,
+            tenant_id=req.tenant_id,
+            persist=req.persist,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/scenarios/accessibility", response_model=AccessibilityResult)
+def run_accessibility_scenario(req: AccessibilityRequest) -> AccessibilityResult:
+    try:
+        return simulate_accessibility(
+            lon=req.lon,
+            lat=req.lat,
+            origin_label=req.origin_label,
+            mode=req.mode,
+            include_road_restrictions=req.include_road_restrictions,
+            extra_disabled_edge_ids=req.extra_disabled_edge_ids,
+            minute_of_day=req.minute_of_day,
+            snapshot_id=req.snapshot_id,
+            tenant_id=req.tenant_id,
+            persist=req.persist,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

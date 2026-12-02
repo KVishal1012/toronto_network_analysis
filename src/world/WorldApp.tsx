@@ -17,6 +17,8 @@ import {
   interpolatePipelineFlowPulses,
 } from './matrixSim';
 import type {
+  AccessibilityMode,
+  AccessibilityResult,
   BuildingProfile360,
   BuildingsCollection,
   ByonUploadResult,
@@ -39,6 +41,8 @@ import type {
   RoadRestrictionsCollection,
   RoadsCollection,
   SelectedEntity,
+  ShadowHousingResult,
+  SolarDatePreset,
   StudyAreaSummary,
   TenantSummaryItem,
   UnifiedSearchItem,
@@ -53,6 +57,13 @@ type TimelineMode = '2025' | '2018' | 'diff';
 const SNAP_2025 = 'yonge-eglinton-2026-pilot-v1';
 const SNAP_2018 = 'yonge-eglinton-2018-historical-v1';
 const ENV_GOOGLE_MAPS_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+
+const SOLAR_DATE_CONFIG: Record<SolarDatePreset, { iso: string; offset: number; shortLabel: string }> = {
+  spring_equinox: { iso: '2026-03-21', offset: -4, shortLabel: 'Mar 21 Eqx' },
+  summer_solstice: { iso: '2026-06-21', offset: -4, shortLabel: 'Jun 21 Sum' },
+  autumn_equinox: { iso: '2026-09-21', offset: -4, shortLabel: 'Sep 21 Eqx' },
+  winter_solstice: { iso: '2026-12-21', offset: -5, shortLabel: 'Dec 21 Win' },
+};
 
 const SAMPLE_ENTERPRISE_GEOJSON = {
   type: 'FeatureCollection',
@@ -171,8 +182,15 @@ export function WorldApp() {
   const [rewindDiff, setRewindDiff] = useState<RewindDiffResponse | null>(null);
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity | null>(null);
 
-  // 3D What-If Proposed Massing controls
-  const [placementMode, setPlacementMode] = useState(false);
+  // 3D What-If Proposed Massing + Shadow/Housing + 15-Min/EMS Accessibility controls
+  const [pickTargetMode, setPickTargetMode] = useState<'none' | 'tower' | 'accessibility'>('none');
+  const placementMode = pickTargetMode !== 'none';
+  const pickModeLabel =
+    pickTargetMode === 'tower'
+      ? 'Click any lot on the map to choose proposed tower site'
+      : pickTargetMode === 'accessibility'
+        ? 'Click any point on the map to set accessibility origin'
+        : null;
   const [propLon, setPropLon] = useState<number>(-79.3992);
   const [propLat, setPropLat] = useState<number>(43.7066);
   const [propHeight, setPropHeight] = useState<number>(120);
@@ -180,6 +198,18 @@ export function WorldApp() {
   const [propDepth, setPropDepth] = useState<number>(28);
   const [propLabel, setPropLabel] = useState<string>('Hypothetical 38-Storey Transit Tower');
   const [proposedMassing, setProposedMassing] = useState<ProposedMassingResult | null>(null);
+  const [shadowDatePreset, setShadowDatePreset] = useState<SolarDatePreset>('spring_equinox');
+  const [shadowHour, setShadowHour] = useState<number>(12);
+  const [floorToFloorM, setFloorToFloorM] = useState<number>(3.1);
+  const [avgUnitAreaM2, setAvgUnitAreaM2] = useState<number>(65);
+  const [shadowHousing, setShadowHousing] = useState<ShadowHousingResult | null>(null);
+
+  const [accessMode, setAccessMode] = useState<AccessibilityMode>('walk');
+  const [accessLon, setAccessLon] = useState<number>(-79.3985);
+  const [accessLat, setAccessLat] = useState<number>(43.7066);
+  const [accessOriginLabel, setAccessOriginLabel] = useState<string>('Yonge & Eglinton');
+  const [accessIncludeRestrictions, setAccessIncludeRestrictions] = useState<boolean>(true);
+  const [accessibilityResult, setAccessibilityResult] = useState<AccessibilityResult | null>(null);
 
   // City Ripple scenarios
   const [digScenario, setDigScenario] = useState<IntegrityDigRippleResult | null>(null);
@@ -434,9 +464,78 @@ export function WorldApp() {
   }
 
   function handlePickCoordinate(lon: number, lat: number) {
-    setPropLon(lon);
-    setPropLat(lat);
-    setPlacementMode(false);
+    if (pickTargetMode === 'accessibility') {
+      setAccessLon(lon);
+      setAccessLat(lat);
+      setAccessOriginLabel(`Picked (${lon.toFixed(4)}, ${lat.toFixed(4)})`);
+    } else {
+      setPropLon(lon);
+      setPropLat(lat);
+    }
+    setPickTargetMode('none');
+  }
+
+  async function handleRunShadowHousing() {
+    setBusyAction('Computing 3D Cast Shadows & Housing Yield…');
+    setError(null);
+    try {
+      const res = await worldApi.runShadowHousing({
+        lon: propLon,
+        lat: propLat,
+        width_m: propWidth,
+        depth_m: propDepth,
+        height_m: propHeight,
+        label: propLabel,
+        date_preset: shadowDatePreset,
+        selected_hour: shadowHour,
+        floor_to_floor_m: floorToFloorM,
+        avg_unit_area_m2: avgUnitAreaM2,
+        tenant_id: tenantId,
+      });
+      setShadowHousing(res);
+      setProposedMassing(null);
+      setSimSeconds(shadowHour * 3600);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Shadow & housing simulation failed');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRunAccessibility(
+    overrideLon?: number,
+    overrideLat?: number,
+    overrideLabel?: string,
+    overrideMode?: AccessibilityMode
+  ) {
+    const targetLon = overrideLon ?? accessLon;
+    const targetLat = overrideLat ?? accessLat;
+    const targetLabel = overrideLabel ?? accessOriginLabel;
+    const targetMode = overrideMode ?? accessMode;
+    setBusyAction(
+      `Computing ${targetMode === 'ems_drive' ? 'EMS/Fire Response' : '15-Minute City'} isochrones…`
+    );
+    setError(null);
+    try {
+      const res = await worldApi.runAccessibility({
+        lon: targetLon,
+        lat: targetLat,
+        origin_label: targetLabel,
+        mode: targetMode,
+        include_road_restrictions: accessIncludeRestrictions,
+        extra_disabled_edge_ids: disabledEdgeIds,
+        minute_of_day: rawMinute,
+        tenant_id: tenantId,
+      });
+      setAccessibilityResult(res);
+      if (accessIncludeRestrictions) {
+        setShowRoadRestrictions(true);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Accessibility simulation failed');
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function handleRunProposedMassing() {
@@ -454,6 +553,7 @@ export function WorldApp() {
         tenant_id: tenantId,
       });
       setProposedMassing(res);
+      setShadowHousing(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Proposed massing evaluation failed');
     } finally {
@@ -1076,12 +1176,12 @@ export function WorldApp() {
 
               <section className="panel-section">
                 <div className="section-header">
-                  <h2>Proposed Tower Sandbox</h2>
+                  <h2>Shadow, Sun-Access &amp; Housing</h2>
                   <span className="pill-tag badge-hypo">HYPOTHETICAL</span>
                 </div>
                 <p className="tab-intro">
-                  Click any lot on the map to test a proposed tower against official zoning height caps, LiDAR ground
-                  elevation, and existing building footprints.
+                  Place a proposed tower on any lot to test cast shadows (Mar/Sep Equinox, Jun/Dec Solstice), residential
+                  unit yield, and By-law 569-2013 height compliance.
                 </p>
 
                 <div className="form-row-2">
@@ -1143,30 +1243,213 @@ export function WorldApp() {
                   </div>
                 </div>
 
+                <div className="form-row-2" style={{ marginTop: 6 }}>
+                  <div>
+                    <label className="field-label">Floor-to-Floor (m)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={2.5}
+                      max={5.5}
+                      className="world-input"
+                      value={floorToFloorM}
+                      onChange={(e) => setFloorToFloorM(Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Avg Unit (m&sup2;)</label>
+                    <input
+                      type="number"
+                      step="5"
+                      min={30}
+                      max={160}
+                      className="world-input"
+                      value={avgUnitAreaM2}
+                      onChange={(e) => setAvgUnitAreaM2(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+
+                <span className="field-label" style={{ marginTop: 6 }}>
+                  Solar Benchmark Date
+                </span>
+                <div className="segmented-group full-width-seg" role="group" aria-label="Solar benchmark date">
+                  {(Object.keys(SOLAR_DATE_CONFIG) as SolarDatePreset[]).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={shadowDatePreset === preset ? 'seg-btn active' : 'seg-btn'}
+                      onClick={() => setShadowDatePreset(preset)}
+                    >
+                      {SOLAR_DATE_CONFIG[preset].shortLabel}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ marginTop: 6 }}>
+                  <div className="slider-header-row">
+                    <label className="field-label" htmlFor="shadow-hour-slider">
+                      Solar Time of Day
+                    </label>
+                    <strong className="shadow-clock-pill">{String(shadowHour).padStart(2, '0')}:00</strong>
+                  </div>
+                  <input
+                    id="shadow-hour-slider"
+                    aria-label="Solar time of day"
+                    className="matrix-time-scrubber"
+                    type="range"
+                    min={9}
+                    max={18}
+                    step={1}
+                    value={shadowHour}
+                    onChange={(e) => {
+                      const h = Number(e.target.value);
+                      setShadowHour(h);
+                      setSimSeconds(h * 3600);
+                    }}
+                  />
+                </div>
+
                 <div className="stack-buttons">
                   <button
                     type="button"
-                    className={placementMode ? 'sim-btn sim-btn-cyan active' : 'sim-btn'}
-                    onClick={() => setPlacementMode((v) => !v)}
+                    className={pickTargetMode === 'tower' ? 'sim-btn sim-btn-cyan active' : 'sim-btn'}
+                    onClick={() => setPickTargetMode((m) => (m === 'tower' ? 'none' : 'tower'))}
                   >
-                    <span>{placementMode ? 'Click Any Lot on Map Now… (Cancel)' : 'Click Map to Choose Lot'}</span>
+                    <span>
+                      {pickTargetMode === 'tower' ? 'Click Any Lot on Map Now… (Cancel)' : 'Click Map to Choose Lot'}
+                    </span>
                   </button>
                   <button
                     type="button"
                     className="sim-btn sim-btn-violet"
                     disabled={!!busyAction}
-                    onClick={() => void handleRunProposedMassing()}
+                    onClick={() => void handleRunShadowHousing()}
                   >
                     <span>
-                      <b>Preview Proposed Tower</b> ({propHeight}m)
+                      <b>Run Shadow &amp; Housing Study</b> ({propHeight}m)
                     </span>
+                    <small>Cast shadows, open-space sun access &amp; residential unit yield</small>
                   </button>
-                  {proposedMassing && (
-                    <button type="button" className="restore-btn" onClick={() => setProposedMassing(null)}>
-                      Clear Proposed Tower
-                    </button>
+                  {(shadowHousing || proposedMassing) && (
+                    <div className="form-row-2">
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => {
+                          setRenderMode('architectural');
+                          setSimSeconds(shadowHour * 3600);
+                        }}
+                      >
+                        View Live 3D Shadows
+                      </button>
+                      <button
+                        type="button"
+                        className="restore-btn"
+                        onClick={() => {
+                          setShadowHousing(null);
+                          setProposedMassing(null);
+                        }}
+                      >
+                        Clear Tower Study
+                      </button>
+                    </div>
                   )}
                 </div>
+
+                {shadowHousing && (() => {
+                  const activeFrame =
+                    shadowHousing.hourly_frames.find((f) => Math.abs(f.hour_local - shadowHour) < 0.05) ??
+                    shadowHousing.selected_frame;
+                  return (
+                    <div className="hypo-result-card shadow-study-card">
+                      <div className="hypo-card-title">
+                        HYPOTHETICAL &middot; {shadowHousing.housing_yield.estimated_total_units} UNITS &middot;{' '}
+                        {shadowHousing.housing_yield.estimated_storeys} FLOORS ({shadowHousing.height_m}m)
+                      </div>
+                      <div className="ripple-metrics-row">
+                        <div>
+                          <span>Estimated Housing Yield</span>
+                          <strong className="text-emerald">
+                            {shadowHousing.housing_yield.estimated_total_units.toLocaleString()} units (~
+                            {shadowHousing.housing_yield.estimated_residents.toLocaleString()} residents)
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Unit Mix (1BR / 2BR / 3BR)</span>
+                          <strong>
+                            {shadowHousing.housing_yield.unit_mix.studio_1br} /{' '}
+                            {shadowHousing.housing_yield.unit_mix.two_br} /{' '}
+                            {shadowHousing.housing_yield.unit_mix.three_br_family}
+                          </strong>
+                        </div>
+                        <div>
+                          <span>GFA &amp; Implied FSI</span>
+                          <strong>
+                            {Math.round(shadowHousing.housing_yield.gross_floor_area_m2).toLocaleString()} m&sup2; (FSI{' '}
+                            {shadowHousing.housing_yield.implied_fsi.toFixed(1)}
+                            {shadowHousing.housing_yield.zoning_fsi_cap
+                              ? ` / Cap ${shadowHousing.housing_yield.zoning_fsi_cap}`
+                              : ''}
+                            )
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Shadow @ {activeFrame.clock_label}</span>
+                          <strong>
+                            {activeFrame.shadow_length_m.toFixed(0)}m long ·{' '}
+                            {Math.round(activeFrame.shadow_area_m2).toLocaleString()} m&sup2;
+                          </strong>
+                        </div>
+                        <div>
+                          <span>09:00–18:00 Sweep &amp; Open Space</span>
+                          <strong className={shadowHousing.shaded_open_space_m2_sweep > 0 ? 'text-amber' : ''}>
+                            {Math.round(shadowHousing.cumulative_sweep_area_m2).toLocaleString()} m&sup2; ·{' '}
+                            {Math.round(shadowHousing.shaded_open_space_m2_sweep).toLocaleString()} m&sup2; park
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Shaded Buildings</span>
+                          <strong>
+                            {shadowHousing.shaded_buildings_at_selected_hour} @ {shadowHousing.selected_frame.clock_label}{' '}
+                            ({shadowHousing.shaded_buildings_in_sweep} in sweep)
+                          </strong>
+                        </div>
+                        {shadowHousing.zoning_code && (
+                          <div>
+                            <span>Zoning &amp; Height Cap</span>
+                            <strong className={shadowHousing.exceeds_zoning_height_cap ? 'text-danger' : 'text-emerald'}>
+                              {shadowHousing.zoning_code}
+                              {shadowHousing.zoning_height_cap_m !== null &&
+                              shadowHousing.zoning_height_cap_m !== undefined
+                                ? ` (Cap ${shadowHousing.zoning_height_cap_m.toFixed(0)}m${
+                                    shadowHousing.exceeds_zoning_height_cap
+                                      ? ` · +${shadowHousing.height_over_cap_m?.toFixed(1)}m over`
+                                      : ' · Compliant'
+                                  })`
+                                : ''}
+                            </strong>
+                          </div>
+                        )}
+                        {shadowHousing.housing_yield.estimated_annual_ghg_tonnes !== null && (
+                          <div>
+                            <span>Est. Annual GHG (EWRB)</span>
+                            <strong>
+                              {shadowHousing.housing_yield.estimated_annual_ghg_tonnes.toLocaleString()} tCO&#8322;e/yr
+                            </strong>
+                          </div>
+                        )}
+                        {shadowHousing.ground_elevation_cgvd2013_m !== null &&
+                          shadowHousing.ground_elevation_cgvd2013_m !== undefined && (
+                            <div>
+                              <span>2023 LiDAR Ground</span>
+                              <strong>{shadowHousing.ground_elevation_cgvd2013_m.toFixed(2)} m CGVD2013</strong>
+                            </div>
+                          )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {proposedMassing && (
                   <div className="hypo-result-card">
@@ -1261,6 +1544,208 @@ export function WorldApp() {
                   <strong className="kpi-value text-amber">{roadRestrictions?.returned ?? 0}</strong>
                   <span className="kpi-sub">In pilot corridor</span>
                 </div>
+              </div>
+
+              <div className="profile-360-group">
+                <div className="section-header">
+                  <h2>15-Min City &amp; EMS Access</h2>
+                  <span className="pill-tag text-emerald">Isochrones</span>
+                </div>
+                <p className="tab-intro">
+                  Compute deterministic walk, cycling, or EMS/Fire response catchments and measure how active Toronto road
+                  closures delay civic access.
+                </p>
+
+                <div className="segmented-group full-width-seg" role="group" aria-label="Accessibility travel mode">
+                  <button
+                    type="button"
+                    className={accessMode === 'walk' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
+                    onClick={() => setAccessMode('walk')}
+                  >
+                    Walk 5/10/15m
+                  </button>
+                  <button
+                    type="button"
+                    className={accessMode === 'cycle' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
+                    onClick={() => setAccessMode('cycle')}
+                  >
+                    Cycle 3/6/10m
+                  </button>
+                  <button
+                    type="button"
+                    className={accessMode === 'ems_drive' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
+                    onClick={() => setAccessMode('ems_drive')}
+                  >
+                    EMS 2/4/6m
+                  </button>
+                </div>
+
+                <div className="preset-row-3" style={{ marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => {
+                      setAccessLon(-79.3985);
+                      setAccessLat(43.7066);
+                      setAccessOriginLabel('Yonge & Eglinton');
+                    }}
+                  >
+                    Yonge &amp; Eglinton
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => {
+                      setAccessLon(-79.39977);
+                      setAccessLat(43.70966);
+                      setAccessOriginLabel('Fire Station 134');
+                      setAccessMode('ems_drive');
+                    }}
+                  >
+                    Fire Stn 134
+                  </button>
+                  <button
+                    type="button"
+                    className={pickTargetMode === 'accessibility' ? 'mini-btn active' : 'mini-btn'}
+                    onClick={() => setPickTargetMode((m) => (m === 'accessibility' ? 'none' : 'accessibility'))}
+                  >
+                    {pickTargetMode === 'accessibility' ? 'Cancel Pick' : 'Pick on Map'}
+                  </button>
+                </div>
+
+                <div className="access-origin-readout">
+                  Origin: <b>{accessOriginLabel}</b>
+                  {buildingProfile && (
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      style={{ marginLeft: 6 }}
+                      onClick={() => {
+                        const lbl = buildingProfile.matched_address || buildingProfile.feature_id;
+                        setAccessLon(buildingProfile.lon);
+                        setAccessLat(buildingProfile.lat);
+                        setAccessOriginLabel(lbl);
+                      }}
+                    >
+                      Use Inspected Building
+                    </button>
+                  )}
+                </div>
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={accessIncludeRestrictions}
+                    onChange={(e) => setAccessIncludeRestrictions(e.target.checked)}
+                  />
+                  <span>Factor in {roadRestrictions?.returned ?? 0} active Toronto road closures</span>
+                </label>
+
+                <div className="stack-buttons">
+                  <button
+                    type="button"
+                    className="sim-btn sim-btn-cyan"
+                    disabled={!!busyAction}
+                    onClick={() => void handleRunAccessibility()}
+                  >
+                    <span>
+                      <b>Compute Reachability &amp; Isochrones</b>
+                    </span>
+                    <small>
+                      {accessMode === 'ems_drive'
+                        ? 'NFPA 1710 4-min EMS benchmark & facility delays'
+                        : '15-min civic access score, buildings reached & TTC stops'}
+                    </small>
+                  </button>
+                  {accessibilityResult && (
+                    <button
+                      type="button"
+                      className="restore-btn"
+                      onClick={() => setAccessibilityResult(null)}
+                    >
+                      Clear Isochrones
+                    </button>
+                  )}
+                </div>
+
+                {accessibilityResult && (
+                  <div className="hypo-result-card">
+                    <div className="hypo-card-title">
+                      {accessibilityResult.mode_label.toUpperCase()} &middot; {accessibilityResult.origin_label}
+                    </div>
+                    <div className="kpi-grid" style={{ marginTop: 4 }}>
+                      <div className="kpi-box">
+                        <span className="kpi-label">Civic Access Score</span>
+                        <strong className="kpi-value text-emerald">
+                          {accessibilityResult.civic_access_score_scenario.toFixed(0)}/100
+                        </strong>
+                        <span className="kpi-sub">
+                          Baseline {accessibilityResult.civic_access_score_baseline.toFixed(0)}/100
+                        </span>
+                      </div>
+                      <div className="kpi-box">
+                        <span className="kpi-label">
+                          {accessibilityResult.target_benchmark_min}-Min Coverage
+                        </span>
+                        <strong className="kpi-value text-amber">
+                          {accessibilityResult.target_coverage_pct_scenario.toFixed(1)}%
+                        </strong>
+                        <span className="kpi-sub">
+                          {accessibilityResult.target_coverage_delta_pct >= 0 ? '+' : ''}
+                          {accessibilityResult.target_coverage_delta_pct.toFixed(1)}% vs baseline ·{' '}
+                          {accessibilityResult.transit_stops_within_5min_scenario} TTC stops &le;5m
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="ewrb-table-wrap" style={{ marginTop: 8 }}>
+                      <table className="ewrb-table isochrone-band-table">
+                        <thead>
+                          <tr>
+                            <th>Band</th>
+                            <th>Area</th>
+                            <th>Buildings</th>
+                            <th>Delta</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {accessibilityResult.bands.map((b) => (
+                            <tr key={b.minutes}>
+                              <td>{b.minutes} min</td>
+                              <td>{b.scenario_area_km2.toFixed(2)} km&sup2;</td>
+                              <td>{b.scenario_buildings_reached.toLocaleString()}</td>
+                              <td className={b.buildings_delta < 0 ? 'text-danger' : ''}>
+                                {b.buildings_delta >= 0 ? `+${b.buildings_delta}` : b.buildings_delta}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {accessibilityResult.civic_destinations.length > 0 && (
+                      <ul className="dest-access-list">
+                        {accessibilityResult.civic_destinations.slice(0, 6).map((d) => (
+                          <li key={d.destination_id}>
+                            <span>{d.name}</span>
+                            <strong
+                              className={
+                                d.scenario_status === 'UNREACHABLE'
+                                  ? 'text-danger'
+                                  : d.within_target_scenario
+                                    ? 'text-emerald'
+                                    : 'text-amber'
+                              }
+                            >
+                              {d.scenario_travel_min !== null ? `${d.scenario_travel_min.toFixed(1)}m` : 'CUT OFF'}
+                              {d.delay_sec !== null && d.delay_sec >= 5 ? ` (+${Math.round(d.delay_sec)}s)` : ''}
+                            </strong>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="profile-360-group">
@@ -1672,9 +2157,15 @@ export function WorldApp() {
                 energyFacilities={energyFacilities}
                 rewindDiff={rewindDiff}
                 proposedMassing={proposedMassing}
+                shadowHousing={shadowHousing}
+                activeShadowHour={shadowHour}
+                solarDateIso={SOLAR_DATE_CONFIG[shadowDatePreset].iso}
+                solarUtcOffsetHours={SOLAR_DATE_CONFIG[shadowDatePreset].offset}
+                accessibilityResult={accessibilityResult}
                 activeCascadeFrame={activeCascadeFrame}
                 dependentBuildingIds={dependentBuildingIds}
                 placementMode={placementMode}
+                pickModeLabel={pickModeLabel}
                 matrixMode={matrixMode}
                 thermalBand={thermalBand}
                 activeVehicles={activeVehicles}
@@ -1711,9 +2202,13 @@ export function WorldApp() {
                 energyFacilities={energyFacilities}
                 rewindDiff={rewindDiff}
                 proposedMassing={proposedMassing}
+                shadowHousing={shadowHousing}
+                activeShadowHour={shadowHour}
+                accessibilityResult={accessibilityResult}
                 activeCascadeFrame={activeCascadeFrame}
                 dependentBuildingIds={dependentBuildingIds}
                 placementMode={placementMode}
+                pickModeLabel={pickModeLabel}
                 matrixMode={matrixMode}
                 activeVehicles={activeVehicles}
                 flowPulses={flowPulses}

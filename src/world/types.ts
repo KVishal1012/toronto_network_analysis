@@ -633,3 +633,145 @@ export type SelectedEntity =
   | { kind: 'restriction'; data: RoadRestrictionProperties }
   | { kind: 'planning_app'; data: PlanningAppProperties }
   | { kind: 'energy_facility'; data: EnergyFacilityProperties };
+
+export type SolarDatePreset =
+  | 'spring_equinox'
+  | 'summer_solstice'
+  | 'autumn_equinox'
+  | 'winter_solstice';
+
+export interface HourlyShadowFrame {
+  hour_local: number;
+  clock_label: string;
+  solar_elevation_deg: number;
+  solar_azimuth_deg: number;
+  shadow_length_m: number;
+  shadow_area_m2: number;
+  shadow_feature_4326: Feature<Polygon | MultiPolygon> | null;
+}
+
+export interface HousingYieldEstimate {
+  estimated_storeys: number;
+  floor_to_floor_m: number;
+  footprint_area_m2: number;
+  gross_floor_area_m2: number;
+  net_residential_area_m2: number;
+  efficiency_ratio: number;
+  avg_unit_area_m2: number;
+  estimated_total_units: number;
+  unit_mix: {
+    studio_1br: number;
+    two_br: number;
+    three_br_family: number;
+  };
+  estimated_residents: number;
+  effective_lot_area_m2: number;
+  lot_area_source: string;
+  implied_fsi: number;
+  zoning_fsi_cap: number | null;
+  exceeds_zoning_fsi: boolean | null;
+  estimated_annual_ghg_tonnes: number | null;
+  ewrb_ghg_intensity_used: number | null;
+}
+
+export interface ShadowHousingResult {
+  scenario_id: string;
+  badge: string;
+  label: string;
+  snapshot_id: string;
+  tenant_id: string;
+  lon: number;
+  lat: number;
+  width_m: number;
+  depth_m: number;
+  height_m: number;
+  rotation_deg: number;
+  date_preset: SolarDatePreset;
+  date_iso: string;
+  date_label: string;
+  utc_offset_hours: number;
+  selected_hour: number;
+  zoning_code: string | null;
+  zoning_height_cap_m: number | null;
+  exceeds_zoning_height_cap: boolean | null;
+  height_over_cap_m: number | null;
+  ground_elevation_cgvd2013_m: number | null;
+  replaced_existing_buildings: number;
+  housing_yield: HousingYieldEstimate;
+  hourly_frames: HourlyShadowFrame[];
+  selected_frame: HourlyShadowFrame;
+  cumulative_sweep_area_m2: number;
+  shaded_buildings_at_selected_hour: number;
+  shaded_buildings_in_sweep: number;
+  shaded_building_ids_at_hour: string[];
+  shaded_open_space_m2_at_hour: number;
+  shaded_open_space_m2_sweep: number;
+  shaded_civic_facilities: string[];
+  proposed_feature_4326: Feature<Polygon>;
+  cumulative_sweep_feature_4326: Feature<Polygon | MultiPolygon> | null;
+  tool_version: string;
+  input_hash_sha256: string;
+  disclosures: string[];
+}
+
+export type AccessibilityMode = 'walk' | 'cycle' | 'ems_drive';
+export type CivicCategory = 'emergency' | 'library_community' | 'park_recreation' | 'transit_hub';
+
+export interface IsochroneBand {
+  minutes: number;
+  baseline_area_km2: number;
+  scenario_area_km2: number;
+  area_delta_pct: number;
+  baseline_buildings_reached: number;
+  scenario_buildings_reached: number;
+  buildings_delta: number;
+  baseline_geometry_4326: Feature<Polygon | MultiPolygon> | null;
+  scenario_geometry_4326: Feature<Polygon | MultiPolygon> | null;
+}
+
+export interface CivicDestinationAccess {
+  destination_id: string;
+  name: string;
+  category: CivicCategory;
+  lon: number;
+  lat: number;
+  baseline_travel_min: number | null;
+  scenario_travel_min: number | null;
+  delay_sec: number | null;
+  baseline_status: 'REACHABLE' | 'UNREACHABLE';
+  scenario_status: 'REACHABLE' | 'UNREACHABLE';
+  within_target_baseline: boolean;
+  within_target_scenario: boolean;
+}
+
+export interface AccessibilityResult {
+  scenario_id: string;
+  snapshot_id: string;
+  tenant_id: string;
+  mode: AccessibilityMode;
+  mode_label: string;
+  target_benchmark_min: number;
+  origin_lon: number;
+  origin_lat: number;
+  origin_label: string;
+  snapped_node_id: number;
+  snap_distance_m: number;
+  minute_of_day: number;
+  clock_label: string;
+  include_road_restrictions: boolean;
+  active_restrictions_applied: number;
+  disabled_edge_ids: number[];
+  total_pilot_buildings: number;
+  target_coverage_pct_baseline: number;
+  target_coverage_pct_scenario: number;
+  target_coverage_delta_pct: number;
+  civic_access_score_baseline: number;
+  civic_access_score_scenario: number;
+  transit_stops_within_5min_baseline: number;
+  transit_stops_within_5min_scenario: number;
+  bands: IsochroneBand[];
+  civic_destinations: CivicDestinationAccess[];
+  tool_version: string;
+  input_hash_sha256: string;
+  disclosures: string[];
+}

@@ -3,6 +3,8 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import type {
+  AccessibilityMode,
+  AccessibilityResult,
   BuildingProfile360,
   BuildingsCollection,
   ByonUploadResult,
@@ -21,6 +23,8 @@ import type {
   RoadClosureRippleResult,
   RoadRestrictionsCollection,
   RoadsCollection,
+  ShadowHousingResult,
+  SolarDatePreset,
   StudyAreaSummary,
   TenantSummaryItem,
   TerrainElevationResult,
@@ -189,4 +193,44 @@ export const worldApi = {
   getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
 
   getEnergyFacilities: () => fetchJson<EnergyFacilitiesCollection>('/v1/energy/facilities'),
+
+  runShadowHousing: (payload: {
+    lon: number;
+    lat: number;
+    width_m: number;
+    depth_m: number;
+    height_m: number;
+    rotation_deg?: number;
+    label: string;
+    date_preset: SolarDatePreset;
+    selected_hour: number;
+    floor_to_floor_m?: number;
+    efficiency_ratio?: number;
+    avg_unit_area_m2?: number;
+    lot_area_m2?: number | null;
+    tenant_id?: string;
+    persist?: boolean;
+  }) =>
+    fetchJson<ShadowHousingResult>('/v1/scenarios/shadow-housing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ persist: true, ...payload }),
+    }),
+
+  runAccessibility: (payload: {
+    lon: number;
+    lat: number;
+    origin_label: string;
+    mode: AccessibilityMode;
+    include_road_restrictions: boolean;
+    extra_disabled_edge_ids?: number[];
+    minute_of_day?: number;
+    tenant_id?: string;
+    persist?: boolean;
+  }) =>
+    fetchJson<AccessibilityResult>('/v1/scenarios/accessibility', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ persist: true, ...payload }),
+    }),
 };

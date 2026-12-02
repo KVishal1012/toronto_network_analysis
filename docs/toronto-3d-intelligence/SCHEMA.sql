@@ -198,7 +198,7 @@ CREATE TABLE IF NOT EXISTS scenarios (
     baseline_snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id),
     tenant_id TEXT NOT NULL DEFAULT 'public_demo',
     scenario_type TEXT NOT NULL CHECK (
-        scenario_type IN ('road_closure', 'integrity_dig_closure', 'valve_isolation_pir', 'proposed_massing', 'encroachment_diff')
+        scenario_type IN ('road_closure', 'integrity_dig_closure', 'valve_isolation_pir', 'proposed_massing', 'encroachment_diff', 'shadow_housing', 'accessibility_isochrone')
     ),
     title TEXT NOT NULL,
     assumptions JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -206,13 +206,29 @@ CREATE TABLE IF NOT EXISTS scenarios (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE scenarios DROP CONSTRAINT IF EXISTS scenarios_scenario_type_check;
+ALTER TABLE scenarios ADD CONSTRAINT scenarios_scenario_type_check CHECK (
+    scenario_type IN (
+        'road_closure', 'integrity_dig_closure', 'valve_isolation_pir',
+        'proposed_massing', 'encroachment_diff', 'shadow_housing', 'accessibility_isochrone'
+    )
+);
+
 CREATE TABLE IF NOT EXISTS scenario_changes (
     change_id BIGSERIAL PRIMARY KEY,
     scenario_id TEXT NOT NULL REFERENCES scenarios(scenario_id) ON DELETE CASCADE,
     target_table TEXT NOT NULL,
     target_id TEXT NOT NULL,
-    action TEXT NOT NULL CHECK (action IN ('disable_edge', 'isolate_segment', 'excavate_anomaly', 'add_hypothetical_building')),
+    action TEXT NOT NULL CHECK (action IN ('disable_edge', 'isolate_segment', 'excavate_anomaly', 'add_hypothetical_building', 'evaluate_shadow_housing', 'evaluate_accessibility')),
     change_payload JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+ALTER TABLE scenario_changes DROP CONSTRAINT IF EXISTS scenario_changes_action_check;
+ALTER TABLE scenario_changes ADD CONSTRAINT scenario_changes_action_check CHECK (
+    action IN (
+        'disable_edge', 'isolate_segment', 'excavate_anomaly',
+        'add_hypothetical_building', 'evaluate_shadow_housing', 'evaluate_accessibility'
+    )
 );
 
 CREATE TABLE IF NOT EXISTS scenario_results (

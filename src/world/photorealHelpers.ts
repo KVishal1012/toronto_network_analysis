@@ -89,23 +89,19 @@ export function findBuildingAtLonLat(
 }
 
 /**
- * Maps local Toronto EDT seconds [0, 86400) on 2026-06-21 (UTC-4) to a UTC ISO-8601
- * string (wrapping past midnight into 2026-06-22T...Z) for Cesium solar lighting.
+ * Maps local Toronto seconds [0, 86400) on any benchmark date (default 2026-06-21 EDT, UTC-4)
+ * to a UTC ISO-8601 string for Cesium solar lighting and shadows.
  */
-export function simSecondsToTorontoIsoDate(simSeconds: number): string {
+export function simSecondsToTorontoIsoDate(
+  simSeconds: number,
+  dateIso = '2026-06-21',
+  utcOffsetHours = -4
+): string {
+  const [yStr, mStr, dStr] = dateIso.split('-');
+  const year = Number(yStr) || 2026;
+  const month = Number(mStr) || 6;
+  const day = Number(dStr) || 21;
   const normalizedLocal = ((Math.floor(simSeconds) % 86400) + 86400) % 86400;
-  const totalUtcSeconds = normalizedLocal + 4 * 3600;
-  const dayOffset = Math.floor(totalUtcSeconds / 86400);
-  const utcDaySeconds = totalUtcSeconds % 86400;
-
-  const day = 21 + dayOffset;
-  const hh = Math.floor(utcDaySeconds / 3600)
-    .toString()
-    .padStart(2, '0');
-  const mm = Math.floor((utcDaySeconds % 3600) / 60)
-    .toString()
-    .padStart(2, '0');
-  const ss = (utcDaySeconds % 60).toString().padStart(2, '0');
-
-  return `2026-06-${day.toString().padStart(2, '0')}T${hh}:${mm}:${ss}Z`;
+  const utcMs = Date.UTC(year, month - 1, day, 0, 0, 0) + (normalizedLocal - utcOffsetHours * 3600) * 1000;
+  return new Date(utcMs).toISOString().replace('.000Z', 'Z');
 }

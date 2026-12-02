@@ -23,6 +23,7 @@ import {
   simSecondsToTorontoIsoDate,
 } from './photorealHelpers';
 import type {
+  AccessibilityResult,
   ActiveVehiclePoint,
   BuildingsCollection,
   CascadeStepFrame,
@@ -39,6 +40,7 @@ import type {
   RoadRestrictionsCollection,
   RoadsCollection,
   SelectedEntity,
+  ShadowHousingResult,
   ZoningCollection,
 } from './types';
 
@@ -53,9 +55,15 @@ interface WorldScene3DProps {
   energyFacilities: EnergyFacilitiesCollection | null;
   rewindDiff: RewindDiffResponse | null;
   proposedMassing: ProposedMassingResult | null;
+  shadowHousing: ShadowHousingResult | null;
+  activeShadowHour: number;
+  solarDateIso: string;
+  solarUtcOffsetHours: number;
+  accessibilityResult: AccessibilityResult | null;
   activeCascadeFrame: CascadeStepFrame | null;
   dependentBuildingIds: string[];
   placementMode: boolean;
+  pickModeLabel: string | null;
   matrixMode: boolean;
   thermalBand: number;
   activeVehicles: ActiveVehiclePoint[];
@@ -109,9 +117,15 @@ export function WorldScene3D({
   energyFacilities,
   rewindDiff,
   proposedMassing,
+  shadowHousing,
+  activeShadowHour,
+  solarDateIso,
+  solarUtcOffsetHours,
+  accessibilityResult,
   activeCascadeFrame,
   dependentBuildingIds,
   placementMode,
+  pickModeLabel,
   matrixMode,
   thermalBand,
   activeVehicles,
@@ -485,7 +499,9 @@ export function WorldScene3D({
     const viewer = viewerRef.current;
     if (!ready || !C || !viewer || viewer.isDestroyed()) return;
 
-    viewer.clock.currentTime = C.JulianDate.fromIso8601(simSecondsToTorontoIsoDate(simSeconds));
+    viewer.clock.currentTime = C.JulianDate.fromIso8601(
+      simSecondsToTorontoIsoDate(simSeconds, solarDateIso, solarUtcOffsetHours)
+    );
 
     if (isPhotorealActive) {
       viewer.scene.globe.show = false;
@@ -527,7 +543,7 @@ export function WorldScene3D({
     }
 
     viewer.scene.requestRender();
-  }, [ready, renderMode, isPhotorealActive, subsurfaceXray, simSeconds]);
+  }, [ready, renderMode, isPhotorealActive, subsurfaceXray, simSeconds, solarDateIso, solarUtcOffsetHours]);
 
   // Rebuild batched 3D buildings primitive only when Photoreal 3D Tiles are not active
   useEffect(() => {
@@ -1184,6 +1200,246 @@ export function WorldScene3D({
         });
       }
 
+      // 10. 3D Shadow, Sun-Access & Housing Yield Study Overlays
+      if (shadowHousing) {
+        if (shadowHousing.cumulative_sweep_feature_4326) {
+          for (const ring of extractRings(shadowHousing.cumulative_sweep_feature_4326.geometry)) {
+            if (ring.length < 4) continue;
+            const flat2d = ring.flatMap((pt) => [pt[0], pt[1]]);
+            if (isPhotorealActive) {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  material: C.Color.fromCssColorString('#6366f1').withAlpha(0.12),
+                  outline: false,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+              ds.entities.add({
+                polyline: {
+                  positions: C.Cartesian3.fromDegreesArray(flat2d),
+                  width: 2,
+                  material: C.Color.fromCssColorString('#818cf8').withAlpha(0.72),
+                  clampToGround: true,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+            } else {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  height: 0.45,
+                  material: C.Color.fromCssColorString('#6366f1').withAlpha(0.12),
+                  outline: true,
+                  outlineColor: C.Color.fromCssColorString('#818cf8').withAlpha(0.75),
+                },
+              });
+            }
+          }
+        }
+
+        const matchedFrame =
+          shadowHousing.hourly_frames.find((f) => Math.abs(f.hour_local - activeShadowHour) < 0.05) ??
+          shadowHousing.selected_frame;
+        if (matchedFrame?.shadow_feature_4326) {
+          for (const ring of extractRings(matchedFrame.shadow_feature_4326.geometry)) {
+            if (ring.length < 4) continue;
+            const flat2d = ring.flatMap((pt) => [pt[0], pt[1]]);
+            if (isPhotorealActive) {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  material: C.Color.fromCssColorString('#1e1b4b').withAlpha(0.55),
+                  outline: false,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+              ds.entities.add({
+                polyline: {
+                  positions: C.Cartesian3.fromDegreesArray(flat2d),
+                  width: 2.5,
+                  material: C.Color.fromCssColorString('#a5b4fc').withAlpha(0.92),
+                  clampToGround: true,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+            } else {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  height: 0.75,
+                  material: C.Color.fromCssColorString('#1e1b4b').withAlpha(0.58),
+                  outline: true,
+                  outlineColor: C.Color.fromCssColorString('#a5b4fc').withAlpha(0.92),
+                },
+              });
+            }
+          }
+        }
+
+        if (!proposedMassing) {
+          const ring = shadowHousing.proposed_feature_4326.geometry.coordinates[0];
+          const flat = ring.flatMap((pt) => [pt[0], pt[1]]);
+          ds.entities.add({
+            polygon: {
+              hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat)),
+              height: baseZ,
+              extrudedHeight: baseZ + shadowHousing.height_m,
+              material: C.Color.fromCssColorString('#a855f7').withAlpha(0.86),
+              outline: true,
+              outlineColor: C.Color.WHITE,
+            },
+          });
+          ds.entities.add({
+            position: C.Cartesian3.fromDegrees(
+              shadowHousing.lon,
+              shadowHousing.lat,
+              baseZ + shadowHousing.height_m + 14
+            ),
+            label: {
+              text: `HYPOTHETICAL · ${shadowHousing.height_m}m · ${shadowHousing.housing_yield.estimated_total_units} units`,
+              font: '700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace',
+              fillColor: C.Color.fromCssColorString('#f3e8ff'),
+              outlineColor: C.Color.BLACK,
+              outlineWidth: 3,
+              style: C.LabelStyle.FILL_AND_OUTLINE,
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            },
+          });
+        }
+      }
+
+      // 11. 15-Minute City & EMS/Fire Accessibility Isochrones
+      if (accessibilityResult) {
+        const bandColors =
+          accessibilityResult.mode === 'ems_drive'
+            ? ['#22c55e', '#f59e0b', '#dc2626']
+            : accessibilityResult.mode === 'cycle'
+              ? ['#38bdf8', '#0ea5e9', '#0369a1']
+              : ['#34d399', '#10b981', '#047857'];
+
+        const outerBaseline = accessibilityResult.bands[accessibilityResult.bands.length - 1]?.baseline_geometry_4326;
+        if (
+          outerBaseline &&
+          (accessibilityResult.include_road_restrictions || accessibilityResult.disabled_edge_ids.length > 0)
+        ) {
+          for (const ring of extractRings(outerBaseline.geometry)) {
+            if (ring.length < 4) continue;
+            const flat2d = ring.flatMap((pt) => [pt[0], pt[1]]);
+            if (isPhotorealActive) {
+              ds.entities.add({
+                polyline: {
+                  positions: C.Cartesian3.fromDegreesArray(flat2d),
+                  width: 2,
+                  material: C.Color.WHITE.withAlpha(0.72),
+                  clampToGround: true,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+            } else {
+              ds.entities.add({
+                polyline: {
+                  positions: C.Cartesian3.fromDegreesArrayHeights(
+                    ring.flatMap((pt) => [pt[0], pt[1], 1.45])
+                  ),
+                  width: 2,
+                  material: C.Color.WHITE.withAlpha(0.72),
+                },
+              });
+            }
+          }
+        }
+
+        const bandsReversed = [...accessibilityResult.bands].map((b, i) => ({
+          band: b,
+          hex: bandColors[i] ?? '#10b981',
+          layerIdx: i,
+        })).reverse();
+
+        for (const { band, hex, layerIdx } of bandsReversed) {
+          if (!band.scenario_geometry_4326) continue;
+          const alpha = layerIdx === 0 ? 0.24 : layerIdx === 1 ? 0.16 : 0.11;
+          for (const ring of extractRings(band.scenario_geometry_4326.geometry)) {
+            if (ring.length < 4) continue;
+            const flat2d = ring.flatMap((pt) => [pt[0], pt[1]]);
+            if (isPhotorealActive) {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  material: C.Color.fromCssColorString(hex).withAlpha(alpha),
+                  outline: false,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+              ds.entities.add({
+                polyline: {
+                  positions: C.Cartesian3.fromDegreesArray(flat2d),
+                  width: 2.2,
+                  material: C.Color.fromCssColorString(hex).withAlpha(0.92),
+                  clampToGround: true,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+            } else {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  height: 0.45 + (2 - layerIdx) * 0.35,
+                  material: C.Color.fromCssColorString(hex).withAlpha(alpha),
+                  outline: true,
+                  outlineColor: C.Color.fromCssColorString(hex).withAlpha(0.92),
+                },
+              });
+            }
+          }
+        }
+
+        ds.entities.add({
+          position: C.Cartesian3.fromDegrees(
+            accessibilityResult.origin_lon,
+            accessibilityResult.origin_lat,
+            baseZ + (isPhotorealActive ? 36 : 26)
+          ),
+          point: {
+            pixelSize: 13,
+            color: C.Color.fromCssColorString('#22d3ee'),
+            outlineColor: C.Color.WHITE,
+            outlineWidth: 2.5,
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          },
+          label: {
+            text: `${accessibilityResult.origin_label} · ${accessibilityResult.mode_label}`,
+            font: '700 11px Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+            fillColor: C.Color.WHITE,
+            outlineColor: C.Color.BLACK,
+            outlineWidth: 2,
+            showBackground: true,
+            backgroundColor: C.Color.fromCssColorString('#0f172a').withAlpha(0.88),
+            style: C.LabelStyle.FILL_AND_OUTLINE,
+            pixelOffset: new C.Cartesian2(0, -18),
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          },
+        });
+
+        for (const dest of accessibilityResult.civic_destinations) {
+          const pinHex = dest.within_target_scenario
+            ? '#10b981'
+            : dest.scenario_status === 'REACHABLE'
+              ? '#f59e0b'
+              : '#ef4444';
+          ds.entities.add({
+            position: C.Cartesian3.fromDegrees(dest.lon, dest.lat, baseZ + (isPhotorealActive ? 22 : 16)),
+            point: {
+              pixelSize: 9,
+              color: C.Color.fromCssColorString(pinHex),
+              outlineColor: C.Color.fromCssColorString('#090d16'),
+              outlineWidth: 1.5,
+              disableDepthTestDistance: depthTestDist,
+            },
+          });
+        }
+      }
+
       viewer.scene.requestRender();
     })();
 
@@ -1201,6 +1457,9 @@ export function WorldScene3D({
     roadRestrictions,
     activeCascadeFrame,
     proposedMassing,
+    shadowHousing,
+    activeShadowHour,
+    accessibilityResult,
     selectedSegmentId,
     disabledEdgeIds,
     subsurfaceXray,
@@ -1304,7 +1563,7 @@ export function WorldScene3D({
             </button>
           </div>
           {placementMode && (
-            <span className="placing-pill">Click any site on the map to place your proposed tower</span>
+            <span className="placing-pill">{pickModeLabel || 'Click any site on the map to select location'}</span>
           )}
         </div>
 
@@ -1425,7 +1684,16 @@ export function WorldScene3D({
               </>
             )}
             {rewindDiff && <span><i className="swatch swatch-added" /> Built Since 2018</span>}
-            {proposedMassing && <span><i className="swatch swatch-hypo" /> Proposed Tower (Hypothetical)</span>}
+            {(proposedMassing || shadowHousing) && (
+              <span><i className="swatch swatch-hypo" /> Proposed Tower (Hypothetical)</span>
+            )}
+            {shadowHousing && <span><i className="swatch swatch-shadow" /> Shadow Sweep / Cast Shadow</span>}
+            {accessibilityResult && (
+              <>
+                <span><i className="swatch swatch-isochrone" /> {accessibilityResult.mode_label}</span>
+                <span><i className="swatch swatch-civic" /> Civic Destinations</span>
+              </>
+            )}
             {showPermits && <span><i className="swatch swatch-permit" /> Active Construction Permits</span>}
             {showRoadRestrictions && <span><i className="swatch swatch-restriction" /> Active Road Closures</span>}
             {showZoning && <span><i className="swatch swatch-zoning" /> Zoning By-law Zones</span>}

@@ -11,10 +11,12 @@ test('TORONTO_ELLIPSOID_GROUND_M reflects Yonge-Eglinton WGS84 height', () => {
   assert.equal(TORONTO_ELLIPSOID_GROUND_M, 132.0);
 });
 
-test('simSecondsToTorontoIsoDate converts EDT local seconds to UTC ISO date', () => {
+test('simSecondsToTorontoIsoDate converts EDT/EST local seconds to UTC ISO date', () => {
   assert.equal(simSecondsToTorontoIsoDate(8 * 3600 + 15 * 60), '2026-06-21T12:15:00Z');
   assert.equal(simSecondsToTorontoIsoDate(21 * 3600 + 30 * 60), '2026-06-22T01:30:00Z');
   assert.equal(simSecondsToTorontoIsoDate(0), '2026-06-21T04:00:00Z');
+  assert.equal(simSecondsToTorontoIsoDate(12 * 3600, '2026-12-21', -5), '2026-12-21T17:00:00Z');
+  assert.equal(simSecondsToTorontoIsoDate(12 * 3600, '2026-03-21', -4), '2026-03-21T16:00:00Z');
 });
 
 test('pointInRing and findBuildingAtLonLat resolve Polygon and MultiPolygon hits', () => {

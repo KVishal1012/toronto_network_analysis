@@ -16,6 +16,7 @@ import {
 import type { FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type {
+  AccessibilityResult,
   ActiveVehiclePoint,
   BuildingsCollection,
   CascadeStepFrame,
@@ -30,6 +31,7 @@ import type {
   RoadRestrictionsCollection,
   RoadsCollection,
   SelectedEntity,
+  ShadowHousingResult,
   ZoningCollection,
 } from './types';
 
@@ -44,9 +46,13 @@ interface WorldMap2DProps {
   energyFacilities: EnergyFacilitiesCollection | null;
   rewindDiff: RewindDiffResponse | null;
   proposedMassing: ProposedMassingResult | null;
+  shadowHousing: ShadowHousingResult | null;
+  activeShadowHour: number;
+  accessibilityResult: AccessibilityResult | null;
   activeCascadeFrame: CascadeStepFrame | null;
   dependentBuildingIds: string[];
   placementMode: boolean;
+  pickModeLabel: string | null;
   matrixMode: boolean;
   activeVehicles: ActiveVehiclePoint[];
   flowPulses: FlowPulsePoint[];
@@ -89,9 +95,13 @@ export function WorldMap2D({
   energyFacilities,
   rewindDiff,
   proposedMassing,
+  shadowHousing,
+  activeShadowHour,
+  accessibilityResult,
   activeCascadeFrame,
   dependentBuildingIds,
   placementMode,
+  pickModeLabel,
   matrixMode,
   activeVehicles,
   flowPulses,
@@ -157,7 +167,13 @@ export function WorldMap2D({
       map.addSource('buildings-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('dependent-bldgs-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('rewind-diff-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('isochrone-scen-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('isochrone-base-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('shadow-sweep-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('shadow-hour-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('proposed-massing-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('civic-dest-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('access-origin-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('roads-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('roads-closed-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('cascade-spill-src', { type: 'geojson', data: EMPTY_FC });
@@ -331,6 +347,62 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'isochrone-scen-fill',
+        type: 'fill',
+        source: 'isochrone-scen-src',
+        paint: {
+          'fill-color': ['get', 'color'],
+          'fill-opacity': ['get', 'opacity'],
+        },
+      });
+      map.addLayer({
+        id: 'isochrone-scen-line',
+        type: 'line',
+        source: 'isochrone-scen-src',
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': 2,
+          'line-opacity': 0.9,
+        },
+      });
+      map.addLayer({
+        id: 'isochrone-base-line',
+        type: 'line',
+        source: 'isochrone-base-src',
+        paint: {
+          'line-color': '#f8fafc',
+          'line-width': 1.5,
+          'line-dasharray': [4, 3],
+          'line-opacity': 0.72,
+        },
+      });
+
+      map.addLayer({
+        id: 'shadow-sweep-fill',
+        type: 'fill',
+        source: 'shadow-sweep-src',
+        paint: { 'fill-color': '#6366f1', 'fill-opacity': 0.14 },
+      });
+      map.addLayer({
+        id: 'shadow-sweep-line',
+        type: 'line',
+        source: 'shadow-sweep-src',
+        paint: { 'line-color': '#818cf8', 'line-width': 1.5, 'line-opacity': 0.78 },
+      });
+      map.addLayer({
+        id: 'shadow-hour-fill',
+        type: 'fill',
+        source: 'shadow-hour-src',
+        paint: { 'fill-color': '#1e1b4b', 'fill-opacity': 0.56 },
+      });
+      map.addLayer({
+        id: 'shadow-hour-line',
+        type: 'line',
+        source: 'shadow-hour-src',
+        paint: { 'line-color': '#a5b4fc', 'line-width': 2 },
+      });
+
+      map.addLayer({
         id: 'proposed-massing-fill',
         type: 'fill',
         source: 'proposed-massing-src',
@@ -443,6 +515,30 @@ export function WorldMap2D({
           'circle-color': ['case', ['==', ['get', 'mode'], 'subway'], '#facc15', '#22d3ee'],
           'circle-stroke-color': '#02060c',
           'circle-stroke-width': 1.2,
+        },
+      });
+
+      map.addLayer({
+        id: 'civic-dest-pt',
+        type: 'circle',
+        source: 'civic-dest-src',
+        paint: {
+          'circle-radius': 6,
+          'circle-color': ['get', 'color'],
+          'circle-stroke-color': '#090d16',
+          'circle-stroke-width': 1.5,
+        },
+      });
+
+      map.addLayer({
+        id: 'access-origin-pt',
+        type: 'circle',
+        source: 'access-origin-src',
+        paint: {
+          'circle-radius': 8,
+          'circle-color': '#22d3ee',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2.2,
         },
       });
 
@@ -594,8 +690,97 @@ export function WorldMap2D({
         type: 'FeatureCollection',
         features: [proposedMassing.proposed_feature_4326],
       });
+    } else if (shadowHousing) {
+      (map.getSource('proposed-massing-src') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: [shadowHousing.proposed_feature_4326],
+      });
     } else {
       (map.getSource('proposed-massing-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (shadowHousing) {
+      (map.getSource('shadow-sweep-src') as GeoJSONSource | undefined)?.setData(
+        shadowHousing.cumulative_sweep_feature_4326
+          ? { type: 'FeatureCollection', features: [shadowHousing.cumulative_sweep_feature_4326] }
+          : EMPTY_FC
+      );
+      const matchedFrame =
+        shadowHousing.hourly_frames.find((f) => Math.abs(f.hour_local - activeShadowHour) < 0.05) ??
+        shadowHousing.selected_frame;
+      (map.getSource('shadow-hour-src') as GeoJSONSource | undefined)?.setData(
+        matchedFrame?.shadow_feature_4326
+          ? { type: 'FeatureCollection', features: [matchedFrame.shadow_feature_4326] }
+          : EMPTY_FC
+      );
+    } else {
+      (map.getSource('shadow-sweep-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('shadow-hour-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (accessibilityResult) {
+      const bandColors =
+        accessibilityResult.mode === 'ems_drive'
+          ? ['#22c55e', '#f59e0b', '#dc2626']
+          : accessibilityResult.mode === 'cycle'
+            ? ['#38bdf8', '#0ea5e9', '#0369a1']
+            : ['#34d399', '#10b981', '#047857'];
+
+      const scenFeatures = [...accessibilityResult.bands]
+        .map((b, i) => ({ b, i }))
+        .reverse()
+        .filter(({ b }) => b.scenario_geometry_4326 !== null)
+        .map(({ b, i }) => ({
+          ...b.scenario_geometry_4326!,
+          properties: {
+            ...(b.scenario_geometry_4326!.properties ?? {}),
+            color: bandColors[i] ?? '#10b981',
+            opacity: i === 0 ? 0.25 : i === 1 ? 0.16 : 0.11,
+          },
+        }));
+      (map.getSource('isochrone-scen-src') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: scenFeatures,
+      });
+
+      const outerBase = accessibilityResult.bands[accessibilityResult.bands.length - 1]?.baseline_geometry_4326;
+      (map.getSource('isochrone-base-src') as GeoJSONSource | undefined)?.setData(
+        outerBase && (accessibilityResult.include_road_restrictions || accessibilityResult.disabled_edge_ids.length > 0)
+          ? { type: 'FeatureCollection', features: [outerBase] }
+          : EMPTY_FC
+      );
+
+      (map.getSource('civic-dest-src') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: accessibilityResult.civic_destinations.map((d) => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [d.lon, d.lat] },
+          properties: {
+            name: d.name,
+            color: d.within_target_scenario
+              ? '#10b981'
+              : d.scenario_status === 'REACHABLE'
+                ? '#f59e0b'
+                : '#ef4444',
+          },
+        })),
+      });
+
+      (map.getSource('access-origin-src') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [accessibilityResult.origin_lon, accessibilityResult.origin_lat] },
+            properties: { label: accessibilityResult.origin_label },
+          },
+        ],
+      });
+    } else {
+      (map.getSource('isochrone-scen-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('isochrone-base-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('civic-dest-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('access-origin-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
     if (roads) {
@@ -714,6 +899,9 @@ export function WorldMap2D({
     buildings,
     rewindDiff,
     proposedMassing,
+    shadowHousing,
+    activeShadowHour,
+    accessibilityResult,
     roads,
     pipelines,
     permits,
@@ -774,7 +962,7 @@ export function WorldMap2D({
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
         <span className="viewport-label">
-          {placementMode ? 'Click any lot to place proposed tower' : '2D Top-Down Map'}
+          {placementMode ? pickModeLabel || 'Click any lot to place proposed tower' : '2D Top-Down Map'}
         </span>
         <button
           type="button"
@@ -795,7 +983,9 @@ export function WorldMap2D({
           </>
         )}
         {rewindDiff && <span><i className="swatch swatch-added" /> Built Since 2018</span>}
-        {proposedMassing && <span><i className="swatch swatch-hypo" /> Proposed Tower</span>}
+        {(proposedMassing || shadowHousing) && <span><i className="swatch swatch-hypo" /> Proposed Tower</span>}
+        {shadowHousing && <span><i className="swatch swatch-shadow" /> Shadow Sweep</span>}
+        {accessibilityResult && <span><i className="swatch swatch-isochrone" /> Isochrone</span>}
         {showPermits && <span><i className="swatch swatch-permit" /> Permits</span>}
         {showRoadRestrictions && <span><i className="swatch swatch-restriction" /> Road Closures</span>}
         {showZoning && <span><i className="swatch swatch-zoning" /> Zoning</span>}
