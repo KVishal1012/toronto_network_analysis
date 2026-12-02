@@ -481,6 +481,7 @@ export interface CascadeSimulationResult {
   disclosures: string[];
 }
 
+export type CivicWorkspace = 'planning' | 'mobility' | 'climate' | 'utilities';
 export type RenderMode3D = 'photoreal' | 'architectural' | 'matrix';
 export type PhotorealStatus = 'idle' | 'loading' | 'ready' | 'missing_key' | 'error';
 

@@ -57,6 +57,7 @@ interface WorldMap2DProps {
   showZoning: boolean;
   showPlanningApps: boolean;
   showEnergyFacilities: boolean;
+  showSubsurface: boolean;
   flyToTarget: FlyToTarget | null;
   onSelectEntity: (entity: SelectedEntity) => void;
   onPickCoordinate: (lon: number, lat: number) => void;
@@ -101,6 +102,7 @@ export function WorldMap2D({
   showZoning,
   showPlanningApps,
   showEnergyFacilities,
+  showSubsurface,
   flyToTarget,
   onSelectEntity,
   onPickCoordinate,
@@ -545,6 +547,28 @@ export function WorldMap2D({
 
     if (buildings) {
       (map.getSource('buildings-src') as GeoJSONSource | undefined)?.setData(buildings);
+      map.setPaintProperty(
+        'buildings-2d',
+        'fill-color',
+        showSubsurface
+          ? [
+              'case',
+              ['boolean', ['get', 'in_pir'], false],
+              '#ef4444',
+              [
+                'all',
+                ['boolean', ['get', 'in_200m_corridor'], false],
+                ['boolean', ['get', 'estimated_four_plus_storeys'], false],
+              ],
+              '#f59e0b',
+              ['boolean', ['get', 'in_200m_corridor'], false],
+              '#0284c7',
+              ['boolean', ['get', 'estimated_four_plus_storeys'], false],
+              '#334155',
+              '#1e293b',
+            ]
+          : ['case', ['boolean', ['get', 'estimated_four_plus_storeys'], false], '#475569', '#1e293b']
+      );
       if (dependentBuildingIds.length > 0) {
         const depSet = new Set(dependentBuildingIds);
         (map.getSource('dependent-bldgs-src') as GeoJSONSource | undefined)?.setData({
@@ -627,7 +651,7 @@ export function WorldMap2D({
       (map.getSource('cascade-spill-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
-    if (pipelines) {
+    if (showSubsurface && pipelines) {
       const pipeFc: FeatureCollection = {
         type: 'FeatureCollection',
         features: pipelines.features.map((f) => ({
@@ -678,6 +702,12 @@ export function WorldMap2D({
         (map.getSource('zones-pir') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
         (map.getSource('zones-200m') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
       }
+    } else {
+      (map.getSource('pipelines-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('valves-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('anomalies-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('zones-pir') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+      (map.getSource('zones-200m') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
   }, [
     loaded,
@@ -700,6 +730,7 @@ export function WorldMap2D({
     showPlanningApps,
     energyFacilities,
     showEnergyFacilities,
+    showSubsurface,
   ]);
 
   useEffect(() => {
@@ -729,13 +760,15 @@ export function WorldMap2D({
 
     (map.getSource('live-flow-src') as GeoJSONSource | undefined)?.setData({
       type: 'FeatureCollection',
-      features: flowPulses.map((p) => ({
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
-        properties: { segment_id: p.segment_id, halted: p.halted },
-      })),
+      features: showSubsurface
+        ? flowPulses.map((p) => ({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+            properties: { segment_id: p.segment_id, halted: p.halted },
+          }))
+        : [],
     });
-  }, [loaded, matrixMode, activeVehicles, flowPulses]);
+  }, [loaded, matrixMode, activeVehicles, flowPulses, showSubsurface]);
 
   return (
     <div className="viewport-card">
@@ -753,9 +786,14 @@ export function WorldMap2D({
       </div>
       <div ref={containerRef} className="viewport-canvas" />
       <div className="viewport-legend viewport-legend-2d">
-        <span><i className="swatch swatch-pipe" /> Buried Pipe</span>
-        <span><i className="swatch swatch-pir" /> Danger Zone</span>
-        <span><i className="swatch swatch-corridor" /> 200m Safety Zone</span>
+        <span><i className="swatch swatch-selected" /> Selected Building</span>
+        {showSubsurface && (
+          <>
+            <span><i className="swatch swatch-pipe" /> Buried Pipe</span>
+            <span><i className="swatch swatch-pir" /> Danger Zone</span>
+            <span><i className="swatch swatch-corridor" /> 200m Safety Zone</span>
+          </>
+        )}
         {rewindDiff && <span><i className="swatch swatch-added" /> Built Since 2018</span>}
         {proposedMassing && <span><i className="swatch swatch-hypo" /> Proposed Tower</span>}
         {showPermits && <span><i className="swatch swatch-permit" /> Permits</span>}
@@ -767,7 +805,7 @@ export function WorldMap2D({
           <>
             <span><i className="swatch swatch-subway" /> Subway</span>
             <span><i className="swatch swatch-bus" /> Bus/LRT</span>
-            <span><i className="swatch swatch-flow" /> Gas Flow</span>
+            {showSubsurface && <span><i className="swatch swatch-flow" /> Gas Flow</span>}
           </>
         )}
       </div>

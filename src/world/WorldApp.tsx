@@ -21,6 +21,7 @@ import type {
   BuildingsCollection,
   ByonUploadResult,
   CascadeSimulationResult,
+  CivicWorkspace,
   CorridorAuditResult,
   EnergyFacilitiesCollection,
   EvidenceBriefResponse,
@@ -114,11 +115,28 @@ function triggerDownload(filename: string, content: string, mimeType: string) {
 
 export function WorldApp() {
   const [layout, setLayout] = useState<ViewLayout>('3d');
-  const [activeTab, setActiveTab] = useState<'audit' | 'outage' | 'tower'>('audit');
+  const [workspace, setWorkspace] = useState<CivicWorkspace>('planning');
+  const [utilitiesSubTab, setUtilitiesSubTab] = useState<'audit' | 'outage'>('audit');
+  const [showSubsurface, setShowSubsurface] = useState(false);
   const [layersMenuOpen, setLayersMenuOpen] = useState(false);
   const [timelineMode, setTimelineMode] = useState<TimelineMode>('2025');
   const [subsurfaceXray, setSubsurfaceXray] = useState(false);
   const [showPermits, setShowPermits] = useState(false);
+
+  function handleSelectWorkspace(next: CivicWorkspace) {
+    setWorkspace(next);
+    if (next === 'planning') {
+      setShowSubsurface(false);
+    } else if (next === 'mobility') {
+      setShowSubsurface(false);
+      setShowRoadRestrictions(true);
+    } else if (next === 'climate') {
+      setShowSubsurface(false);
+      setShowEnergyFacilities(true);
+    } else if (next === 'utilities') {
+      setShowSubsurface(true);
+    }
+  }
 
   const [tenantId, setTenantId] = useState<string>('public_demo');
   const [tenants, setTenants] = useState<TenantSummaryItem[]>([]);
@@ -579,6 +597,7 @@ export function WorldApp() {
   }
 
   const activeExtraLayersCount =
+    (showSubsurface ? 1 : 0) +
     (showPermits ? 1 : 0) +
     (showRoadRestrictions ? 1 : 0) +
     (showZoning ? 1 : 0) +
@@ -679,17 +698,21 @@ export function WorldApp() {
       <header className="world-topbar">
         <div className="brand-block">
           <div className="brand-title-row">
-            <h1>TORONTO 3D DIGITAL TWIN</h1>
-            <span
-              className={isEnterpriseTenant ? 'safety-badge badge-enterprise' : 'safety-badge'}
-              title="Unremovable asset classification disclosure"
-            >
-              {isEnterpriseTenant ? `CUSTOMER PIPES (${tenantId})` : 'DEMO PIPELINES (SYNTHETIC)'}
-            </span>
+            <h1>ASTER CIVIC TWIN</h1>
+            {showSubsurface ? (
+              <span
+                className={isEnterpriseTenant ? 'safety-badge badge-enterprise' : 'safety-badge'}
+                title="Unremovable asset classification disclosure"
+              >
+                {isEnterpriseTenant ? `CUSTOMER PIPES (${tenantId})` : 'DEMO PIPELINES (SYNTHETIC)'}
+              </span>
+            ) : (
+              <span className="crs-badge">TORONTO &middot; CITYWIDE ONTOLOGY</span>
+            )}
           </div>
           <p className="brand-subtitle">
             {summary
-              ? `Yonge–Eglinton · ${summary.counts.buildings_3d.toLocaleString()} 3D Buildings · Citywide Toronto Address, Zoning, Energy & LiDAR Ontology`
+              ? `Toronto · ${summary.counts.buildings_3d.toLocaleString()} Pilot 3D Buildings · 525k Addresses · Zoning · EWRB Energy · 2023 LiDAR`
               : 'Connecting to spatial database…'}
           </p>
         </div>
@@ -846,6 +869,18 @@ export function WorldApp() {
                   </div>
                 </label>
 
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showSubsurface}
+                    onChange={(e) => setShowSubsurface(e.target.checked)}
+                  />
+                  <div>
+                    <span>Buried Pipelines &amp; Hazard Zones</span>
+                    <small>Subsurface mains, PIR danger zone &amp; defects</small>
+                  </div>
+                </label>
+
                 <div className="layers-timeline-block">
                   <span className="field-label">Skyline Year</span>
                   <div className="segmented-group" role="group" aria-label="Skyline year">
@@ -895,6 +930,41 @@ export function WorldApp() {
         </div>
       </header>
 
+      <nav className="workspace-nav-bar" aria-label="Civic Twin Workspaces">
+        <button
+          type="button"
+          className={workspace === 'planning' ? 'workspace-tab active' : 'workspace-tab'}
+          onClick={() => handleSelectWorkspace('planning')}
+        >
+          <strong>1. Urban Planning</strong>
+          <small>Zoning &middot; Skyline &middot; Proposed Towers</small>
+        </button>
+        <button
+          type="button"
+          className={workspace === 'mobility' ? 'workspace-tab active' : 'workspace-tab'}
+          onClick={() => handleSelectWorkspace('mobility')}
+        >
+          <strong>2. Mobility &amp; Transit</strong>
+          <small>Live TTC &middot; Road Closures &middot; Detours</small>
+        </button>
+        <button
+          type="button"
+          className={workspace === 'climate' ? 'workspace-tab active' : 'workspace-tab'}
+          onClick={() => handleSelectWorkspace('climate')}
+        >
+          <strong>3. Climate &amp; Energy</strong>
+          <small>Ontario EWRB &middot; GHG &middot; 2023 LiDAR</small>
+        </button>
+        <button
+          type="button"
+          className={workspace === 'utilities' ? 'workspace-tab active' : 'workspace-tab'}
+          onClick={() => handleSelectWorkspace('utilities')}
+        >
+          <strong>4. Utilities &amp; Subsurface</strong>
+          <small>Pipelines &middot; Safety Audits &middot; Outage Sim</small>
+        </button>
+      </nav>
+
       {error && (
         <div className="error-banner" role="alert">
           <strong>Engine Alert:</strong> {error}
@@ -908,117 +978,58 @@ export function WorldApp() {
       )}
 
       <div className="world-main-grid">
-        {/* LEFT CONTROL RAIL */}
+        {/* LEFT CONTROL RAIL — WORKSPACE SPECIFIC */}
         <aside className="panel-rail left-rail">
-          <div className="sidebar-tabs" role="tablist" aria-label="Workspace modes">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'audit'}
-              className={activeTab === 'audit' ? 'sidebar-tab active' : 'sidebar-tab'}
-              onClick={() => setActiveTab('audit')}
-            >
-              Safety Audit
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'outage'}
-              className={activeTab === 'outage' ? 'sidebar-tab active' : 'sidebar-tab'}
-              onClick={() => setActiveTab('outage')}
-            >
-              Outage Sim
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'tower'}
-              className={activeTab === 'tower' ? 'sidebar-tab active' : 'sidebar-tab'}
-              onClick={() => setActiveTab('tower')}
-            >
-              New Tower
-            </button>
-          </div>
-
-          {activeTab === 'audit' && (
+          {workspace === 'planning' && (
             <>
               <section className="panel-section">
+                <div className="section-header">
+                  <h2>Urban Planning &amp; Zoning</h2>
+                  <span className="pill-tag">City of Toronto</span>
+                </div>
                 <p className="tab-intro">
-                  Inspect which buildings sit inside a buried gas pipeline&rsquo;s danger zone and how 2018&ndash;2025
-                  high-rise growth changed safety rules.
+                  Explore Toronto&rsquo;s 3D skyline, official Zoning By-law 569-2013 height caps, development
+                  applications, and 2018&ndash;2025 urban growth.
                 </p>
 
-                <div className="section-header">
-                  <h2>Pipeline Dataset</h2>
-                  <button type="button" className="mini-btn" onClick={() => setByonModalOpen(true)}>
-                    + Upload Your Pipes
+                <div className="civic-chip-grid">
+                  <button
+                    type="button"
+                    className={showZoning ? 'sim-btn sim-btn-cyan active' : 'sim-btn'}
+                    onClick={() => setShowZoning((v) => !v)}
+                  >
+                    <span>
+                      <b>{showZoning ? 'Hide' : 'Show'} Zoning &amp; Height Caps</b>
+                    </span>
+                    <small>By-law 569-2013 zones &amp; maximum building heights</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={showPlanningApps ? 'sim-btn sim-btn-cyan active' : 'sim-btn'}
+                    onClick={() => setShowPlanningApps((v) => !v)}
+                  >
+                    <span>
+                      <b>{showPlanningApps ? 'Hide' : 'Show'} Development Applications</b>
+                    </span>
+                    <small>Active &amp; archived City AIC rezoning &amp; site plans</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={showPermits ? 'sim-btn sim-btn-cyan active' : 'sim-btn'}
+                    onClick={() => setShowPermits((v) => !v)}
+                  >
+                    <span>
+                      <b>{showPermits ? 'Hide' : 'Show'} Building Permits</b>
+                    </span>
+                    <small>Administrative construction permit records nearby</small>
                   </button>
                 </div>
-
-                <select
-                  aria-label="Active pipeline dataset"
-                  className="world-select"
-                  value={tenantId}
-                  onChange={(e) => setTenantId(e.target.value)}
-                >
-                  {tenants.map((t) => (
-                    <option key={t.tenant_id} value={t.tenant_id}>
-                      {t.tenant_id === 'public_demo' ? 'Toronto Pilot Demo' : t.tenant_id} ({t.segment_count} pipes)
-                    </option>
-                  ))}
-                </select>
-
-                <div className="section-header">
-                  <h2>Selected Pipeline</h2>
-                  <span className="pill-tag">Safety Zone</span>
-                </div>
-
-                <select
-                  aria-label="Active pipeline segment"
-                  className="world-select"
-                  value={selectedSegmentId}
-                  onChange={(e) => setSelectedSegmentId(e.target.value)}
-                >
-                  {pipelines?.features.map((f) => (
-                    <option key={f.properties.segment_id} value={f.properties.segment_id}>
-                      {f.properties.segment_id} ({f.properties.nominal_diameter_mm}mm &middot; {f.properties.maop_kpa} kPa)
-                    </option>
-                  ))}
-                </select>
-
-                {audit && (
-                  <>
-                    {audit.class_upgrade_review_triggered && (
-                      <div className="upgrade-alert">
-                        <strong>SAFETY UPGRADE REVIEW NEEDED</strong>
-                        <span>
-                          High-rise growth pushed this corridor from Class {audit.reported_class_location} &rarr;{' '}
-                          <b>Class {audit.recommended_class_location}</b> ({audit.four_plus_storey_proxy_in_200m}{' '}
-                          high-rises &ge;12m)
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="kpi-grid">
-                      <div className="kpi-box">
-                        <span className="kpi-label">Danger Zone Radius</span>
-                        <strong className="kpi-value text-danger">{audit.pir_m.toFixed(1)} m</strong>
-                        <span className="kpi-sub">{audit.buildings_in_pir} buildings inside</span>
-                      </div>
-                      <div className="kpi-box">
-                        <span className="kpi-label">200m Safety Zone</span>
-                        <strong className="kpi-value text-amber">{audit.buildings_in_200m_corridor}</strong>
-                        <span className="kpi-sub">{audit.four_plus_storey_proxy_in_200m} high-rises (&ge;4 floors)</span>
-                      </div>
-                    </div>
-                  </>
-                )}
               </section>
 
               <section className={rewindDiff ? 'panel-section diff-highlight-panel' : 'panel-section'}>
                 <div className="section-header">
                   <h2>Skyline Growth (2018 vs. 2025)</h2>
-                  <span className="pill-tag text-emerald">Time Compare</span>
+                  <span className="pill-tag text-emerald">4D Compare</span>
                 </div>
 
                 <div className="segmented-group full-width-seg" role="group" aria-label="Skyline comparison">
@@ -1041,7 +1052,7 @@ export function WorldApp() {
                     className={timelineMode === 'diff' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
                     onClick={() => setTimelineMode('diff')}
                   >
-                    Show New Growth
+                    Show Growth
                   </button>
                 </div>
 
@@ -1050,7 +1061,7 @@ export function WorldApp() {
                     <div className="kpi-box">
                       <span className="kpi-label">New Buildings</span>
                       <strong className="kpi-value text-emerald">+{rewindDiff.corridor_added_buildings}</strong>
-                      <span className="kpi-sub">Added inside 200m</span>
+                      <span className="kpi-sub">Added since 2018</span>
                     </div>
                     <div className="kpi-box">
                       <span className="kpi-label">Tall Redevelopments</span>
@@ -1059,22 +1070,143 @@ export function WorldApp() {
                       </strong>
                       <span className="kpi-sub">Height up &ge; 6 m</span>
                     </div>
-                    <div className="kpi-box">
-                      <span className="kpi-label">New High-Rises</span>
-                      <strong className="kpi-value text-amber">
-                        {rewindDiff.net_four_plus_200m_delta >= 0
-                          ? `+${rewindDiff.net_four_plus_200m_delta}`
-                          : rewindDiff.net_four_plus_200m_delta}
-                      </strong>
-                      <span className="kpi-sub">
-                        {rewindDiff.from_metrics.four_plus_in_200m} &rarr; {rewindDiff.to_metrics.four_plus_in_200m}{' '}
-                        towers
-                      </span>
+                  </div>
+                )}
+              </section>
+
+              <section className="panel-section">
+                <div className="section-header">
+                  <h2>Proposed Tower Sandbox</h2>
+                  <span className="pill-tag badge-hypo">HYPOTHETICAL</span>
+                </div>
+                <p className="tab-intro">
+                  Click any lot on the map to test a proposed tower against official zoning height caps, LiDAR ground
+                  elevation, and existing building footprints.
+                </p>
+
+                <div className="form-row-2">
+                  <div>
+                    <label className="field-label">Lot Longitude</label>
+                    <input
+                      type="number"
+                      step="0.0002"
+                      className="world-input"
+                      value={propLon}
+                      onChange={(e) => setPropLon(Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Lot Latitude</label>
+                    <input
+                      type="number"
+                      step="0.0002"
+                      className="world-input"
+                      value={propLat}
+                      onChange={(e) => setPropLat(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-row-3">
+                  <div>
+                    <label className="field-label">Height (m)</label>
+                    <input
+                      type="number"
+                      min={6}
+                      max={300}
+                      className="world-input"
+                      value={propHeight}
+                      onChange={(e) => setPropHeight(Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Width (m)</label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={180}
+                      className="world-input"
+                      value={propWidth}
+                      onChange={(e) => setPropWidth(Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Depth (m)</label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={180}
+                      className="world-input"
+                      value={propDepth}
+                      onChange={(e) => setPropDepth(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+
+                <div className="stack-buttons">
+                  <button
+                    type="button"
+                    className={placementMode ? 'sim-btn sim-btn-cyan active' : 'sim-btn'}
+                    onClick={() => setPlacementMode((v) => !v)}
+                  >
+                    <span>{placementMode ? 'Click Any Lot on Map Now… (Cancel)' : 'Click Map to Choose Lot'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sim-btn sim-btn-violet"
+                    disabled={!!busyAction}
+                    onClick={() => void handleRunProposedMassing()}
+                  >
+                    <span>
+                      <b>Preview Proposed Tower</b> ({propHeight}m)
+                    </span>
+                  </button>
+                  {proposedMassing && (
+                    <button type="button" className="restore-btn" onClick={() => setProposedMassing(null)}>
+                      Clear Proposed Tower
+                    </button>
+                  )}
+                </div>
+
+                {proposedMassing && (
+                  <div className="hypo-result-card">
+                    <div className="hypo-card-title">
+                      HYPOTHETICAL &middot; {proposedMassing.height_m}m ({proposedMassing.footprint_area_m2} m&sup2;)
                     </div>
-                    <div className="kpi-box">
-                      <span className="kpi-label">Minor Edits Ignored</span>
-                      <strong className="kpi-value">{rewindDiff.corridor_ambiguous_edits_flagged}</strong>
-                      <span className="kpi-sub">Outline shifts excluded</span>
+                    <div className="ripple-metrics-row">
+                      {proposedMassing.zoning_code && (
+                        <div>
+                          <span>Zoning &amp; Height Cap</span>
+                          <strong className={proposedMassing.exceeds_zoning_height_cap ? 'text-danger' : 'text-emerald'}>
+                            {proposedMassing.zoning_code}
+                            {proposedMassing.zoning_height_cap_m !== null &&
+                            proposedMassing.zoning_height_cap_m !== undefined
+                              ? ` (Cap ${proposedMassing.zoning_height_cap_m.toFixed(0)}m${
+                                  proposedMassing.exceeds_zoning_height_cap
+                                    ? ` · +${proposedMassing.height_over_cap_m?.toFixed(1)}m over`
+                                    : ' · Compliant'
+                                })`
+                              : ''}
+                          </strong>
+                        </div>
+                      )}
+                      {proposedMassing.ground_elevation_cgvd2013_m !== null &&
+                        proposedMassing.ground_elevation_cgvd2013_m !== undefined && (
+                          <div>
+                            <span>2023 LiDAR Ground</span>
+                            <strong>{proposedMassing.ground_elevation_cgvd2013_m.toFixed(2)} m CGVD2013</strong>
+                          </div>
+                        )}
+                      <div>
+                        <span>Existing Footprints Replaced</span>
+                        <strong>{proposedMassing.replaced_existing_buildings} existing</strong>
+                      </div>
+                      <div>
+                        <span>Nearest Gas Pipe</span>
+                        <strong className={proposedMassing.encroaches_30m_critical_zone ? 'text-danger' : ''}>
+                          {proposedMassing.distance_to_pipeline_m.toFixed(1)} m
+                        </strong>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1082,66 +1214,61 @@ export function WorldApp() {
             </>
           )}
 
-          {activeTab === 'outage' && (
+          {workspace === 'mobility' && (
             <section className="panel-section">
+              <div className="section-header">
+                <h2>Mobility &amp; Transit</h2>
+                <span className="pill-tag text-emerald">GTFS + Road Ops</span>
+              </div>
               <p className="tab-intro">
-                Test what happens if crews close a street to dig up and repair a damaged pipe: see 30-minute traffic
-                jams, gas pressure drop, and how much gridlock is avoided by working at 2:30 AM.
+                Monitor live 24-hour scheduled TTC subways and buses, inspect active City of Toronto road closures, and
+                test how street closures ripple across the road network.
               </p>
-
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={includeRoadRestrictions}
-                  onChange={(e) => setIncludeRoadRestrictions(e.target.checked)}
-                />
-                <span>Factor in {roadRestrictions?.returned ?? 0} active Toronto road closures</span>
-              </label>
 
               <div className="stack-buttons">
                 <button
                   type="button"
-                  className={cascadeResult ? 'sim-btn sim-btn-cascade active' : 'sim-btn sim-btn-cascade'}
-                  disabled={!!busyAction}
-                  onClick={() => void handleRunCascade()}
+                  className={matrixMode ? 'sim-btn sim-btn-emerald active' : 'sim-btn sim-btn-emerald'}
+                  onClick={() => setMatrixMode((v) => !v)}
                 >
                   <span>
-                    <b>Run 30-Min Street &amp; Gas Outage Sim</b> &middot; {formatClock(simSeconds).slice(0, 5)}
+                    <b>{matrixMode ? 'Live 24h TTC Transit: ON' : 'Start Live 24h TTC Transit'}</b>
                   </span>
-                  <small>
-                    Traffic spillover + winter heating risk at {formatClock(simSeconds).slice(0, 5)} (
-                    {ambientTempC > 0 ? `+${ambientTempC}°C` : `${ambientTempC}°C`})
-                  </small>
+                  <small>Animate scheduled TTC trains, buses &amp; 24-hour rush-hour clock</small>
                 </button>
 
-                {pipelines?.anomalies.map((anom) => (
-                  <button
-                    key={anom.anomaly_id}
-                    type="button"
-                    className={
-                      activeAnomalyId === anom.anomaly_id
-                        ? 'sim-btn sim-btn-danger active'
-                        : anom.requires_integrity_dig
-                          ? 'sim-btn sim-btn-danger'
-                          : 'sim-btn'
-                    }
-                    disabled={!!busyAction}
-                    onClick={() => void handleRunIntegrityDig(anom.anomaly_id)}
-                  >
-                    <div className="sim-btn-top-row">
-                      <span>
-                        Test Street Dig: <b>{anom.anomaly_id}</b>
-                      </span>
-                      <span className={anom.requires_integrity_dig ? 'status-chip chip-danger' : 'status-chip'}>
-                        {anom.requires_integrity_dig ? 'Dig Needed' : 'Monitor Only'}
-                      </span>
-                    </div>
-                    <small>
-                      {formatAnomalySummary(anom.anomaly_type)} ({anom.depth_pct}% pipe depth)
-                    </small>
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  className={showRoadRestrictions ? 'sim-btn sim-btn-cascade active' : 'sim-btn'}
+                  onClick={() => setShowRoadRestrictions((v) => !v)}
+                >
+                  <span>
+                    <b>{showRoadRestrictions ? 'Hide' : 'Show'} Active Road Closures</b> (
+                    {roadRestrictions?.returned ?? 0})
+                  </span>
+                  <small>City of Toronto Road Restrictions v3 feed</small>
+                </button>
+              </div>
 
+              <div className="kpi-grid" style={{ marginTop: 10 }}>
+                <div className="kpi-box">
+                  <span className="kpi-label">Active TTC Vehicles</span>
+                  <strong className="kpi-value text-emerald">{matrixMode ? activeVehicles.length : 'Paused'}</strong>
+                  <span className="kpi-sub">Subway + Bus/LRT</span>
+                </div>
+                <div className="kpi-box">
+                  <span className="kpi-label">Active Closures</span>
+                  <strong className="kpi-value text-amber">{roadRestrictions?.returned ?? 0}</strong>
+                  <span className="kpi-sub">In pilot corridor</span>
+                </div>
+              </div>
+
+              <div className="profile-360-group">
+                <h3>Street Detour Simulator</h3>
+                <p className="tab-intro">
+                  Switch to <b>2D Map</b> (or click a road segment in Sun/Matrix view) to select any street and test
+                  closing it for construction or an event.
+                </p>
                 {selectedEntity?.kind === 'road' && (
                   <button
                     type="button"
@@ -1157,264 +1284,376 @@ export function WorldApp() {
                     </small>
                   </button>
                 )}
-
-                {(activeRipple || cascadeResult) && (
-                  <button type="button" className="restore-btn" onClick={handleRestoreBaseline}>
+                {activeRipple && (
+                  <button
+                    type="button"
+                    className="restore-btn"
+                    style={{ marginTop: 6, width: '100%' }}
+                    onClick={handleRestoreBaseline}
+                  >
                     Restore Normal Traffic
                   </button>
                 )}
+                {activeRipple && (
+                  <div className="ripple-result-card">
+                    <div className="ripple-card-title">
+                      STREET CLOSURE: {activeRipple.disabled_streets.join(', ')}
+                    </div>
+                    <div className="ripple-metrics-row">
+                      <div>
+                        <span>Avg / Max Detour</span>
+                        <strong>
+                          {activeRipple.mean_detour_m !== null ? `+${activeRipple.mean_detour_m.toFixed(0)}m` : '—'} /{' '}
+                          {activeRipple.max_detour_m !== null ? `+${activeRipple.max_detour_m.toFixed(0)}m` : '—'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Rerouted Trips</span>
+                        <strong>
+                          {activeRipple.affected_pairs} / {activeRipple.evaluated_pairs}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-
-              {cascadeResult && activeCascadeFrame && (
-                <div className="cascade-card">
-                  <div className="cascade-card-header">
-                    <strong>
-                      30-MIN OUTAGE WAVE &middot; t+{activeCascadeFrame.t_min}m ({cascadeResult.clock_label})
-                    </strong>
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      onClick={() => setCascadePlaying((p) => !p)}
-                    >
-                      {cascadePlaying ? 'Pause Wave' : 'Play Wave'}
-                    </button>
-                  </div>
-
-                  <input
-                    aria-label="Outage wave time step"
-                    className="matrix-time-scrubber"
-                    type="range"
-                    min={0}
-                    max={cascadeResult.steps.length - 1}
-                    value={cascadeStepIdx}
-                    onChange={(e) => {
-                      setCascadePlaying(false);
-                      setCascadeStepIdx(Number(e.target.value));
-                    }}
-                  />
-
-                  <div className="ripple-metrics-row">
-                    <div>
-                      <span>Pipe Pressure</span>
-                      <strong className="text-amber">{activeCascadeFrame.isolated_pipe_pressure_kpa.toFixed(0)} kPa</strong>
-                    </div>
-                    <div>
-                      <span>Peak Street Congestion</span>
-                      <strong className={activeCascadeFrame.max_vc_ratio >= 1.15 ? 'text-danger' : 'text-amber'}>
-                        {activeCascadeFrame.max_vc_ratio.toFixed(2)}x
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Jammed / Gridlocked Streets</span>
-                      <strong>
-                        {activeCascadeFrame.congested_edge_count} / {activeCascadeFrame.gridlock_edge_count} streets
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Buildings Needing Backup Heat</span>
-                      <strong className={cascadeResult.winter_heating_risk_level === 'CRITICAL' ? 'text-danger' : ''}>
-                        {cascadeResult.dependent_buildings_count} ({cascadeResult.winter_heating_risk_level})
-                      </strong>
-                    </div>
-                  </div>
-
-                  <div className="deferral-callout">
-                    2:30 AM Night Work Savings:{' '}
-                    <b>{cascadeResult.congestion_reduction_pct_if_deferred_to_night.toFixed(0)}% less traffic spillover</b>{' '}
-                    (overnight congested streets: {cascadeResult.offpeak_congested_edges})
-                  </div>
-                </div>
-              )}
-
-              {activeRipple && (
-                <div className="ripple-result-card">
-                  <div className="ripple-card-title">
-                    {digScenario
-                      ? `STREET DIG DETOURS: ${digScenario.anomaly_id}`
-                      : `STREET CLOSURE: ${activeRipple.disabled_streets.join(', ')}`}
-                  </div>
-                  <div className="ripple-metrics-row">
-                    <div>
-                      <span>Closed Street</span>
-                      <strong>{activeRipple.disabled_streets.join(', ')}</strong>
-                    </div>
-                    <div>
-                      <span>Avg / Max Detour</span>
-                      <strong>
-                        {activeRipple.mean_detour_m !== null ? `+${activeRipple.mean_detour_m.toFixed(0)}m` : '—'} /{' '}
-                        {activeRipple.max_detour_m !== null ? `+${activeRipple.max_detour_m.toFixed(0)}m` : '—'}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Rerouted Trips</span>
-                      <strong>
-                        {activeRipple.affected_pairs} / {activeRipple.evaluated_pairs}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Cut Off</span>
-                      <strong className={activeRipple.newly_unreachable_pairs > 0 ? 'text-danger' : ''}>
-                        {activeRipple.newly_unreachable_pairs}
-                      </strong>
-                    </div>
-                  </div>
-                </div>
-              )}
             </section>
           )}
 
-          {activeTab === 'tower' && (
+          {workspace === 'climate' && (
             <section className="panel-section">
+              <div className="section-header">
+                <h2>Climate, Energy &amp; Terrain</h2>
+                <span className="pill-tag text-emerald">EWRB + LiDAR</span>
+              </div>
               <p className="tab-intro">
-                Drop a proposed condo tower onto any lot to test if it sits too close to buried pipes or triggers
-                stricter safety rules.
+                Inspect Toronto municipal energy reporting facilities, benchmark building gas and carbon intensity
+                (Ontario EWRB 2024), and query 2023 bare-earth LiDAR elevation.
               </p>
 
-              <div className="section-header">
-                <h2>Proposed Building</h2>
-                <span className="pill-tag badge-hypo">HYPOTHETICAL</span>
-              </div>
+              <button
+                type="button"
+                className={showEnergyFacilities ? 'sim-btn sim-btn-emerald active' : 'sim-btn'}
+                style={{ width: '100%' }}
+                onClick={() => setShowEnergyFacilities((v) => !v)}
+              >
+                <span>
+                  <b>{showEnergyFacilities ? 'Hide' : 'Show'} Energy &amp; GHG Facilities</b> (
+                  {energyFacilities?.returned ?? 247})
+                </span>
+                <small>Municipal buildings reporting energy &amp; emissions</small>
+              </button>
 
-              <div className="form-row-2">
-                <div>
-                  <label className="field-label">Lot Longitude</label>
-                  <input
-                    type="number"
-                    step="0.0002"
-                    className="world-input"
-                    value={propLon}
-                    onChange={(e) => setPropLon(Number(e.target.value))}
-                  />
-                </div>
-                <div>
-                  <label className="field-label">Lot Latitude</label>
-                  <input
-                    type="number"
-                    step="0.0002"
-                    className="world-input"
-                    value={propLat}
-                    onChange={(e) => setPropLat(Number(e.target.value))}
-                  />
-                </div>
-              </div>
-
-              <div className="form-row-3">
-                <div>
-                  <label className="field-label">Height (m)</label>
-                  <input
-                    type="number"
-                    min={6}
-                    max={300}
-                    className="world-input"
-                    value={propHeight}
-                    onChange={(e) => setPropHeight(Number(e.target.value))}
-                  />
-                </div>
-                <div>
-                  <label className="field-label">Width (m)</label>
-                  <input
-                    type="number"
-                    min={10}
-                    max={180}
-                    className="world-input"
-                    value={propWidth}
-                    onChange={(e) => setPropWidth(Number(e.target.value))}
-                  />
-                </div>
-                <div>
-                  <label className="field-label">Depth (m)</label>
-                  <input
-                    type="number"
-                    min={10}
-                    max={180}
-                    className="world-input"
-                    value={propDepth}
-                    onChange={(e) => setPropDepth(Number(e.target.value))}
-                  />
-                </div>
-              </div>
-
-              <div className="stack-buttons">
-                <button
-                  type="button"
-                  className={placementMode ? 'sim-btn sim-btn-cyan active' : 'sim-btn'}
-                  onClick={() => setPlacementMode((v) => !v)}
-                >
-                  <span>{placementMode ? 'Click Any Lot on Map Now… (Cancel)' : 'Click Map to Choose Lot'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="sim-btn sim-btn-violet"
-                  disabled={!!busyAction}
-                  onClick={() => void handleRunProposedMassing()}
-                >
-                  <span>
-                    <b>Preview Proposed Tower</b> ({propHeight}m)
-                  </span>
-                </button>
-                {proposedMassing && (
-                  <button type="button" className="restore-btn" onClick={() => setProposedMassing(null)}>
-                    Clear Proposed Tower
-                  </button>
-                )}
-              </div>
-
-              {proposedMassing && (
-                <div className="hypo-result-card">
-                  <div className="hypo-card-title">
-                    HYPOTHETICAL &middot; {proposedMassing.height_m}m ({proposedMassing.footprint_area_m2} m&sup2;)
-                  </div>
-                  <div className="ripple-metrics-row">
-                    <div>
-                      <span>Distance to Pipe</span>
-                      <strong className={proposedMassing.encroaches_30m_critical_zone ? 'text-danger' : ''}>
-                        {proposedMassing.distance_to_pipeline_m.toFixed(1)} m
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Inside Danger Zone / &lt;30m</span>
-                      <strong>
-                        {proposedMassing.inside_pir ? 'IN DANGER ZONE' : 'Outside'} /{' '}
-                        {proposedMassing.encroaches_30m_critical_zone ? 'ALERT <30m' : 'Clear'}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Existing Buildings Replaced</span>
-                      <strong>{proposedMassing.replaced_existing_buildings} existing</strong>
-                    </div>
-                    <div>
-                      <span>Nearby High-Rises (200m)</span>
-                      <strong>
-                        {proposedMassing.baseline_four_plus_200m} &rarr; {proposedMassing.scenario_four_plus_200m}
-                      </strong>
-                    </div>
-                    {proposedMassing.zoning_code && (
-                      <div>
-                        <span>Zoning &amp; Height Cap</span>
-                        <strong className={proposedMassing.exceeds_zoning_height_cap ? 'text-danger' : 'text-emerald'}>
-                          {proposedMassing.zoning_code}
-                          {proposedMassing.zoning_height_cap_m !== null &&
-                          proposedMassing.zoning_height_cap_m !== undefined
-                            ? ` (Cap ${proposedMassing.zoning_height_cap_m.toFixed(0)}m${
-                                proposedMassing.exceeds_zoning_height_cap
-                                  ? ` · +${proposedMassing.height_over_cap_m?.toFixed(1)}m over`
-                                  : ' · Compliant'
-                              })`
-                            : ''}
-                        </strong>
-                      </div>
-                    )}
-                    {proposedMassing.ground_elevation_cgvd2013_m !== null &&
-                      proposedMassing.ground_elevation_cgvd2013_m !== undefined && (
-                        <div>
-                          <span>2023 LiDAR Ground</span>
-                          <strong>{proposedMassing.ground_elevation_cgvd2013_m.toFixed(2)} m CGVD2013</strong>
-                        </div>
-                      )}
-                  </div>
+              {energyFacilities && energyFacilities.cohorts.length > 0 && (
+                <div className="ewrb-table-wrap">
+                  <table className="ewrb-table">
+                    <thead>
+                      <tr>
+                        <th>Property Type</th>
+                        <th>Gas (GJ/m&sup2;)</th>
+                        <th>GHG (kg/m&sup2;)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {energyFacilities.cohorts
+                        .filter((c) => c.median_gas_intensity !== null || c.median_ghg_intensity !== null)
+                        .slice(0, 9)
+                        .map((c) => (
+                          <tr key={c.cohort_id}>
+                            <td title={`${c.reporting_records} reporting properties`}>{c.property_type}</td>
+                            <td>{c.median_gas_intensity !== null ? c.median_gas_intensity.toFixed(2) : '—'}</td>
+                            <td>{c.median_ghg_intensity !== null ? c.median_ghg_intensity.toFixed(1) : '—'}</td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
+
+              <p className="energy-note-small">
+                2024 Ontario EWRB reported medians for Toronto cohorts (50,000+ sq ft). Click any 3D building to view its
+                matched EWRB cohort benchmark and exact <b>2023 LiDAR TIN elevation</b> (<code>CGVD2013</code> m).
+              </p>
             </section>
+          )}
+
+          {workspace === 'utilities' && (
+            <>
+              <div className="sidebar-tabs" role="tablist" aria-label="Utilities tools">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={utilitiesSubTab === 'audit'}
+                  className={utilitiesSubTab === 'audit' ? 'sidebar-tab active' : 'sidebar-tab'}
+                  onClick={() => setUtilitiesSubTab('audit')}
+                >
+                  Safety Audit
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={utilitiesSubTab === 'outage'}
+                  className={utilitiesSubTab === 'outage' ? 'sidebar-tab active' : 'sidebar-tab'}
+                  onClick={() => setUtilitiesSubTab('outage')}
+                >
+                  Outage Sim
+                </button>
+              </div>
+
+              {utilitiesSubTab === 'audit' && (
+                <section className="panel-section">
+                  <p className="tab-intro">
+                    Inspect which buildings sit inside a buried gas pipeline&rsquo;s danger zone and how 2018&ndash;2025
+                    high-rise growth changed safety rules.
+                  </p>
+
+                  <div className="section-header">
+                    <h2>Pipeline Dataset</h2>
+                    <button type="button" className="mini-btn" onClick={() => setByonModalOpen(true)}>
+                      + Upload Your Pipes
+                    </button>
+                  </div>
+
+                  <select
+                    aria-label="Active pipeline dataset"
+                    className="world-select"
+                    value={tenantId}
+                    onChange={(e) => setTenantId(e.target.value)}
+                  >
+                    {tenants.map((t) => (
+                      <option key={t.tenant_id} value={t.tenant_id}>
+                        {t.tenant_id === 'public_demo' ? 'Toronto Pilot Demo' : t.tenant_id} ({t.segment_count} pipes)
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="section-header">
+                    <h2>Selected Pipeline</h2>
+                    <span className="pill-tag">Safety Zone</span>
+                  </div>
+
+                  <select
+                    aria-label="Active pipeline segment"
+                    className="world-select"
+                    value={selectedSegmentId}
+                    onChange={(e) => setSelectedSegmentId(e.target.value)}
+                  >
+                    {pipelines?.features.map((f) => (
+                      <option key={f.properties.segment_id} value={f.properties.segment_id}>
+                        {f.properties.segment_id} ({f.properties.nominal_diameter_mm}mm &middot; {f.properties.maop_kpa}{' '}
+                        kPa)
+                      </option>
+                    ))}
+                  </select>
+
+                  {audit && (
+                    <>
+                      {audit.class_upgrade_review_triggered && (
+                        <div className="upgrade-alert">
+                          <strong>SAFETY UPGRADE REVIEW NEEDED</strong>
+                          <span>
+                            High-rise growth pushed this corridor from Class {audit.reported_class_location} &rarr;{' '}
+                            <b>Class {audit.recommended_class_location}</b> ({audit.four_plus_storey_proxy_in_200m}{' '}
+                            high-rises &ge;12m)
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="kpi-grid">
+                        <div className="kpi-box">
+                          <span className="kpi-label">Danger Zone Radius</span>
+                          <strong className="kpi-value text-danger">{audit.pir_m.toFixed(1)} m</strong>
+                          <span className="kpi-sub">{audit.buildings_in_pir} buildings inside</span>
+                        </div>
+                        <div className="kpi-box">
+                          <span className="kpi-label">200m Safety Zone</span>
+                          <strong className="kpi-value text-amber">{audit.buildings_in_200m_corridor}</strong>
+                          <span className="kpi-sub">
+                            {audit.four_plus_storey_proxy_in_200m} high-rises (&ge;4 floors)
+                          </span>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </section>
+              )}
+
+              {utilitiesSubTab === 'outage' && (
+                <section className="panel-section">
+                  <p className="tab-intro">
+                    Test what happens if crews close a street to dig up and repair a damaged pipe: see 30-minute
+                    traffic jams, gas pressure drop, and how much gridlock is avoided by working at 2:30 AM.
+                  </p>
+
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={includeRoadRestrictions}
+                      onChange={(e) => setIncludeRoadRestrictions(e.target.checked)}
+                    />
+                    <span>Factor in {roadRestrictions?.returned ?? 0} active Toronto road closures</span>
+                  </label>
+
+                  <div className="stack-buttons">
+                    <button
+                      type="button"
+                      className={cascadeResult ? 'sim-btn sim-btn-cascade active' : 'sim-btn sim-btn-cascade'}
+                      disabled={!!busyAction}
+                      onClick={() => void handleRunCascade()}
+                    >
+                      <span>
+                        <b>Run 30-Min Street &amp; Gas Outage Sim</b> &middot; {formatClock(simSeconds).slice(0, 5)}
+                      </span>
+                      <small>
+                        Traffic spillover + winter heating risk at {formatClock(simSeconds).slice(0, 5)} (
+                        {ambientTempC > 0 ? `+${ambientTempC}°C` : `${ambientTempC}°C`})
+                      </small>
+                    </button>
+
+                    {pipelines?.anomalies.map((anom) => (
+                      <button
+                        key={anom.anomaly_id}
+                        type="button"
+                        className={
+                          activeAnomalyId === anom.anomaly_id
+                            ? 'sim-btn sim-btn-danger active'
+                            : anom.requires_integrity_dig
+                              ? 'sim-btn sim-btn-danger'
+                              : 'sim-btn'
+                        }
+                        disabled={!!busyAction}
+                        onClick={() => void handleRunIntegrityDig(anom.anomaly_id)}
+                      >
+                        <div className="sim-btn-top-row">
+                          <span>
+                            Test Street Dig: <b>{anom.anomaly_id}</b>
+                          </span>
+                          <span className={anom.requires_integrity_dig ? 'status-chip chip-danger' : 'status-chip'}>
+                            {anom.requires_integrity_dig ? 'Dig Needed' : 'Monitor Only'}
+                          </span>
+                        </div>
+                        <small>
+                          {formatAnomalySummary(anom.anomaly_type)} ({anom.depth_pct}% pipe depth)
+                        </small>
+                      </button>
+                    ))}
+
+                    {(activeRipple || cascadeResult) && (
+                      <button type="button" className="restore-btn" onClick={handleRestoreBaseline}>
+                        Restore Normal Traffic
+                      </button>
+                    )}
+                  </div>
+
+                  {cascadeResult && activeCascadeFrame && (
+                    <div className="cascade-card">
+                      <div className="cascade-card-header">
+                        <strong>
+                          30-MIN OUTAGE WAVE &middot; t+{activeCascadeFrame.t_min}m ({cascadeResult.clock_label})
+                        </strong>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() => setCascadePlaying((p) => !p)}
+                        >
+                          {cascadePlaying ? 'Pause Wave' : 'Play Wave'}
+                        </button>
+                      </div>
+
+                      <input
+                        aria-label="Outage wave time step"
+                        className="matrix-time-scrubber"
+                        type="range"
+                        min={0}
+                        max={cascadeResult.steps.length - 1}
+                        value={cascadeStepIdx}
+                        onChange={(e) => {
+                          setCascadePlaying(false);
+                          setCascadeStepIdx(Number(e.target.value));
+                        }}
+                      />
+
+                      <div className="ripple-metrics-row">
+                        <div>
+                          <span>Pipe Pressure</span>
+                          <strong className="text-amber">
+                            {activeCascadeFrame.isolated_pipe_pressure_kpa.toFixed(0)} kPa
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Peak Street Congestion</span>
+                          <strong className={activeCascadeFrame.max_vc_ratio >= 1.15 ? 'text-danger' : 'text-amber'}>
+                            {activeCascadeFrame.max_vc_ratio.toFixed(2)}x
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Jammed / Gridlocked Streets</span>
+                          <strong>
+                            {activeCascadeFrame.congested_edge_count} / {activeCascadeFrame.gridlock_edge_count}{' '}
+                            streets
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Buildings Needing Backup Heat</span>
+                          <strong className={cascadeResult.winter_heating_risk_level === 'CRITICAL' ? 'text-danger' : ''}>
+                            {cascadeResult.dependent_buildings_count} ({cascadeResult.winter_heating_risk_level})
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="deferral-callout">
+                        2:30 AM Night Work Savings:{' '}
+                        <b>
+                          {cascadeResult.congestion_reduction_pct_if_deferred_to_night.toFixed(0)}% less traffic
+                          spillover
+                        </b>{' '}
+                        (overnight congested streets: {cascadeResult.offpeak_congested_edges})
+                      </div>
+                    </div>
+                  )}
+
+                  {activeRipple && (
+                    <div className="ripple-result-card">
+                      <div className="ripple-card-title">
+                        {digScenario
+                          ? `STREET DIG DETOURS: ${digScenario.anomaly_id}`
+                          : `STREET CLOSURE: ${activeRipple.disabled_streets.join(', ')}`}
+                      </div>
+                      <div className="ripple-metrics-row">
+                        <div>
+                          <span>Closed Street</span>
+                          <strong>{activeRipple.disabled_streets.join(', ')}</strong>
+                        </div>
+                        <div>
+                          <span>Avg / Max Detour</span>
+                          <strong>
+                            {activeRipple.mean_detour_m !== null
+                              ? `+${activeRipple.mean_detour_m.toFixed(0)}m`
+                              : '—'}{' '}
+                            /{' '}
+                            {activeRipple.max_detour_m !== null
+                              ? `+${activeRipple.max_detour_m.toFixed(0)}m`
+                              : '—'}
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Rerouted Trips</span>
+                          <strong>
+                            {activeRipple.affected_pairs} / {activeRipple.evaluated_pairs}
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Cut Off</span>
+                          <strong className={activeRipple.newly_unreachable_pairs > 0 ? 'text-danger' : ''}>
+                            {activeRipple.newly_unreachable_pairs}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+            </>
           )}
         </aside>
 
@@ -1448,6 +1687,7 @@ export function WorldApp() {
                 showZoning={showZoning}
                 showPlanningApps={showPlanningApps}
                 showEnergyFacilities={showEnergyFacilities}
+                showSubsurface={showSubsurface}
                 flyToTarget={flyToTarget}
                 selectedEntity={selectedEntity}
                 renderMode={renderMode}
@@ -1484,6 +1724,7 @@ export function WorldApp() {
                 showZoning={showZoning}
                 showPlanningApps={showPlanningApps}
                 showEnergyFacilities={showEnergyFacilities}
+                showSubsurface={showSubsurface}
                 flyToTarget={flyToTarget}
                 onSelectEntity={handleSelectEntity}
                 onPickCoordinate={handlePickCoordinate}
@@ -1606,19 +1847,19 @@ export function WorldApp() {
 
             {!selectedEntity ? (
               <div className="starter-guide-card">
-                <strong>How to Use This Map</strong>
+                <strong>How to Explore ASTER Civic Twin</strong>
                 <ol className="starter-steps">
                   <li>
-                    <b>Click any 3D building, cyan pipe, or red pin</b> to inspect verified City of Toronto height and
-                    safety stats here.
+                    <b>Search citywide:</b> Type any of 525,000+ Toronto addresses, projects, or facilities in the top
+                    search bar.
                   </li>
                   <li>
-                    <b>Move around in 3D:</b> Drag to pan &middot; <code>Ctrl</code> + drag (or right-drag) to tilt
-                    &middot; Scroll to zoom.
+                    <b>Click any 3D building</b> for its 360&deg; Civic Profile (height, 2023 LiDAR elevation, zoning
+                    cap, nearby planning apps &amp; EWRB energy benchmarks).
                   </li>
                   <li>
-                    <b>Run simulations:</b> Use the left tabs to compare 2018&ndash;2025 growth, test a street dig
-                    outage, or drop a new condo tower.
+                    <b>Switch workspaces above</b> to move seamlessly between <b>Urban Planning</b>,{' '}
+                    <b>Mobility &amp; Transit</b>, <b>Climate &amp; Energy</b>, and <b>Utilities &amp; Subsurface</b>.
                   </li>
                 </ol>
               </div>

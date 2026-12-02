@@ -68,6 +68,7 @@ interface WorldScene3DProps {
   showZoning: boolean;
   showPlanningApps: boolean;
   showEnergyFacilities: boolean;
+  showSubsurface: boolean;
   flyToTarget: FlyToTarget | null;
   selectedEntity: SelectedEntity | null;
   renderMode: RenderMode3D;
@@ -123,6 +124,7 @@ export function WorldScene3D({
   showZoning,
   showPlanningApps,
   showEnergyFacilities,
+  showSubsurface,
   flyToTarget,
   selectedEntity,
   renderMode,
@@ -566,12 +568,12 @@ export function WorldScene3D({
           color = C.Color.fromCssColorString('#22d3ee').withAlpha(0.96);
         } else if (changedIds.has(p.feature_id)) {
           color = C.Color.fromCssColorString('#10b981').withAlpha(subsurfaceXray ? 0.78 : 0.94);
-        } else if (p.in_pir) {
+        } else if (showSubsurface && p.in_pir) {
           color = C.Color.fromCssColorString('#ef4444').withAlpha(subsurfaceXray ? 0.68 : 0.92);
         } else if (dependentSet.has(p.feature_id)) {
           color = C.Color.fromCssColorString('#d946ef').withAlpha(subsurfaceXray ? 0.72 : 0.92);
         } else if (!isArchitectural && matrixMode) {
-          if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
+          if (showSubsurface && p.in_200m_corridor && p.estimated_four_plus_storeys) {
             color = C.Color.fromCssColorString(matrixNonPirHex).withAlpha(0.82 * (subsurfaceXray ? 0.45 : 1.0));
           } else if (p.estimated_four_plus_storeys) {
             color = C.Color.fromCssColorString('#064e3b').withAlpha(0.64 * (subsurfaceXray ? 0.45 : 1.0));
@@ -579,18 +581,18 @@ export function WorldScene3D({
             color = C.Color.fromCssColorString('#0f172a').withAlpha(0.45 * (subsurfaceXray ? 0.45 : 1.0));
           }
         } else if (isArchitectural) {
-          if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
+          if (showSubsurface && p.in_200m_corridor && p.estimated_four_plus_storeys) {
             color = C.Color.fromCssColorString('#f59e0b').withAlpha(0.92 * alphaScale);
-          } else if (p.in_200m_corridor) {
+          } else if (showSubsurface && p.in_200m_corridor) {
             color = C.Color.fromCssColorString('#60a5fa').withAlpha(0.86 * alphaScale);
           } else if (p.estimated_four_plus_storeys) {
             color = C.Color.fromCssColorString('#cbd5e1').withAlpha(0.95 * alphaScale);
           } else {
             color = C.Color.fromCssColorString('#94a3b8').withAlpha(0.9 * alphaScale);
           }
-        } else if (p.in_200m_corridor && p.estimated_four_plus_storeys) {
+        } else if (showSubsurface && p.in_200m_corridor && p.estimated_four_plus_storeys) {
           color = C.Color.fromCssColorString('#f59e0b').withAlpha(0.84 * alphaScale);
-        } else if (p.in_200m_corridor) {
+        } else if (showSubsurface && p.in_200m_corridor) {
           color = C.Color.fromCssColorString('#38bdf8').withAlpha(0.62 * alphaScale);
         } else if (p.estimated_four_plus_storeys) {
           color = C.Color.fromCssColorString('#64748b').withAlpha(0.55 * alphaScale);
@@ -651,6 +653,7 @@ export function WorldScene3D({
     selectedEntity,
     isPhotorealActive,
     renderMode,
+    showSubsurface,
   ]);
 
   // High-frequency 60 FPS update of live TTC GTFS vehicles & subsurface gas flow pulses
@@ -680,22 +683,24 @@ export function WorldScene3D({
         });
       }
 
-      const flowActiveColor = C.Color.fromCssColorString('#34d399');
-      const flowHaltedColor = C.Color.fromCssColorString('#ef4444');
-      const pipeZ = baseZ + (subsurfaceXray ? 8.0 : 4.5);
-      for (const p of flowPulses) {
-        ptsCol.add({
-          position: C.Cartesian3.fromDegrees(p.lon, p.lat, pipeZ),
-          pixelSize: 7,
-          color: p.halted ? flowHaltedColor : flowActiveColor,
-          outlineColor: outlineDark,
-          outlineWidth: 1,
-          disableDepthTestDistance: depthTestDist,
-        });
+      if (showSubsurface) {
+        const flowActiveColor = C.Color.fromCssColorString('#34d399');
+        const flowHaltedColor = C.Color.fromCssColorString('#ef4444');
+        const pipeZ = baseZ + (subsurfaceXray ? 8.0 : 4.5);
+        for (const p of flowPulses) {
+          ptsCol.add({
+            position: C.Cartesian3.fromDegrees(p.lon, p.lat, pipeZ),
+            pixelSize: 7,
+            color: p.halted ? flowHaltedColor : flowActiveColor,
+            outlineColor: outlineDark,
+            outlineWidth: 1,
+            disableDepthTestDistance: depthTestDist,
+          });
+        }
       }
     }
     viewer.scene.requestRender();
-  }, [ready, matrixMode, activeVehicles, flowPulses, subsurfaceXray, isPhotorealActive]);
+  }, [ready, matrixMode, activeVehicles, flowPulses, subsurfaceXray, isPhotorealActive, showSubsurface]);
 
   // Render roads, PIR/corridor buffers, AR highlights, pipelines, valves, anomalies, permits, and HYPOTHETICAL 3D tower
   useEffect(() => {
@@ -714,8 +719,10 @@ export function WorldScene3D({
       const depthTestDist = isPhotorealActive ? Number.POSITIVE_INFINITY : undefined;
       const isArchitectural = renderMode === 'architectural' || renderMode === 'photoreal';
 
-      // 1. Metric 200m Corridor & PIR Buffer Zones
-      const activeSeg = pipelines?.features.find((f) => f.properties.segment_id === selectedSegmentId);
+      // 1. Metric 200m Corridor & PIR Buffer Zones (Subsurface / Utilities workspace only)
+      const activeSeg = showSubsurface
+        ? pipelines?.features.find((f) => f.properties.segment_id === selectedSegmentId)
+        : undefined;
       if (activeSeg) {
         for (const ring of extractRings(activeSeg.zones.corridor_200m_4326)) {
           const flat2d = ring.flatMap((pt) => [pt[0], pt[1]]);
@@ -796,7 +803,7 @@ export function WorldScene3D({
             tint = C.Color.fromCssColorString('#22d3ee').withAlpha(0.45);
           } else if (changedIds.has(p.feature_id)) {
             tint = C.Color.fromCssColorString('#10b981').withAlpha(0.36);
-          } else if (p.in_pir) {
+          } else if (showSubsurface && p.in_pir) {
             tint = C.Color.fromCssColorString('#ef4444').withAlpha(0.36);
           } else if (dependentSet.has(p.feature_id)) {
             tint = C.Color.fromCssColorString('#d946ef').withAlpha(0.36);
@@ -861,8 +868,8 @@ export function WorldScene3D({
         }
       }
 
-      // 3. Subsurface Pipeline Segments, Valves & Anomalies
-      if (pipelines) {
+      // 3. Subsurface Pipeline Segments, Valves & Anomalies (Utilities workspace or layer toggle)
+      if (showSubsurface && pipelines) {
         const pipeZ = baseZ + (subsurfaceXray ? 7.5 : 3.5);
         for (const seg of pipelines.features) {
           const sid = seg.properties.segment_id;
@@ -1209,6 +1216,7 @@ export function WorldScene3D({
     selectedEntity,
     isPhotorealActive,
     renderMode,
+    showSubsurface,
   ]);
 
   // Smooth camera flight when user selects a search hit from the Omnibox
@@ -1376,16 +1384,13 @@ export function WorldScene3D({
           </div>
           <ul className="map-guide-list">
             <li>
-              <b>Cyan line underground:</b> Active buried high-pressure gas pipeline corridor.
+              <b>Search citywide:</b> Use the top search bar to jump to any of 525,000+ Toronto addresses, projects, or energy facilities.
             </li>
             <li>
-              <b>Red buildings &amp; shaded oval:</b> Structures inside the pipeline&rsquo;s rupture danger zone (PIR).
+              <b>360° Building Profile:</b> Click any 3D tower to inspect height, 2023 LiDAR elevation, zoning cap, nearby planning apps &amp; EWRB energy benchmarks.
             </li>
             <li>
-              <b>Orange dashed/outlined perimeter:</b> 200 m high-rise safety review zone (CSA Z662 Class 4).
-            </li>
-            <li>
-              <b>Click anything to inspect:</b> Click any 3D tower, cyan pipe, or red pin for verified height and safety stats.
+              <b>Switch Workspaces:</b> Explore <b>Urban Planning</b>, <b>Mobility &amp; Transit</b>, <b>Climate &amp; Energy</b>, or <b>Utilities &amp; Subsurface</b> in the top bar.
             </li>
             <li>
               <b>Navigate 3D:</b> Left-drag to move, <code>Ctrl</code> + drag (or right-drag) to tilt, scroll to zoom.
@@ -1409,11 +1414,16 @@ export function WorldScene3D({
         </div>
         {!legendCollapsed && (
           <div className="map-key-list">
-            <span><i className="swatch swatch-pipe" /> Buried Gas Pipeline</span>
-            <span><i className="swatch swatch-pir" /> Rupture Danger Zone &amp; Buildings</span>
-            <span><i className="swatch swatch-corridor" /> 200m High-Rise Safety Zone</span>
-            <span><i className="swatch swatch-anomaly" /> Pipe Defect / Repair Site</span>
-            <span><i className="swatch swatch-valve" /> Shut-Off Valve</span>
+            <span><i className="swatch swatch-selected" /> Selected Building</span>
+            {showSubsurface && (
+              <>
+                <span><i className="swatch swatch-pipe" /> Buried Gas Pipeline</span>
+                <span><i className="swatch swatch-pir" /> Rupture Danger Zone &amp; Buildings</span>
+                <span><i className="swatch swatch-corridor" /> 200m High-Rise Safety Zone</span>
+                <span><i className="swatch swatch-anomaly" /> Pipe Defect / Repair Site</span>
+                <span><i className="swatch swatch-valve" /> Shut-Off Valve</span>
+              </>
+            )}
             {rewindDiff && <span><i className="swatch swatch-added" /> Built Since 2018</span>}
             {proposedMassing && <span><i className="swatch swatch-hypo" /> Proposed Tower (Hypothetical)</span>}
             {showPermits && <span><i className="swatch swatch-permit" /> Active Construction Permits</span>}
@@ -1426,7 +1436,7 @@ export function WorldScene3D({
               <>
                 <span><i className="swatch swatch-subway" /> TTC Subway Trains</span>
                 <span><i className="swatch swatch-bus" /> TTC Buses &amp; LRT</span>
-                <span><i className="swatch swatch-flow" /> Pipeline Gas Flow</span>
+                {showSubsurface && <span><i className="swatch swatch-flow" /> Pipeline Gas Flow</span>}
               </>
             )}
           </div>
