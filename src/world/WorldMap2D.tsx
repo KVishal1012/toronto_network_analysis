@@ -12,6 +12,7 @@ import {
   type GeoJSONSource,
   type MapMouseEvent,
   type StyleSpecification,
+  type VectorTileSource,
 } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -68,6 +69,7 @@ interface WorldMap2DProps {
   showRoadRestrictions: boolean;
   showZoning: boolean;
   showPlanningApps: boolean;
+  appTileFilterQuery?: string;
   showEnergyFacilities: boolean;
   showSubsurface: boolean;
   flyToTarget: FlyToTarget | null;
@@ -139,6 +141,7 @@ export function WorldMap2D({
   showRoadRestrictions,
   showZoning,
   showPlanningApps,
+  appTileFilterQuery = '',
   showEnergyFacilities,
   showSubsurface,
   flyToTarget,
@@ -195,6 +198,34 @@ export function WorldMap2D({
     map.addControl(new NavigationControl({ showCompass: true }), 'bottom-right');
 
     map.on('load', () => {
+      const origin = window.location.origin;
+      const appQs = appTileFilterQuery ? `?${appTileFilterQuery}` : '';
+
+      map.addSource('zoning-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/zoning_areas/{z}/{x}/{y}.pbf`],
+        minzoom: 11,
+        maxzoom: 17,
+      });
+      map.addSource('buildings-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/buildings/{z}/{x}/{y}.pbf`],
+        minzoom: 13,
+        maxzoom: 18,
+      });
+      map.addSource('planning-apps-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/planning_applications/{z}/{x}/{y}.pbf${appQs}`],
+        minzoom: 10,
+        maxzoom: 17,
+      });
+      map.addSource('energy-fac-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/energy_facilities/{z}/{x}/{y}.pbf`],
+        minzoom: 9,
+        maxzoom: 17,
+      });
+
       map.addSource('zones-200m', { type: 'geojson', data: EMPTY_FC });
       map.addSource('zones-pir', { type: 'geojson', data: EMPTY_FC });
       map.addSource('zoning-src', { type: 'geojson', data: EMPTY_FC });
@@ -221,6 +252,36 @@ export function WorldMap2D({
       map.addSource('live-flow-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-transit-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('selected-site-src', { type: 'geojson', data: EMPTY_FC });
+
+      map.addLayer({
+        id: 'zoning-vt-fill',
+        type: 'fill',
+        source: 'zoning-vt',
+        'source-layer': 'zoning_areas',
+        layout: { visibility: 'none' },
+        paint: { 'fill-color': '#0284c7', 'fill-opacity': 0.1 },
+      });
+      map.addLayer({
+        id: 'zoning-vt-line',
+        type: 'line',
+        source: 'zoning-vt',
+        'source-layer': 'zoning_areas',
+        layout: { visibility: 'none' },
+        paint: { 'line-color': '#0369a1', 'line-width': 1.1, 'line-opacity': 0.65 },
+      });
+
+      map.addLayer({
+        id: 'buildings-vt-fill',
+        type: 'fill',
+        source: 'buildings-vt',
+        'source-layer': 'buildings',
+        layout: { visibility: 'visible' },
+        paint: {
+          'fill-color': ['case', ['boolean', ['get', 'four_plus'], false], '#94a3b8', '#cbd5e1'],
+          'fill-opacity': 0.72,
+          'fill-outline-color': '#64748b',
+        },
+      });
 
       map.addLayer({
         id: 'zoning-2d-fill',
@@ -506,6 +567,44 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'planning-apps-vt-pt',
+        type: 'circle',
+        source: 'planning-apps-vt',
+        'source-layer': 'planning_applications',
+        layout: { visibility: 'visible' },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 3.2, 14, 5.5],
+          'circle-color': [
+            'match',
+            ['get', 'status'],
+            ['Under Review', 'Application Received'],
+            '#2563eb',
+            ['OMB Appeal', 'Appeal Received'],
+            '#d97706',
+            ['Council Approved', 'NOAC Issued', 'OMB Approved', 'Final Approval Completed', 'Draft Plan Approved'],
+            '#059669',
+            '#64748b',
+          ],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.2,
+        },
+      });
+
+      map.addLayer({
+        id: 'energy-fac-vt-pt',
+        type: 'circle',
+        source: 'energy-fac-vt',
+        'source-layer': 'energy_facilities',
+        layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': 5.8,
+          'circle-color': '#059669',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.5,
+        },
+      });
+
+      map.addLayer({
         id: 'pipelines-2d',
         type: 'line',
         source: 'pipelines-src',
@@ -602,13 +701,16 @@ export function WorldMap2D({
       const interactiveLayers = [
         'anomalies-2d',
         'pipelines-2d',
+        'planning-apps-vt-pt',
         'planning-apps-2d',
+        'energy-fac-vt-pt',
         'energy-fac-2d',
         'restrictions-line-2d',
         'restrictions-pt-2d',
         'permits-2d',
         'roads-2d',
         'buildings-2d',
+        'buildings-vt-fill',
       ];
 
       map.on('click', (e: MapMouseEvent) => {
@@ -649,21 +751,54 @@ export function WorldMap2D({
           const sid = String(top.properties?.segment_id);
           const found = pCol?.features.find((f) => f.properties.segment_id === sid);
           if (found) select({ kind: 'pipeline', data: found.properties });
-        } else if (top.layer.id === 'planning-apps-2d') {
+        } else if (top.layer.id === 'planning-apps-vt-pt' || top.layer.id === 'planning-apps-2d') {
           const paid = String(top.properties?.application_id);
           const found = paCol?.features.find((f) => f.properties.application_id === paid);
           if (found) {
             select({ kind: 'planning_app', data: found.properties });
             const pt = found.geometry.coordinates;
             inspectCoord?.(pt[0], pt[1], null);
+          } else {
+            const pLon = Number(top.properties?.lon ?? lng);
+            const pLat = Number(top.properties?.lat ?? lat);
+            select({
+              kind: 'planning_app',
+              data: {
+                application_id: paid,
+                application_num: String(top.properties?.application_num ?? ''),
+                application_type: (top.properties?.application_type as string) || null,
+                status: (top.properties?.status as string) || null,
+                address: (top.properties?.address as string) || null,
+                ward_name: (top.properties?.ward_name as string) || null,
+                date_submitted: (top.properties?.date_submitted as string) || null,
+                description: null,
+                application_url: null,
+              },
+            });
+            inspectCoord?.(pLon, pLat, null);
           }
-        } else if (top.layer.id === 'energy-fac-2d') {
+        } else if (top.layer.id === 'energy-fac-vt-pt' || top.layer.id === 'energy-fac-2d') {
           const efid = String(top.properties?.facility_id);
           const found = efCol?.features.find((f) => f.properties.facility_id === efid);
           if (found) {
             select({ kind: 'energy_facility', data: found.properties });
             const pt = found.geometry.coordinates;
             inspectCoord?.(pt[0], pt[1], null);
+          } else {
+            const fLon = Number(top.properties?.lon ?? lng);
+            const fLat = Number(top.properties?.lat ?? lat);
+            select({
+              kind: 'energy_facility',
+              data: {
+                facility_id: efid,
+                publisher_id: null,
+                name: String(top.properties?.name ?? efid),
+                address: (top.properties?.address as string) || null,
+                property_type: (top.properties?.property_type as string) || null,
+                region: 'Toronto',
+              },
+            });
+            inspectCoord?.(fLon, fLat, null);
           }
         } else if (top.layer.id === 'restrictions-line-2d' || top.layer.id === 'restrictions-pt-2d') {
           const rid = String(top.properties?.id);
@@ -677,7 +812,7 @@ export function WorldMap2D({
           const eid = Number(top.properties?.edge_id);
           const found = rCol?.features.find((f) => f.properties.edge_id === eid);
           if (found) select({ kind: 'road', data: found.properties });
-        } else if (top.layer.id === 'buildings-2d') {
+        } else if (top.layer.id === 'buildings-2d' || top.layer.id === 'buildings-vt-fill') {
           const fid = String(top.properties?.feature_id);
           const found = bCol?.features.find((f) => f.properties.feature_id === fid);
           if (found) select({ kind: 'building', data: found.properties });
@@ -729,31 +864,41 @@ export function WorldMap2D({
   useEffect(() => {
     if (!loaded || !mapRef.current) return;
     const map = mapRef.current;
+    const src = map.getSource('planning-apps-vt') as VectorTileSource | undefined;
+    if (src) {
+      const qs = appTileFilterQuery ? `?${appTileFilterQuery}` : '';
+      src.setTiles([`${window.location.origin}/v1/tiles/planning_applications/{z}/{x}/{y}.pbf${qs}`]);
+    }
+  }, [loaded, appTileFilterQuery]);
 
-    if (buildings && showBuildings) {
+  useEffect(() => {
+    if (!loaded || !mapRef.current) return;
+    const map = mapRef.current;
+
+    map.setLayoutProperty('zoning-vt-fill', 'visibility', showZoning ? 'visible' : 'none');
+    map.setLayoutProperty('zoning-vt-line', 'visibility', showZoning ? 'visible' : 'none');
+    map.setLayoutProperty('buildings-vt-fill', 'visibility', showBuildings && !showSubsurface ? 'visible' : 'none');
+    map.setLayoutProperty('planning-apps-vt-pt', 'visibility', showPlanningApps ? 'visible' : 'none');
+    map.setLayoutProperty('energy-fac-vt-pt', 'visibility', showEnergyFacilities ? 'visible' : 'none');
+
+    if (buildings && showBuildings && showSubsurface) {
       (map.getSource('buildings-src') as GeoJSONSource | undefined)?.setData(buildings);
-      map.setPaintProperty(
-        'buildings-2d',
-        'fill-color',
-        showSubsurface
-          ? [
-              'case',
-              ['boolean', ['get', 'in_pir'], false],
-              '#ef4444',
-              [
-                'all',
-                ['boolean', ['get', 'in_200m_corridor'], false],
-                ['boolean', ['get', 'estimated_four_plus_storeys'], false],
-              ],
-              '#f59e0b',
-              ['boolean', ['get', 'in_200m_corridor'], false],
-              '#0284c7',
-              ['boolean', ['get', 'estimated_four_plus_storeys'], false],
-              '#94a3b8',
-              '#cbd5e1',
-            ]
-          : ['case', ['boolean', ['get', 'estimated_four_plus_storeys'], false], '#94a3b8', '#cbd5e1']
-      );
+      map.setPaintProperty('buildings-2d', 'fill-color', [
+        'case',
+        ['boolean', ['get', 'in_pir'], false],
+        '#ef4444',
+        [
+          'all',
+          ['boolean', ['get', 'in_200m_corridor'], false],
+          ['boolean', ['get', 'estimated_four_plus_storeys'], false],
+        ],
+        '#f59e0b',
+        ['boolean', ['get', 'in_200m_corridor'], false],
+        '#0284c7',
+        ['boolean', ['get', 'estimated_four_plus_storeys'], false],
+        '#94a3b8',
+        '#cbd5e1',
+      ]);
       if (dependentBuildingIds.length > 0) {
         const depSet = new Set(dependentBuildingIds);
         (map.getSource('dependent-bldgs-src') as GeoJSONSource | undefined)?.setData({
@@ -912,23 +1057,10 @@ export function WorldMap2D({
       (map.getSource('selected-site-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
-    if (zoning && showZoning) {
-      (map.getSource('zoning-src') as GeoJSONSource | undefined)?.setData(zoning);
-    } else {
-      (map.getSource('zoning-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
-    }
-
-    if (planningApps && showPlanningApps) {
-      (map.getSource('planning-apps-src') as GeoJSONSource | undefined)?.setData(planningApps);
-    } else {
-      (map.getSource('planning-apps-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
-    }
-
-    if (energyFacilities && showEnergyFacilities) {
-      (map.getSource('energy-fac-src') as GeoJSONSource | undefined)?.setData(energyFacilities);
-    } else {
-      (map.getSource('energy-fac-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
-    }
+    // Vector tiles render all citywide zoning polygons, planning applications & civic facilities at 60 FPS.
+    (map.getSource('zoning-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    (map.getSource('planning-apps-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    (map.getSource('energy-fac-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
 
     if (activeCascadeFrame) {
       (map.getSource('cascade-spill-src') as GeoJSONSource | undefined)?.setData({

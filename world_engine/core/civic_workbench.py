@@ -884,3 +884,149 @@ def get_citywide_site_dossier(
         "dossier_sha256": payload_hash,
         "markdown": "\n".join(md_lines),
     }
+
+
+def compare_citywide_sites(
+    sites: list[dict[str, Any]],
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Build a side-by-side structured comparison across 2-4 City of Toronto sites."""
+    if len(sites) < 2 or len(sites) > 4:
+        raise ValueError("Site comparison requires between 2 and 4 Toronto sites.")
+
+    compared: list[dict[str, Any]] = []
+    for item in sites:
+        lon = float(item["lon"])
+        lat = float(item["lat"])
+        label = str(item.get("label") or "").strip()
+        feature_id = item.get("feature_id")
+        dossier = get_citywide_site_dossier(lon=lon, lat=lat, feature_id=feature_id, dsn=dsn)
+
+        z_cap = dossier["zoning"]["height_cap_m"]
+        b_height = dossier["building"]["max_height_m"] if dossier.get("building") else None
+        height_headroom_m = (
+            round(float(z_cap) - float(b_height), 1)
+            if z_cap is not None and b_height is not None
+            else None
+        )
+        apps = dossier.get("nearby_applications") or []
+        roads = dossier.get("nearby_road_restrictions") or []
+        facs = dossier.get("nearby_civic_facilities") or []
+        display_label = (
+            label
+            or dossier.get("matched_address")
+            or (dossier["building"]["feature_id"] if dossier.get("building") else None)
+            or f"Toronto Site ({lon:.4f}, {lat:.4f})"
+        )
+
+        compared.append(
+            {
+                **dossier,
+                "display_label": display_label,
+                "height_headroom_m": height_headroom_m,
+                "nearby_apps_count": len(apps),
+                "under_review_apps_count": sum(1 for a in apps if a.get("status") == "Under Review"),
+                "nearby_roads_count": len(roads),
+                "high_impact_roads_count": sum(1 for r in roads if r.get("max_impact") == "High"),
+                "nearest_facility_name": facs[0]["name"] if facs else None,
+                "nearest_facility_m": facs[0]["distance_m"] if facs else None,
+            }
+        )
+
+    comparison_sha = hashlib.sha256(
+        json.dumps(
+            {
+                "site_hashes": [s["dossier_sha256"] for s in compared],
+                "labels": [s["display_label"] for s in compared],
+                "tool_version": TOOL_VERSION,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+
+    headers = ["Metric"] + [s["display_label"] for s in compared]
+    md_rows = [
+        ("Coordinates (WGS84)", [f"{s['lat']:.5f}, {s['lon']:.5f}" for s in compared]),
+        ("Ward", [s.get("ward_name") or "Toronto" for s in compared]),
+        ("Zoning By-law 569-2013", [s["zoning"]["zn_zone"] or "—" for s in compared]),
+        (
+            "FSI Cap",
+            [f"{s['zoning']['fsi_total']}" if s["zoning"]["fsi_total"] is not None else "—" for s in compared],
+        ),
+        (
+            "Height Cap (m)",
+            [f"{s['zoning']['height_cap_m']} m" if s["zoning"]["height_cap_m"] is not None else "—" for s in compared],
+        ),
+        (
+            "Existing Massing",
+            [
+                f"{s['building']['max_height_m']} m ({s['building']['footprint_area_m2']:,.0f} m²)"
+                if s.get("building") and s["building"]["max_height_m"] is not None
+                else (f"{s['building']['footprint_area_m2']:,.0f} m²" if s.get("building") else "Open lot / No building")
+                for s in compared
+            ],
+        ),
+        (
+            "Vertical Headroom to Cap",
+            [
+                f"{s['height_headroom_m']:+.1f} m" if s["height_headroom_m"] is not None else "—"
+                for s in compared
+            ],
+        ),
+        (
+            "2023 LiDAR Elevation",
+            [
+                f"{s['lidar_elevation']['elevation_cgvd2013_m']:.1f} m CGVD2013"
+                if s["lidar_elevation"].get("elevation_cgvd2013_m") is not None
+                else "Outside TIN"
+                for s in compared
+            ],
+        ),
+        (
+            "Nearby AIC Apps (350m)",
+            [f"{s['nearby_apps_count']} ({s['under_review_apps_count']} Under Review)" for s in compared],
+        ),
+        (
+            "Road Restrictions (350m)",
+            [f"{s['nearby_roads_count']} ({s['high_impact_roads_count']} High)" for s in compared],
+        ),
+        (
+            "Nearest Civic Facility",
+            [
+                f"{s['nearest_facility_name']} ({int(s['nearest_facility_m'])} m)"
+                if s.get("nearest_facility_name") and s.get("nearest_facility_m") is not None
+                else "None in 1 km"
+                for s in compared
+            ],
+        ),
+        (
+            "2024 EWRB Median EUI / GHG",
+            [
+                f"{s['energy_benchmark']['median_site_eui_gj_m2']:.2f} GJ/m² · {s['energy_benchmark']['median_ghg_kgco2e_m2']:.1f} kgCO₂e/m²"
+                if s.get("energy_benchmark")
+                and s["energy_benchmark"].get("median_site_eui_gj_m2") is not None
+                and s["energy_benchmark"].get("median_ghg_kgco2e_m2") is not None
+                else "—"
+                for s in compared
+            ],
+        ),
+    ]
+
+    md_lines = [
+        "# ASTER Civic — City of Toronto Side-by-Side Site Comparison",
+        "",
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join(["---"] * len(headers)) + " |",
+    ]
+    for metric_label, vals in md_rows:
+        escaped_vals = [str(v).replace("|", "/") for v in vals]
+        md_lines.append("| " + " | ".join([metric_label, *escaped_vals]) + " |")
+    md_lines.extend(["", f"Comparison SHA-256: `{comparison_sha}`"])
+
+    return {
+        "count": len(compared),
+        "comparison_sha256": comparison_sha,
+        "tool_version": TOOL_VERSION,
+        "sites": compared,
+        "markdown": "\n".join(md_lines),
+    }

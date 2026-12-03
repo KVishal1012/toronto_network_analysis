@@ -29,6 +29,7 @@ import type {
   RoadRestrictionsCollection,
   RoadsCollection,
   ShadowHousingResult,
+  SiteComparisonResponse,
   SiteDossier,
   SolarDatePreset,
   StudyAreaSummary,
@@ -288,6 +289,15 @@ export const worldApi = {
     if (featureId) params.set('feature_id', featureId);
     return fetchJson<SiteDossier>(`/v1/civic/site-dossier?${params.toString()}`);
   },
+
+  compareCivicSites: (
+    sites: Array<{ lon: number; lat: number; label?: string; feature_id?: string | null }>
+  ) =>
+    fetchJson<SiteComparisonResponse>('/v1/civic/compare-sites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sites }),
+    }),
 
   getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
 

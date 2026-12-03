@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from world_engine.config import (
@@ -35,6 +35,7 @@ from world_engine.core.byon_upload import (
 )
 from world_engine.core.cascade_physics import CascadeSimulationResult, run_cascade_simulation
 from world_engine.core.civic_workbench import (
+    compare_citywide_sites,
     get_civic_summary,
     get_citywide_site_dossier,
     query_citywide_buildings,
@@ -72,6 +73,7 @@ from world_engine.core.unified_ontology import (
     get_zoning_geojson,
     unified_search,
 )
+from world_engine.core.vector_tiles import ALLOWED_TILE_LAYERS, render_vector_tile
 from world_engine.core.what_if_massing import ProposedMassingResult, simulate_proposed_massing
 from world_engine.db import get_connection
 
@@ -165,6 +167,17 @@ class AccessibilityRequest(BaseModel):
     snapshot_id: str = DEFAULT_SNAPSHOT_ID
     tenant_id: str = DEFAULT_TENANT_ID
     persist: bool = True
+
+
+class SiteComparisonInput(BaseModel):
+    lon: float
+    lat: float
+    label: str | None = None
+    feature_id: str | None = None
+
+
+class SiteComparisonRequest(BaseModel):
+    sites: list[SiteComparisonInput] = Field(..., min_length=2, max_length=4)
 
 
 @app.get("/v1/health")
@@ -933,3 +946,36 @@ def civic_site_dossier(
         return get_citywide_site_dossier(lon=lon, lat=lat, feature_id=feature_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/civic/compare-sites")
+def civic_compare_sites(req: SiteComparisonRequest) -> dict[str, Any]:
+    """Compare 2 to 4 Toronto sites side-by-side across Zoning, Massing, LiDAR, AIC & Energy."""
+    try:
+        return compare_citywide_sites([s.model_dump() for s in req.sites])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/v1/tiles/{layer}/{z}/{x}/{y}.pbf")
+def get_vector_tile(
+    layer: str,
+    z: int,
+    x: int,
+    y: int,
+    status: str | None = Query(None),
+    ward: str | None = Query(None),
+    app_type: str | None = Query(None),
+) -> Response:
+    """Serve PostGIS ST_AsMVT / DuckDB Mapbox Vector Tiles (.pbf) for citywide 60 FPS layers."""
+    if layer not in ALLOWED_TILE_LAYERS:
+        raise HTTPException(status_code=404, detail=f"Unknown vector tile layer '{layer}'.")
+    try:
+        payload = render_vector_tile(layer, z, x, y, status=status, ward=ward, app_type=app_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    headers = {"Cache-Control": "public, max-age=300"}
+    if not payload:
+        return Response(status_code=204, headers=headers)
+    return Response(content=payload, media_type="application/vnd.mapbox-vector-tile", headers=headers)

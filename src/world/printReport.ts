@@ -1,0 +1,332 @@
+/**
+ * Clean Daylight Print / PDF Report Generators for City of Toronto Site Dossiers
+ * and Side-by-Side Watchlist Comparisons.
+ *
+ * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
+ */
+import { downloadTextFile } from './csvExport';
+import type { SiteComparisonResponse, SiteDossier } from './types';
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const PRINT_STYLES = `
+  @page { margin: 14mm; size: letter portrait; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px 24px;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .report-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 10px;
+    margin-bottom: 16px;
+  }
+  .brand-kicker {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #2563eb;
+    margin-bottom: 4px;
+  }
+  h1 { margin: 0; font-size: 20px; line-height: 1.2; }
+  .subtitle { color: #475569; font-size: 12px; margin-top: 3px; }
+  .meta-right { text-align: right; font-size: 11px; color: #475569; }
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .kpi-card {
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 9px 11px;
+    background: #f8fafc;
+  }
+  .kpi-card .k { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 600; }
+  .kpi-card .v { font-size: 15px; font-weight: 700; color: #0f172a; margin-top: 2px; }
+  .kpi-card .s { font-size: 10.5px; color: #475569; margin-top: 2px; }
+  h2 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #334155;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 4px;
+    margin: 16px 0 8px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 12px;
+    font-size: 11.5px;
+  }
+  th, td {
+    border: 1px solid #cbd5e1;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+  .footer {
+    margin-top: 18px;
+    padding-top: 10px;
+    border-top: 1px solid #cbd5e1;
+    font-size: 10px;
+    color: #64748b;
+    display: flex;
+    justify-content: space-between;
+  }
+  .no-print {
+    margin-bottom: 14px;
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .print-btn {
+    background: #2563eb;
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 7px 13px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  @media print {
+    .no-print { display: none; }
+    body { padding: 0; }
+  }
+`;
+
+function openPrintHtml(title: string, bodyHtml: string, fallbackFilename: string): void {
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(title)}</title>
+  <style>${PRINT_STYLES}</style>
+</head>
+<body>
+  <div class="no-print">
+    <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
+  </div>
+  ${bodyHtml}
+</body>
+</html>`;
+
+  const popup = window.open('', '_blank', 'width=1040,height=820');
+  if (!popup) {
+    downloadTextFile(fallbackFilename, html, 'text/html;charset=utf-8');
+    return;
+  }
+  popup.document.open();
+  popup.document.write(html);
+  popup.document.close();
+  popup.focus();
+  window.setTimeout(() => {
+    try {
+      popup.print();
+    } catch {
+      // User can trigger button directly
+    }
+  }, 220);
+}
+
+export function printSiteDossierReport(dossier: SiteDossier): void {
+  const siteTitle =
+    dossier.matched_address ||
+    dossier.building?.feature_id ||
+    `Toronto Site (${dossier.lat.toFixed(5)}, ${dossier.lon.toFixed(5)})`;
+
+  const appsRows =
+    dossier.nearby_applications.length > 0
+      ? dossier.nearby_applications
+          .map(
+            (a) =>
+              `<tr><td><code>${escapeHtml(a.application_num)}</code></td><td>${escapeHtml(
+                a.application_type || '—'
+              )}</td><td>${escapeHtml(a.status || '—')}</td><td>${escapeHtml(a.address || '—')}</td><td>${Math.round(
+                a.distance_m
+              )} m</td></tr>`
+          )
+          .join('')
+      : '<tr><td colspan="5">No City AIC applications recorded within 350 m.</td></tr>';
+
+  const roadRows =
+    dossier.nearby_road_restrictions.length > 0
+      ? dossier.nearby_road_restrictions
+          .map(
+            (r) =>
+              `<tr><td>${escapeHtml(r.road)}</td><td>${escapeHtml(r.max_impact)}</td><td>${escapeHtml(
+                r.source
+              )}</td><td>${escapeHtml(r.schedule)}</td><td>${Math.round(r.distance_m)} m</td></tr>`
+          )
+          .join('')
+      : '<tr><td colspan="5">No active road restrictions within 350 m.</td></tr>';
+
+  const body = `
+    <header class="report-header">
+      <div>
+        <div class="brand-kicker">ASTER Civic · City of Toronto Spatial Dossier</div>
+        <h1>${escapeHtml(siteTitle)}</h1>
+        <div class="subtitle">${escapeHtml(dossier.ward_name || 'City of Toronto')} · WGS84 ${dossier.lat.toFixed(
+          5
+        )}, ${dossier.lon.toFixed(5)}</div>
+      </div>
+      <div class="meta-right">
+        <div><strong>Generated:</strong> ${new Date().toISOString().slice(0, 10)}</div>
+        <div><strong>CRS Engine:</strong> EPSG:2952</div>
+      </div>
+    </header>
+
+    <section class="kpi-row">
+      <div class="kpi-card">
+        <div class="k">Zoning By-law 569-2013</div>
+        <div class="v">${escapeHtml(dossier.zoning.zn_zone || '—')}</div>
+        <div class="s">${
+          dossier.zoning.height_cap_m !== null ? `Height Cap ${dossier.zoning.height_cap_m} m` : 'No height overlay'
+        }${dossier.zoning.fsi_total !== null ? ` · FSI ${dossier.zoning.fsi_total}` : ''}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">Existing Massing</div>
+        <div class="v">${
+          dossier.building?.max_height_m !== null && dossier.building?.max_height_m !== undefined
+            ? `${dossier.building.max_height_m} m`
+            : 'Open / No Massing'
+        }</div>
+        <div class="s">${
+          dossier.building
+            ? `~${dossier.building.estimated_storeys ?? '?'} fl · ${dossier.building.footprint_area_m2.toLocaleString()} m²`
+            : 'Toronto 2025 3D Massing'
+        }</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">2023 LiDAR Ground</div>
+        <div class="v">${
+          dossier.lidar_elevation.elevation_cgvd2013_m !== null
+            ? `${dossier.lidar_elevation.elevation_cgvd2013_m.toFixed(1)} m`
+            : 'Outside TIN'
+        }</div>
+        <div class="s">CGVD2013 Orthometric</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">2024 Ontario EWRB</div>
+        <div class="v">${
+          dossier.energy_benchmark?.median_site_eui_gj_m2 !== null &&
+          dossier.energy_benchmark?.median_site_eui_gj_m2 !== undefined
+            ? `${dossier.energy_benchmark.median_site_eui_gj_m2.toFixed(2)} GJ/m²`
+            : '—'
+        }</div>
+        <div class="s">${escapeHtml(dossier.energy_benchmark?.property_type || 'No peer cohort')}</div>
+      </div>
+    </section>
+
+    <h2>Nearby AIC Development Applications (within 350 m)</h2>
+    <table>
+      <thead><tr><th>App #</th><th>Type</th><th>Status</th><th>Address</th><th>Dist.</th></tr></thead>
+      <tbody>${appsRows}</tbody>
+    </table>
+
+    <h2>Nearby Road Restrictions (within 350 m)</h2>
+    <table>
+      <thead><tr><th>Corridor</th><th>Impact</th><th>Agency</th><th>Schedule</th><th>Dist.</th></tr></thead>
+      <tbody>${roadRows}</tbody>
+    </table>
+
+    <footer class="footer">
+      <span>Sources: City of Toronto Open Data (3D Massing, Zoning 569-2013, AIC, Road Restrictions, 2023 LiDAR) · Ontario EWRB 2024</span>
+      <span>SHA-256: <code>${escapeHtml(dossier.dossier_sha256.slice(0, 24))}…</code></span>
+    </footer>
+  `;
+
+  openPrintHtml(
+    `Site Dossier — ${siteTitle}`,
+    body,
+    `site-dossier-${dossier.lon.toFixed(4)}-${dossier.lat.toFixed(4)}.html`
+  );
+}
+
+export function printSiteComparisonReport(comparison: SiteComparisonResponse): void {
+  const thCells = comparison.sites.map((s) => `<th>${escapeHtml(s.display_label)}</th>`).join('');
+  const makeRow = (label: string, fn: (s: SiteComparisonResponse['sites'][number]) => string) =>
+    `<tr><th>${escapeHtml(label)}</th>${comparison.sites.map((s) => `<td>${fn(s)}</td>`).join('')}</tr>`;
+
+  const rowsHtml = [
+    makeRow('Coordinates', (s) => `${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`),
+    makeRow('Ward', (s) => escapeHtml(s.ward_name || 'Toronto')),
+    makeRow('Zoning 569-2013', (s) => escapeHtml(s.zoning.zn_zone || '—')),
+    makeRow('FSI Cap', (s) => (s.zoning.fsi_total !== null ? String(s.zoning.fsi_total) : '—')),
+    makeRow('Height Cap', (s) => (s.zoning.height_cap_m !== null ? `${s.zoning.height_cap_m} m` : '—')),
+    makeRow('Existing Massing', (s) =>
+      s.building
+        ? `${s.building.max_height_m ?? '—'} m · ${s.building.footprint_area_m2.toLocaleString()} m²`
+        : 'Open lot'
+    ),
+    makeRow('Vertical Headroom', (s) =>
+      s.height_headroom_m !== null ? `${s.height_headroom_m >= 0 ? '+' : ''}${s.height_headroom_m.toFixed(1)} m` : '—'
+    ),
+    makeRow('2023 LiDAR (CGVD2013)', (s) =>
+      s.lidar_elevation.elevation_cgvd2013_m !== null ? `${s.lidar_elevation.elevation_cgvd2013_m.toFixed(1)} m` : '—'
+    ),
+    makeRow('AIC Apps (350m)', (s) => `${s.nearby_apps_count} (${s.under_review_apps_count} Under Review)`),
+    makeRow('Road Closures (350m)', (s) => `${s.nearby_roads_count} (${s.high_impact_roads_count} High)`),
+    makeRow('Nearest Facility', (s) =>
+      s.nearest_facility_name && s.nearest_facility_m !== null
+        ? `${escapeHtml(s.nearest_facility_name)} (${Math.round(s.nearest_facility_m)} m)`
+        : '—'
+    ),
+    makeRow('EWRB Median EUI / GHG', (s) =>
+      s.energy_benchmark?.median_site_eui_gj_m2 !== null &&
+      s.energy_benchmark?.median_site_eui_gj_m2 !== undefined
+        ? `${s.energy_benchmark.median_site_eui_gj_m2.toFixed(2)} GJ/m² · ${
+            s.energy_benchmark.median_ghg_kgco2e_m2?.toFixed(1) ?? '—'
+          } kgCO₂e/m²`
+        : '—'
+    ),
+  ].join('');
+
+  const body = `
+    <header class="report-header">
+      <div>
+        <div class="brand-kicker">ASTER Civic · Side-by-Side Watchlist Comparison</div>
+        <h1>Toronto Site Comparison (${comparison.count} Sites)</h1>
+        <div class="subtitle">Deterministic EPSG:2952 Zoning, Massing, LiDAR, AIC Pipeline &amp; Energy Benchmarks</div>
+      </div>
+      <div class="meta-right">
+        <div><strong>Generated:</strong> ${new Date().toISOString().slice(0, 10)}</div>
+        <div><strong>Version:</strong> ${escapeHtml(comparison.tool_version)}</div>
+      </div>
+    </header>
+    <table>
+      <thead><tr><th>Metric</th>${thCells}</tr></thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+    <footer class="footer">
+      <span>Sources: City of Toronto Open Data &amp; Ontario EWRB 2024</span>
+      <span>Comparison SHA-256: <code>${escapeHtml(comparison.comparison_sha256.slice(0, 24))}…</code></span>
+    </footer>
+  `;
+
+  openPrintHtml(
+    `ASTER Civic — ${comparison.count}-Site Comparison`,
+    body,
+    `aster-civic-site-comparison-${comparison.count}.html`
+  );
+}

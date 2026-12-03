@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { worldApi } from './api';
 import { downloadTextFile, exportRowsToCsv } from './csvExport';
 import { formatClock, interpolateActiveVehicles, interpolatePipelineFlowPulses } from './matrixSim';
+import { printSiteDossierReport } from './printReport';
+import { SiteCompareModal } from './SiteCompareModal';
 import type {
   AccessibilityMode,
   AccessibilityResult,
@@ -32,6 +34,7 @@ import type {
   SavedSiteItem,
   SelectedEntity,
   ShadowHousingResult,
+  SiteComparisonResponse,
   SiteDossier,
   SolarDatePreset,
   TenantSummaryItem,
@@ -189,6 +192,8 @@ export function WorldApp() {
       return [];
     }
   });
+  const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
+  const [comparisonData, setComparisonData] = useState<SiteComparisonResponse | null>(null);
 
   // On-demand Simulation Tools (Shadow/Housing, 15-Min/EMS, Subsurface Utilities)
   const [pickTargetMode, setPickTargetMode] = useState<'none' | 'tower' | 'accessibility'>('none');
@@ -362,9 +367,10 @@ export function WorldApp() {
     };
   }, [energyQuery, energyType, energyMapBoundsOnly, viewportBbox]);
 
-  // Citywide 3D Buildings synced to current map viewport (or PostGIS pilot buildings when Utilities subsurface is ON)
+  // Citywide 3D Buildings synced to viewport for 3D scene / CSA Z662 subsurface mode (2D uses MVT)
   useEffect(() => {
     if (!showBuildings && !showSubsurface) return;
+    if (layout === '2d' && !showSubsurface) return;
     let cancelled = false;
     if (showSubsurface) {
       Promise.all([
@@ -390,11 +396,11 @@ export function WorldApp() {
     return () => {
       cancelled = true;
     };
-  }, [viewportBbox, showBuildings, showSubsurface, selectedSegmentId, tenantId]);
+  }, [layout, viewportBbox, showBuildings, showSubsurface, selectedSegmentId, tenantId]);
 
-  // Citywide Zoning synced to current viewport when enabled
+  // Citywide Zoning GeoJSON synced for 3D scene when enabled (2D uses MVT)
   useEffect(() => {
-    if (!showZoning || !viewportBbox) return;
+    if (!showZoning || layout === '2d' || !viewportBbox) return;
     let cancelled = false;
     worldApi
       .getZoning(viewportBbox)
@@ -405,7 +411,7 @@ export function WorldApp() {
     return () => {
       cancelled = true;
     };
-  }, [showZoning, viewportBbox]);
+  }, [layout, showZoning, viewportBbox]);
 
   // Subsurface Utilities data only loaded when Subsurface layer or Utilities drawer is enabled
   useEffect(() => {
@@ -496,6 +502,14 @@ export function WorldApp() {
     () => (matrixMode && gtfsSchedule ? interpolateActiveVehicles(gtfsSchedule.trajectories, simSeconds) : []),
     [matrixMode, gtfsSchedule, simSeconds]
   );
+
+  const appTileFilterQuery = useMemo(() => {
+    const p = new URLSearchParams();
+    if (appStatus) p.set('status', appStatus);
+    if (appWard) p.set('ward', appWard);
+    if (appType) p.set('app_type', appType);
+    return p.toString();
+  }, [appStatus, appWard, appType]);
 
   const flowPulses = useMemo(
     () =>
@@ -608,14 +622,17 @@ export function WorldApp() {
     }
   }
 
-  async function handleRunAccessibility() {
+  async function handleRunAccessibility(overrideLon?: number, overrideLat?: number, overrideLabel?: string) {
+    const lon = overrideLon ?? accessLon;
+    const lat = overrideLat ?? accessLat;
+    const label = overrideLabel ?? accessOriginLabel;
     setBusyAction(`Computing ${accessMode === 'ems_drive' ? 'EMS/Fire Response' : '15-Minute City'} isochrones…`);
     setError(null);
     try {
       const res = await worldApi.runAccessibility({
-        lon: accessLon,
-        lat: accessLat,
-        origin_label: accessOriginLabel,
+        lon,
+        lat,
+        origin_label: label,
         mode: accessMode,
         include_road_restrictions: accessIncludeRestrictions,
         extra_disabled_edge_ids: disabledEdgeIds,
@@ -629,6 +646,75 @@ export function WorldApp() {
     } finally {
       setBusyAction(null);
     }
+  }
+
+  function toggleCompareId(id: string) {
+    setSelectedCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 4) return [...prev.slice(1), id];
+      return [...prev, id];
+    });
+  }
+
+  async function handleCompareSelectedSites() {
+    const targets = watchlist.filter((w) => selectedCompareIds.includes(w.id));
+    if (targets.length < 2 || targets.length > 4) {
+      setError('Select between 2 and 4 Watchlist sites to compare side-by-side.');
+      return;
+    }
+    setBusyAction(`Comparing ${targets.length} Toronto sites…`);
+    setError(null);
+    try {
+      const res = await worldApi.compareCivicSites(
+        targets.map((w) => ({ lon: w.lon, lat: w.lat, label: w.label }))
+      );
+      setComparisonData(res);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to compare sites');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function handleLoadBenchmarkSites() {
+    const benchmarks: SavedSiteItem[] = [
+      {
+        id: '-79.38390,43.65340',
+        label: '100 Queen St W (City Hall)',
+        subtitle: 'Spadina-Fort York · CR',
+        lon: -79.3839,
+        lat: 43.6534,
+        zoningCode: 'CR',
+        heightCapM: null,
+        savedAt: new Date().toISOString().slice(0, 10),
+      },
+      {
+        id: '-79.39840,43.70680',
+        label: 'Yonge & Eglinton (Midtown Hub)',
+        subtitle: 'Toronto-St. Pauls · CR',
+        lon: -79.3984,
+        lat: 43.7068,
+        zoningCode: 'CR',
+        heightCapM: 61,
+        savedAt: new Date().toISOString().slice(0, 10),
+      },
+      {
+        id: '-79.25780,43.77310',
+        label: '150 Borough Dr (Scarborough Civic)',
+        subtitle: 'Scarborough Centre · CR',
+        lon: -79.2578,
+        lat: 43.7731,
+        zoningCode: 'CR',
+        heightCapM: null,
+        savedAt: new Date().toISOString().slice(0, 10),
+      },
+    ];
+    const merged = [...watchlist];
+    for (const b of benchmarks) {
+      if (!merged.some((x) => x.id === b.id)) merged.push(b);
+    }
+    saveWatchlist(merged);
+    setSelectedCompareIds(benchmarks.map((b) => b.id));
   }
 
   async function handleByonFileUpload(file: File) {
@@ -878,14 +964,14 @@ export function WorldApp() {
                   <input type="checkbox" checked={showBuildings} onChange={(e) => setShowBuildings(e.target.checked)} />
                   <div>
                     <span>3D Building Footprints (428k)</span>
-                    <small>Streams automatically for visible area</small>
+                    <small>Citywide MVT · 428k footprints</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
                   <input type="checkbox" checked={showZoning} onChange={(e) => setShowZoning(e.target.checked)} />
                   <div>
                     <span>Zoning By-law 569-2013</span>
-                    <small>Official zone boundaries &amp; height caps</small>
+                    <small>Citywide MVT · 11,719 zones</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -896,7 +982,7 @@ export function WorldApp() {
                   />
                   <div>
                     <span>Development Applications</span>
-                    <small>City AIC rezoning &amp; site plans</small>
+                    <small>Citywide MVT · 25,760 apps</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -918,7 +1004,7 @@ export function WorldApp() {
                   />
                   <div>
                     <span>Municipal Energy &amp; Civic Sites</span>
-                    <small>247 City facilities + EWRB cohorts</small>
+                    <small>Citywide MVT · 247 civic sites</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -1399,21 +1485,46 @@ export function WorldApp() {
                     )}
                   </summary>
                   <div className="tool-accordion-body">
+                    <div className="wb-header-row">
+                      <button
+                        type="button"
+                        className="civic-btn-primary"
+                        disabled={selectedCompareIds.length < 2 || selectedCompareIds.length > 4 || !!busyAction}
+                        onClick={() => void handleCompareSelectedSites()}
+                      >
+                        Compare Selected ({selectedCompareIds.length}/4)
+                      </button>
+                    </div>
+                    {watchlist.length < 2 && (
+                      <button type="button" className="mini-btn" onClick={handleLoadBenchmarkSites}>
+                        + Load 3 Toronto Benchmarks
+                      </button>
+                    )}
                     {watchlist.length === 0 ? (
                       <p className="record-desc">
                         Click any site or application on the map and press <b>Save Site</b> in the Dossier to bookmark
-                        parcels here.
+                        parcels here, or load benchmarks above.
                       </p>
                     ) : (
                       <ul className="mini-list">
                         {watchlist.map((w) => (
                           <li key={w.id}>
                             <div className="wb-header-row">
-                              <strong>{w.label}</strong>
+                              <label className="watchlist-check-row">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedCompareIds.includes(w.id)}
+                                  onChange={() => toggleCompareId(w.id)}
+                                />
+                                <strong>{w.label}</strong>
+                              </label>
                               <button
                                 type="button"
                                 className="mini-btn"
-                                onClick={() => saveWatchlist(watchlist.filter((x) => x.id !== w.id))}
+                                onClick={() => {
+                                  saveWatchlist(watchlist.filter((x) => x.id !== w.id));
+                                  setSelectedCompareIds((ids) => ids.filter((id) => id !== w.id));
+                                }}
                               >
                                 Remove
                               </button>
@@ -1610,8 +1721,8 @@ export function WorldApp() {
 
                 <details className="tool-accordion">
                   <summary>
-                    <span>15-Min City &amp; EMS Isochrones (Y&ndash;E Pilot)</span>
-                    <span className="pill pill-emerald">NetworkX</span>
+                    <span>15-Min City &amp; EMS Isochrones (Citywide)</span>
+                    <span className="pill pill-emerald">Citywide</span>
                   </summary>
                   <div className="tool-accordion-body">
                     <div className="segmented-group full-width-seg">
@@ -1642,6 +1753,17 @@ export function WorldApp() {
                         type="button"
                         className="mini-btn"
                         onClick={() => {
+                          setAccessLon(-79.3839);
+                          setAccessLat(43.6534);
+                          setAccessOriginLabel('Toronto City Hall');
+                        }}
+                      >
+                        City Hall
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => {
                           setAccessLon(-79.39977);
                           setAccessLat(43.70966);
                           setAccessOriginLabel('Fire Station 134');
@@ -1652,12 +1774,36 @@ export function WorldApp() {
                       </button>
                       <button
                         type="button"
+                        className="mini-btn"
+                        onClick={() => {
+                          setAccessLon(-79.2578);
+                          setAccessLat(43.7731);
+                          setAccessOriginLabel('Scarborough Civic');
+                        }}
+                      >
+                        Scarborough Civic
+                      </button>
+                      <button
+                        type="button"
                         className={pickTargetMode === 'accessibility' ? 'mini-btn active' : 'mini-btn'}
                         onClick={() => setPickTargetMode((m) => (m === 'accessibility' ? 'none' : 'accessibility'))}
                       >
                         {pickTargetMode === 'accessibility' ? 'Click Map…' : 'Pick Origin'}
                       </button>
                     </div>
+                    {siteDossier && (
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => {
+                          setAccessLon(siteDossier.lon);
+                          setAccessLat(siteDossier.lat);
+                          setAccessOriginLabel(siteDossier.matched_address || 'Active Site');
+                        }}
+                      >
+                        Use Active Site ({siteDossier.matched_address || `${siteDossier.lat.toFixed(4)}, ${siteDossier.lon.toFixed(4)}`})
+                      </button>
+                    )}
                     <label className="checkbox-inline">
                       <input
                         type="checkbox"
@@ -1879,6 +2025,7 @@ export function WorldApp() {
                 showRoadRestrictions={showRoadRestrictions}
                 showZoning={showZoning}
                 showPlanningApps={showPlanningApps}
+                appTileFilterQuery={appTileFilterQuery}
                 showEnergyFacilities={showEnergyFacilities}
                 showSubsurface={showSubsurface}
                 flyToTarget={flyToTarget}
@@ -1975,6 +2122,27 @@ export function WorldApp() {
                     }}
                   >
                     View 3D
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => printSiteDossierReport(siteDossier)}
+                  >
+                    Print / PDF
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => {
+                      const label = siteDossier.matched_address || `Toronto Site (${siteDossier.lat.toFixed(4)})`;
+                      setAccessLon(siteDossier.lon);
+                      setAccessLat(siteDossier.lat);
+                      setAccessOriginLabel(label);
+                      setActiveTab('tools');
+                      void handleRunAccessibility(siteDossier.lon, siteDossier.lat, label);
+                    }}
+                  >
+                    15-Min Access
                   </button>
                   <button
                     type="button"
@@ -2209,6 +2377,18 @@ export function WorldApp() {
             <pre className="brief-markdown-preview">{briefModal.markdown}</pre>
           </div>
         </div>
+      )}
+
+      {/* SIDE-BY-SIDE SITE COMPARISON MODAL */}
+      {comparisonData && (
+        <SiteCompareModal
+          comparison={comparisonData}
+          onClose={() => setComparisonData(null)}
+          onInspectSite={(lon, lat) => {
+            setFlyToTarget({ lon, lat, label: 'Compared Site', nonce: Date.now() });
+            void inspectSiteAt(lon, lat, null);
+          }}
+        />
       )}
     </div>
   );

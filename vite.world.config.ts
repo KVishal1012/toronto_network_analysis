@@ -20,6 +20,9 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_GOOGLE_MAPS_API_KEY': JSON.stringify(googleMapsApiKey),
     },
     plugins: [react()],
+    optimizeDeps: {
+      exclude: ['maplibre-gl'],
+    },
     server: {
       host: '127.0.0.1',
       port: 5180,

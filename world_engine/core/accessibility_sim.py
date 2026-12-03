@@ -18,12 +18,14 @@ import uuid
 from functools import lru_cache
 from typing import Any, Literal
 
+import duckdb
 import networkx as nx
 from pydantic import BaseModel
 from pyproj import Transformer
 from shapely import wkt as shapely_wkt
 from shapely.geometry import Point, mapping
 from shapely.ops import transform, unary_union
+from shapely.prepared import prep
 
 from world_engine.config import (
     DEFAULT_SNAPSHOT_ID,
@@ -34,6 +36,12 @@ from world_engine.config import (
     YONGE_EGLINTON_PILOT,
 )
 from world_engine.core.cascade_physics import mobility_factor
+from world_engine.core.civic_workbench import (
+    BUILDINGS_DUCKDB_PATH,
+    in_toronto_bounds,
+    load_citywide_road_restrictions_cached,
+)
+from world_engine.core.citywide_network import load_citywide_window
 from world_engine.core.matrix_pulse import build_or_load_gtfs_pilot_schedule
 from world_engine.core.road_restrictions import load_pilot_road_restrictions
 from world_engine.db import get_connection
@@ -100,6 +108,7 @@ class AccessibilityResult(BaseModel):
     scenario_id: str
     snapshot_id: str
     tenant_id: str
+    coverage_scope: Literal["yonge_eglinton_pilot", "toronto_citywide"] = "yonge_eglinton_pilot"
     mode: AccessibilityMode
     mode_label: str
     target_benchmark_min: int
@@ -244,6 +253,69 @@ def _compute_civic_score_for_state(
     return round(score, 1)
 
 
+CITYWIDE_MODE_RADIUS_M: dict[str, float] = {
+    "walk": 1850.0,
+    "cycle": 3300.0,
+    "ems_drive": 5200.0,
+}
+
+
+def _match_citywide_road_penalties(
+    ox: float,
+    oy: float,
+    radius_m: float,
+    edges: list[dict[str, Any]],
+) -> tuple[dict[int, float], int]:
+    """Map citywide Toronto Road Restrictions inside the window to adjacent graph edges."""
+    rr_bundle = load_citywide_road_restrictions_cached()
+    window_rr: list[tuple[float, float, float]] = []
+    for item in rr_bundle["items"]:
+        rp = item["row"]
+        rx, ry = TO_METRIC(rp["lon"], rp["lat"])
+        if abs(rx - ox) <= radius_m and abs(ry - oy) <= radius_m:
+            window_rr.append((rx, ry, float(rp["capacity_penalty"])))
+
+    penalties: dict[int, float] = {}
+    if not window_rr:
+        return penalties, 0
+
+    for e in edges:
+        ex0, ey0, ex1, ey1 = e["bounds"]
+        for rx, ry, pen in window_rr:
+            if ex0 - 45.0 <= rx <= ex1 + 45.0 and ey0 - 45.0 <= ry <= ey1 + 45.0:
+                if e["geom_2952"].distance(Point(rx, ry)) <= 45.0:
+                    eid = e["edge_id"]
+                    if pen > penalties.get(eid, 0.0):
+                        penalties[eid] = pen
+    return penalties, len(window_rr)
+
+
+def _load_duckdb_window_building_points_2952(
+    ox: float,
+    oy: float,
+    radius_m: float,
+) -> list[Point]:
+    """Load citywide building centroids within the analysis window from DuckDB."""
+    if not BUILDINGS_DUCKDB_PATH.exists():
+        return []
+    w_lon, s_lat = TO_DISPLAY(ox - radius_m, oy - radius_m)
+    e_lon, n_lat = TO_DISPLAY(ox + radius_m, oy + radius_m)
+    with duckdb.connect(str(BUILDINGS_DUCKDB_PATH), read_only=True) as con:
+        rows = con.execute(
+            """
+            SELECT 0.5 * (west + east) AS cx, 0.5 * (south + north) AS cy
+            FROM buildings
+            WHERE east >= ? AND west <= ? AND north >= ? AND south <= ?
+            """,
+            [w_lon, e_lon, s_lat, n_lat],
+        ).fetchall()
+    pts: list[Point] = []
+    for cx_lon, cy_lat in rows:
+        bx, by = TO_METRIC(float(cx_lon), float(cy_lat))
+        pts.append(Point(bx, by))
+    return pts
+
+
 def simulate_accessibility(
     *,
     lon: float,
@@ -261,11 +333,16 @@ def simulate_accessibility(
     """Compute 15-minute / EMS-response network isochrones & civic accessibility deltas."""
     if mode not in MODE_CONFIGS:
         raise ValueError(f"Unsupported mode '{mode}'. Choose from {list(MODE_CONFIGS)}.")
-    if not (
-        YONGE_EGLINTON_PILOT.west - 0.02 <= lon <= YONGE_EGLINTON_PILOT.east + 0.02
-        and YONGE_EGLINTON_PILOT.south - 0.02 <= lat <= YONGE_EGLINTON_PILOT.north + 0.02
-    ):
-        raise ValueError("Accessibility origin must lie within or adjacent to Yonge-Eglinton pilot bounds.")
+    if not in_toronto_bounds(lon, lat):
+        raise ValueError("Accessibility origin must lie within City of Toronto bounds.")
+
+    in_pilot = (
+        YONGE_EGLINTON_PILOT.west - 0.005 <= lon <= YONGE_EGLINTON_PILOT.east + 0.005
+        and YONGE_EGLINTON_PILOT.south - 0.005 <= lat <= YONGE_EGLINTON_PILOT.north + 0.005
+    )
+    coverage_scope: Literal["yonge_eglinton_pilot", "toronto_citywide"] = (
+        "yonge_eglinton_pilot" if in_pilot else "toronto_citywide"
+    )
 
     cfg = MODE_CONFIGS[mode]
     cutoffs: tuple[int, ...] = cfg["cutoffs"]
@@ -273,90 +350,144 @@ def simulate_accessibility(
     disabled_set = sorted(set(extra_disabled_edge_ids or []))
     disabled_lookup = set(disabled_set)
 
-    edge_penalties: dict[int, float] = {}
-    restrictions_applied = 0
-    if include_road_restrictions:
-        rr_bundle = load_pilot_road_restrictions(snapshot_id=snapshot_id, dsn=dsn)
-        edge_penalties = {int(k): float(v) for k, v in rr_bundle.get("edge_capacity_penalties", {}).items()}
-        restrictions_applied = int(rr_bundle.get("returned", 0))
-
     slowdown_coeff = float(cfg["restriction_slowdown"])
     if mode == "ems_drive":
         slowdown_coeff *= mobility_factor(minute_of_day)
 
     ox, oy = TO_METRIC(lon, lat)
+    window_radius_m = CITYWIDE_MODE_RADIUS_M[mode]
 
-    with get_connection(dsn) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT node_id, ST_X(geom_2952)::float AS x, ST_Y(geom_2952)::float AS y
-                FROM network_nodes
-                WHERE snapshot_id = %s
-                """,
-                (snapshot_id,),
-            )
-            all_nodes_xy: dict[int, tuple[float, float]] = {
-                int(r["node_id"]): (float(r["x"]), float(r["y"])) for r in cur.fetchall()
-            }
+    edge_penalties: dict[int, float] = {}
+    restrictions_applied = 0
+    all_nodes_xy: dict[int, tuple[float, float]] = {}
+    parsed_edges: list[dict[str, Any]] = []
+    window_ttc_stops: list[tuple[float, float]] = []
+    citywide_bldg_pts: list[Point] = []
+    total_pilot_buildings = 0
+    raw_facs: list[dict[str, Any]] = []
 
-            cur.execute(
-                """
-                SELECT
-                    edge_id,
-                    source_node,
-                    target_node,
-                    road_class,
-                    length_m::float AS length_m,
-                    pedestrian_allowed,
-                    vehicle_allowed,
-                    ST_AsText(geom_2952) AS wkt_2952
-                FROM network_edges
-                WHERE snapshot_id = %s
-                ORDER BY edge_id
-                """,
-                (snapshot_id,),
-            )
-            raw_edges = cur.fetchall()
+    if in_pilot:
+        if include_road_restrictions:
+            rr_bundle = load_pilot_road_restrictions(snapshot_id=snapshot_id, dsn=dsn)
+            edge_penalties = {int(k): float(v) for k, v in rr_bundle.get("edge_capacity_penalties", {}).items()}
+            restrictions_applied = int(rr_bundle.get("returned", 0))
 
-            cur.execute("SELECT COUNT(*)::int AS cnt FROM buildings_3d WHERE snapshot_id = %s", (snapshot_id,))
-            total_pilot_buildings = int(cur.fetchone()["cnt"])
-
-            cur.execute(
-                """
-                SELECT
-                    facility_id,
-                    name,
-                    property_type,
-                    lon::float AS lon,
-                    lat::float AS lat,
-                    ST_X(geom_2952)::float AS x,
-                    ST_Y(geom_2952)::float AS y
-                FROM energy_facilities
-                WHERE ST_Intersects(
-                    geom_2952,
-                    ST_Transform(ST_MakeEnvelope(%s, %s, %s, %s, 4326), 2952)
+        with get_connection(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT node_id, ST_X(geom_2952)::float AS x, ST_Y(geom_2952)::float AS y
+                    FROM network_nodes
+                    WHERE snapshot_id = %s
+                    """,
+                    (snapshot_id,),
                 )
-                ORDER BY name ASC
-                """,
-                (
-                    YONGE_EGLINTON_PILOT.west,
-                    YONGE_EGLINTON_PILOT.south,
-                    YONGE_EGLINTON_PILOT.east,
-                    YONGE_EGLINTON_PILOT.north,
-                ),
+                all_nodes_xy = {
+                    int(r["node_id"]): (float(r["x"]), float(r["y"])) for r in cur.fetchall()
+                }
+
+                cur.execute(
+                    """
+                    SELECT
+                        edge_id,
+                        source_node,
+                        target_node,
+                        road_class,
+                        length_m::float AS length_m,
+                        pedestrian_allowed,
+                        vehicle_allowed,
+                        ST_AsText(geom_2952) AS wkt_2952
+                    FROM network_edges
+                    WHERE snapshot_id = %s
+                    ORDER BY edge_id
+                    """,
+                    (snapshot_id,),
+                )
+                for row in cur.fetchall():
+                    parsed_edges.append(
+                        {
+                            "edge_id": int(row["edge_id"]),
+                            "u": int(row["source_node"]),
+                            "v": int(row["target_node"]),
+                            "road_class": str(row["road_class"] or ""),
+                            "length_m": float(row["length_m"]),
+                            "pedestrian_allowed": bool(row["pedestrian_allowed"]),
+                            "vehicle_allowed": bool(row["vehicle_allowed"]),
+                            "geom_2952": shapely_wkt.loads(str(row["wkt_2952"])),
+                        }
+                    )
+
+                cur.execute("SELECT COUNT(*)::int AS cnt FROM buildings_3d WHERE snapshot_id = %s", (snapshot_id,))
+                total_pilot_buildings = int(cur.fetchone()["cnt"])
+
+                cur.execute(
+                    """
+                    SELECT
+                        facility_id,
+                        name,
+                        property_type,
+                        lon::float AS lon,
+                        lat::float AS lat,
+                        ST_X(geom_2952)::float AS x,
+                        ST_Y(geom_2952)::float AS y
+                    FROM energy_facilities
+                    WHERE ST_Intersects(
+                        geom_2952,
+                        ST_Transform(ST_MakeEnvelope(%s, %s, %s, %s, 4326), 2952)
+                    )
+                    ORDER BY name ASC
+                    """,
+                    (
+                        YONGE_EGLINTON_PILOT.west,
+                        YONGE_EGLINTON_PILOT.south,
+                        YONGE_EGLINTON_PILOT.east,
+                        YONGE_EGLINTON_PILOT.north,
+                    ),
+                )
+                raw_facs = cur.fetchall()
+        window_ttc_stops = list(_load_pilot_gtfs_stop_points_2952())
+    else:
+        net_win = load_citywide_window(ox, oy, window_radius_m)
+        all_nodes_xy = net_win["nodes_xy"]
+        parsed_edges = net_win["edges"]
+        window_ttc_stops = net_win["ttc_stops_2952"]
+        if include_road_restrictions:
+            edge_penalties, restrictions_applied = _match_citywide_road_penalties(
+                ox, oy, window_radius_m, parsed_edges
             )
-            raw_facs = cur.fetchall()
+        citywide_bldg_pts = _load_duckdb_window_building_points_2952(ox, oy, window_radius_m)
+        total_pilot_buildings = len(citywide_bldg_pts)
+
+        with get_connection(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        facility_id,
+                        name,
+                        property_type,
+                        lon::float AS lon,
+                        lat::float AS lat,
+                        ST_X(geom_2952)::float AS x,
+                        ST_Y(geom_2952)::float AS y
+                    FROM energy_facilities
+                    WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), %s)
+                    ORDER BY geom_2952 <-> ST_SetSRID(ST_MakePoint(%s, %s), 2952)
+                    LIMIT 25
+                    """,
+                    (ox, oy, window_radius_m, ox, oy),
+                )
+                raw_facs = cur.fetchall()
 
     # Build immutable baseline & scenario graphs
     G_base = nx.MultiGraph()
     G_scen = nx.MultiGraph()
     allowed_edges: list[dict[str, Any]] = []
 
-    for row in raw_edges:
+    for row in parsed_edges:
         eid = int(row["edge_id"])
-        u = int(row["source_node"])
-        v = int(row["target_node"])
+        u = int(row["u"])
+        v = int(row["v"])
         ped = bool(row["pedestrian_allowed"])
         veh = bool(row["vehicle_allowed"])
         if not _edge_allowed_for_mode(mode, ped, veh):
@@ -370,92 +501,157 @@ def simulate_accessibility(
         pen = edge_penalties.get(eid, 0.0)
         scen_sec = base_sec * (1.0 + pen * slowdown_coeff)
 
-        geom_2952 = shapely_wkt.loads(str(row["wkt_2952"]))
-        allowed_edges.append({"edge_id": eid, "u": u, "v": v, "geom_2952": geom_2952})
+        allowed_edges.append({"edge_id": eid, "u": u, "v": v, "geom_2952": row["geom_2952"]})
 
         G_base.add_edge(u, v, key=eid, edge_id=eid, travel_sec=base_sec)
         if eid not in disabled_lookup:
             G_scen.add_edge(u, v, key=eid, edge_id=eid, travel_sec=scen_sec)
 
     if G_base.number_of_nodes() == 0:
-        raise ValueError(f"No routable network edges available for mode '{mode}' in snapshot {snapshot_id}.")
+        raise ValueError(f"No routable network edges available for mode '{mode}' near ({lon:.4f}, {lat:.4f}).")
 
     active_nodes_xy = {nid: all_nodes_xy[nid] for nid in G_base.nodes() if nid in all_nodes_xy}
     snapped_node_id, snap_distance_m = _nearest_node(ox, oy, active_nodes_xy)
     origin_node_xy = active_nodes_xy[snapped_node_id]
 
-    base_dist = nx.single_source_dijkstra_path_length(G_base, snapped_node_id, weight="travel_sec")
+    dijkstra_cutoff_sec = float(max(cutoffs)) * 60.0 + 300.0
+    base_dist = nx.single_source_dijkstra_path_length(
+        G_base, snapped_node_id, cutoff=dijkstra_cutoff_sec, weight="travel_sec"
+    )
     scen_dist = (
-        nx.single_source_dijkstra_path_length(G_scen, snapped_node_id, weight="travel_sec")
+        nx.single_source_dijkstra_path_length(
+            G_scen, snapped_node_id, cutoff=dijkstra_cutoff_sec, weight="travel_sec"
+        )
         if G_scen.has_node(snapped_node_id)
         else {}
     )
 
-    # Evaluate isochrone bands + exact PostGIS building counts
+    # Evaluate isochrone bands + exact building counts
     bands: list[IsochroneBand] = []
-    with get_connection(dsn) as conn:
-        with conn.cursor() as cur:
-            for t_min in cutoffs:
-                cutoff_sec = float(t_min) * 60.0
-                base_shed = _build_band_shed_2952(origin_node_xy, base_dist, allowed_edges, cutoff_sec)
-                scen_shed = _build_band_shed_2952(origin_node_xy, scen_dist, [e for e in allowed_edges if e["edge_id"] not in disabled_lookup], cutoff_sec)
-
-                base_area_km2 = round(float(base_shed.area) / 1_000_000.0, 3) if base_shed is not None else 0.0
-                scen_area_km2 = round(float(scen_shed.area) / 1_000_000.0, 3) if scen_shed is not None else 0.0
-                area_delta_pct = (
-                    round(((scen_area_km2 - base_area_km2) / base_area_km2) * 100.0, 1)
-                    if base_area_km2 > 0
-                    else 0.0
-                )
-
-                base_bldgs = 0
-                if base_shed is not None and not base_shed.is_empty:
-                    cur.execute(
-                        "SELECT COUNT(*)::int AS cnt FROM buildings_3d WHERE snapshot_id = %s AND ST_Intersects(footprint_2952, ST_GeomFromText(%s, 2952))",
-                        (snapshot_id, base_shed.wkt),
+    if in_pilot:
+        with get_connection(dsn) as conn:
+            with conn.cursor() as cur:
+                for t_min in cutoffs:
+                    cutoff_sec = float(t_min) * 60.0
+                    base_shed = _build_band_shed_2952(origin_node_xy, base_dist, allowed_edges, cutoff_sec)
+                    scen_shed = _build_band_shed_2952(
+                        origin_node_xy,
+                        scen_dist,
+                        [e for e in allowed_edges if e["edge_id"] not in disabled_lookup],
+                        cutoff_sec,
                     )
-                    base_bldgs = int(cur.fetchone()["cnt"])
 
-                scen_bldgs = 0
-                if scen_shed is not None and not scen_shed.is_empty:
-                    cur.execute(
-                        "SELECT COUNT(*)::int AS cnt FROM buildings_3d WHERE snapshot_id = %s AND ST_Intersects(footprint_2952, ST_GeomFromText(%s, 2952))",
-                        (snapshot_id, scen_shed.wkt),
+                    base_area_km2 = round(float(base_shed.area) / 1_000_000.0, 3) if base_shed is not None else 0.0
+                    scen_area_km2 = round(float(scen_shed.area) / 1_000_000.0, 3) if scen_shed is not None else 0.0
+                    area_delta_pct = (
+                        round(((scen_area_km2 - base_area_km2) / base_area_km2) * 100.0, 1)
+                        if base_area_km2 > 0
+                        else 0.0
                     )
-                    scen_bldgs = int(cur.fetchone()["cnt"])
 
-                base_geojson = (
-                    {
-                        "type": "Feature",
-                        "properties": {"minutes": t_min, "variant": "baseline"},
-                        "geometry": mapping(transform(TO_DISPLAY, base_shed)),
-                    }
-                    if base_shed is not None
-                    else None
-                )
-                scen_geojson = (
-                    {
-                        "type": "Feature",
-                        "properties": {"minutes": t_min, "variant": "scenario"},
-                        "geometry": mapping(transform(TO_DISPLAY, scen_shed)),
-                    }
-                    if scen_shed is not None
-                    else None
-                )
+                    base_bldgs = 0
+                    if base_shed is not None and not base_shed.is_empty:
+                        cur.execute(
+                            "SELECT COUNT(*)::int AS cnt FROM buildings_3d WHERE snapshot_id = %s AND ST_Intersects(footprint_2952, ST_GeomFromText(%s, 2952))",
+                            (snapshot_id, base_shed.wkt),
+                        )
+                        base_bldgs = int(cur.fetchone()["cnt"])
 
-                bands.append(
-                    IsochroneBand(
-                        minutes=t_min,
-                        baseline_area_km2=base_area_km2,
-                        scenario_area_km2=scen_area_km2,
-                        area_delta_pct=area_delta_pct,
-                        baseline_buildings_reached=base_bldgs,
-                        scenario_buildings_reached=scen_bldgs,
-                        buildings_delta=scen_bldgs - base_bldgs,
-                        baseline_geometry_4326=base_geojson,
-                        scenario_geometry_4326=scen_geojson,
+                    scen_bldgs = 0
+                    if scen_shed is not None and not scen_shed.is_empty:
+                        cur.execute(
+                            "SELECT COUNT(*)::int AS cnt FROM buildings_3d WHERE snapshot_id = %s AND ST_Intersects(footprint_2952, ST_GeomFromText(%s, 2952))",
+                            (snapshot_id, scen_shed.wkt),
+                        )
+                        scen_bldgs = int(cur.fetchone()["cnt"])
+
+                    bands.append(
+                        IsochroneBand(
+                            minutes=t_min,
+                            baseline_area_km2=base_area_km2,
+                            scenario_area_km2=scen_area_km2,
+                            area_delta_pct=area_delta_pct,
+                            baseline_buildings_reached=base_bldgs,
+                            scenario_buildings_reached=scen_bldgs,
+                            buildings_delta=scen_bldgs - base_bldgs,
+                            baseline_geometry_4326=(
+                                {
+                                    "type": "Feature",
+                                    "properties": {"minutes": t_min, "variant": "baseline"},
+                                    "geometry": mapping(transform(TO_DISPLAY, base_shed)),
+                                }
+                                if base_shed is not None
+                                else None
+                            ),
+                            scenario_geometry_4326=(
+                                {
+                                    "type": "Feature",
+                                    "properties": {"minutes": t_min, "variant": "scenario"},
+                                    "geometry": mapping(transform(TO_DISPLAY, scen_shed)),
+                                }
+                                if scen_shed is not None
+                                else None
+                            ),
+                        )
                     )
+    else:
+        for t_min in cutoffs:
+            cutoff_sec = float(t_min) * 60.0
+            base_shed = _build_band_shed_2952(origin_node_xy, base_dist, allowed_edges, cutoff_sec)
+            scen_shed = _build_band_shed_2952(
+                origin_node_xy,
+                scen_dist,
+                [e for e in allowed_edges if e["edge_id"] not in disabled_lookup],
+                cutoff_sec,
+            )
+
+            base_area_km2 = round(float(base_shed.area) / 1_000_000.0, 3) if base_shed is not None else 0.0
+            scen_area_km2 = round(float(scen_shed.area) / 1_000_000.0, 3) if scen_shed is not None else 0.0
+            area_delta_pct = (
+                round(((scen_area_km2 - base_area_km2) / base_area_km2) * 100.0, 1)
+                if base_area_km2 > 0
+                else 0.0
+            )
+
+            base_bldgs = 0
+            if base_shed is not None and not base_shed.is_empty:
+                prep_base = prep(base_shed)
+                base_bldgs = sum(1 for pt in citywide_bldg_pts if prep_base.contains(pt))
+
+            scen_bldgs = 0
+            if scen_shed is not None and not scen_shed.is_empty:
+                prep_scen = prep(scen_shed)
+                scen_bldgs = sum(1 for pt in citywide_bldg_pts if prep_scen.contains(pt))
+
+            bands.append(
+                IsochroneBand(
+                    minutes=t_min,
+                    baseline_area_km2=base_area_km2,
+                    scenario_area_km2=scen_area_km2,
+                    area_delta_pct=area_delta_pct,
+                    baseline_buildings_reached=base_bldgs,
+                    scenario_buildings_reached=scen_bldgs,
+                    buildings_delta=scen_bldgs - base_bldgs,
+                    baseline_geometry_4326=(
+                        {
+                            "type": "Feature",
+                            "properties": {"minutes": t_min, "variant": "baseline"},
+                            "geometry": mapping(transform(TO_DISPLAY, base_shed)),
+                        }
+                        if base_shed is not None
+                        else None
+                    ),
+                    scenario_geometry_4326=(
+                        {
+                            "type": "Feature",
+                            "properties": {"minutes": t_min, "variant": "scenario"},
+                            "geometry": mapping(transform(TO_DISPLAY, scen_shed)),
+                        }
+                        if scen_shed is not None
+                        else None
+                    ),
                 )
+            )
 
     # Evaluate civic destination travel times
     civic_destinations: list[CivicDestinationAccess] = []
@@ -464,6 +660,8 @@ def simulate_accessibility(
         if cat is None:
             continue
         dest_node, dest_snap_m = _nearest_node(float(fac["x"]), float(fac["y"]), active_nodes_xy)
+        if dest_snap_m > 350.0:
+            continue
         walk_off_net_sec = dest_snap_m / (4.8 / 3.6 if mode != "ems_drive" else 6.0)
 
         b_sec = base_dist.get(dest_node)
@@ -493,11 +691,12 @@ def simulate_accessibility(
         )
 
     # TTC transit stops within 5 minutes
-    stop_pts = _load_pilot_gtfs_stop_points_2952()
     stops_base_5m = 0
     stops_scen_5m = 0
     seen_stop_nodes: set[int] = set()
-    for sx, sy in stop_pts:
+    for sx, sy in window_ttc_stops:
+        if math.hypot(sx - ox, sy - oy) > 1200.0:
+            continue
         snid, sdist = _nearest_node(sx, sy, active_nodes_xy)
         if sdist > 150.0 or snid in seen_stop_nodes:
             continue
@@ -604,6 +803,7 @@ def simulate_accessibility(
         scenario_id=scenario_id,
         snapshot_id=snapshot_id,
         tenant_id=tenant_id,
+        coverage_scope=coverage_scope,
         mode=mode,
         mode_label=cfg["mode_label"],
         target_benchmark_min=target_min,
@@ -630,7 +830,12 @@ def simulate_accessibility(
         tool_version=TOOL_VERSION,
         input_hash_sha256=input_hash,
         disclosures=[
-            "Deterministic shortest-time Dijkstra paths in EPSG:2952 on Toronto Centreline v2.",
+            "Deterministic shortest-time Dijkstra paths in EPSG:2952 on Toronto Centreline v2"
+            + (
+                " (citywide 64,394-feature road index + DuckDB 3D Massing + TTC GTFS stops)."
+                if coverage_scope == "toronto_citywide"
+                else " (PostGIS pilot corridor graph)."
+            ),
             "Road restriction slowdown scales edge impedance by City Road Restrictions severity; disabled street closures sever the graph edge.",
             "EMS/Fire 4-minute target reflects NFPA 1710 travel-time benchmark (excludes turnout/dispatch time and intersection signal preemption).",
         ],

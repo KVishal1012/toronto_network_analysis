@@ -748,6 +748,7 @@ export interface AccessibilityResult {
   scenario_id: string;
   snapshot_id: string;
   tenant_id: string;
+  coverage_scope?: 'yonge_eglinton_pilot' | 'toronto_citywide';
   mode: AccessibilityMode;
   mode_label: string;
   target_benchmark_min: number;
@@ -922,4 +923,23 @@ export interface SavedSiteItem {
   zoningCode: string | null;
   heightCapM: number | null;
   savedAt: string;
+}
+
+export interface SiteComparisonItem extends SiteDossier {
+  display_label: string;
+  height_headroom_m: number | null;
+  nearby_apps_count: number;
+  under_review_apps_count: number;
+  nearby_roads_count: number;
+  high_impact_roads_count: number;
+  nearest_facility_name: string | null;
+  nearest_facility_m: number | null;
+}
+
+export interface SiteComparisonResponse {
+  count: number;
+  comparison_sha256: string;
+  tool_version: string;
+  sites: SiteComparisonItem[];
+  markdown: string;
 }
