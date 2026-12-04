@@ -1430,3 +1430,29 @@ body,
     display: none !important;
   }
 }
+
+.overlay-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch-choro {
+  background: #2563eb;
+  border: 1px solid #1e3a8a;
+}
+
+.nbhd-brief-body {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.nbhd-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px 18px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}

@@ -343,3 +343,60 @@ CREATE INDEX IF NOT EXISTS idx_energy_facilities_geom ON energy_facilities USING
 CREATE INDEX IF NOT EXISTS idx_energy_facilities_fts ON energy_facilities USING GIN (
     to_tsvector('simple', COALESCE(name, '') || ' ' || COALESCE(address, ''))
 );
+
+-- 8. Citywide Active Building Permits & 158 Official Toronto Neighbourhoods (Sprint D)
+CREATE TABLE IF NOT EXISTS citywide_building_permits (
+    permit_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    permit_num TEXT NOT NULL,
+    permit_type TEXT NOT NULL,
+    structure_type TEXT,
+    work_type TEXT,
+    status TEXT NOT NULL,
+    application_date DATE,
+    issued_date DATE,
+    address TEXT,
+    postal TEXT,
+    geo_id TEXT,
+    description TEXT,
+    builder_name TEXT,
+    dwelling_units_created INTEGER NOT NULL DEFAULT 0,
+    dwelling_units_lost INTEGER NOT NULL DEFAULT 0,
+    est_const_cost DOUBLE PRECISION,
+    ground_disturbance_flag BOOLEAN NOT NULL DEFAULT FALSE,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_cw_permits_geom ON citywide_building_permits USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_cw_permits_type ON citywide_building_permits (permit_type);
+CREATE INDEX IF NOT EXISTS idx_cw_permits_status ON citywide_building_permits (status);
+CREATE INDEX IF NOT EXISTS idx_cw_permits_issued ON citywide_building_permits (issued_date DESC NULLS LAST);
+CREATE INDEX IF NOT EXISTS idx_cw_permits_fts ON citywide_building_permits USING GIN (
+    to_tsvector(
+        'simple',
+        COALESCE(address, '') || ' ' || COALESCE(permit_num, '') || ' ' ||
+        COALESCE(description, '') || ' ' || COALESCE(builder_name, '')
+    )
+);
+
+CREATE TABLE IF NOT EXISTS toronto_neighbourhoods (
+    area_code TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    area_name TEXT NOT NULL,
+    classification TEXT,
+    area_km2 DOUBLE PRECISION NOT NULL DEFAULT 0,
+    centroid_lon DOUBLE PRECISION NOT NULL,
+    centroid_lat DOUBLE PRECISION NOT NULL,
+    total_apps INTEGER NOT NULL DEFAULT 0,
+    under_review_apps INTEGER NOT NULL DEFAULT 0,
+    active_permits INTEGER NOT NULL DEFAULT 0,
+    est_const_cost_total DOUBLE PRECISION NOT NULL DEFAULT 0,
+    dwelling_units_created INTEGER NOT NULL DEFAULT 0,
+    civic_facilities_count INTEGER NOT NULL DEFAULT 0,
+    high_impact_roads_count INTEGER NOT NULL DEFAULT 0,
+    geom_2952 GEOMETRY(MultiPolygon, 2952) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_to_nbhd_geom ON toronto_neighbourhoods USING GIST (geom_2952);

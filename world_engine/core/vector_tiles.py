@@ -28,8 +28,10 @@ from world_engine.db import get_connection
 
 ALLOWED_TILE_LAYERS: dict[str, int] = {
     "energy_facilities": 9,
+    "neighbourhoods": 9,
     "planning_applications": 10,
     "zoning_areas": 11,
+    "permits": 12,
     "buildings": 13,
 }
 
@@ -74,6 +76,8 @@ def render_vector_tile(
     status: str | None = None,
     ward: str | None = None,
     app_type: str | None = None,
+    permit_type: str | None = None,
+    ground_disturbance: bool = False,
     dsn: str | None = None,
 ) -> bytes:
     """Render a Mapbox Vector Tile (.pbf) for the given citywide Toronto layer."""
@@ -127,6 +131,77 @@ def render_vector_tile(
                     WHERE q.geom IS NOT NULL
                 """
                 cur.execute(sql, [z, x, y, *params])
+            elif layer == "neighbourhoods":
+                cur.execute(
+                    """
+                    SELECT ST_AsMVT(q, 'neighbourhoods', 4096, 'geom') AS mvt
+                    FROM (
+                        SELECT
+                            area_code,
+                            area_name,
+                            classification,
+                            area_km2,
+                            total_apps,
+                            under_review_apps,
+                            active_permits,
+                            ROUND((est_const_cost_total / 1000000.0)::numeric, 1)::float AS est_const_cost_m,
+                            dwelling_units_created,
+                            high_impact_roads_count,
+                            civic_facilities_count,
+                            ST_AsMVTGeom(
+                                ST_Transform(geom_2952, 3857),
+                                ST_TileEnvelope(%s, %s, %s),
+                                4096,
+                                256,
+                                true
+                            ) AS geom
+                        FROM toronto_neighbourhoods
+                        WHERE geom_2952 && ST_Transform(ST_TileEnvelope(%s, %s, %s), 2952)
+                    ) AS q
+                    WHERE q.geom IS NOT NULL
+                    """,
+                    (z, x, y, z, x, y),
+                )
+            elif layer == "permits":
+                clauses = ["geom_2952 && ST_Transform(ST_TileEnvelope(%s, %s, %s), 2952)"]
+                params = [z, x, y]
+                if permit_type and permit_type.strip():
+                    clauses.append("permit_type = %s")
+                    params.append(permit_type.strip())
+                if ground_disturbance:
+                    clauses.append("ground_disturbance_flag = TRUE")
+                where_sql = " AND ".join(clauses)
+                cur.execute(
+                    f"""
+                    SELECT ST_AsMVT(q, 'permits', 4096, 'geom') AS mvt
+                    FROM (
+                        SELECT
+                            permit_id,
+                            permit_num,
+                            permit_type,
+                            status,
+                            address,
+                            est_const_cost,
+                            dwelling_units_created,
+                            ground_disturbance_flag,
+                            lon::float AS lon,
+                            lat::float AS lat,
+                            ST_AsMVTGeom(
+                                ST_Transform(geom_2952, 3857),
+                                ST_TileEnvelope(%s, %s, %s),
+                                4096,
+                                256,
+                                true
+                            ) AS geom
+                        FROM citywide_building_permits
+                        WHERE {where_sql}
+                        ORDER BY COALESCE(est_const_cost, 0) DESC, permit_id ASC
+                        LIMIT 2500
+                    ) AS q
+                    WHERE q.geom IS NOT NULL
+                    """,
+                    [z, x, y, *params],
+                )
             elif layer == "zoning_areas":
                 cur.execute(
                     """

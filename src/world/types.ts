@@ -781,7 +781,14 @@ export interface AccessibilityResult {
 // Citywide Toronto Civic GIS Workbench Types
 // ---------------------------------------------------------------------------
 
-export type WorkbenchTab = 'applications' | 'roads' | 'energy' | 'tools';
+export type WorkbenchTab = 'applications' | 'neighbourhoods' | 'roads' | 'energy' | 'tools';
+
+export type ChoroplethMetric =
+  | 'none'
+  | 'under_review_apps'
+  | 'active_permits'
+  | 'est_const_cost_m'
+  | 'high_impact_roads_count';
 
 export interface MapBbox {
   west: number;
@@ -801,6 +808,9 @@ export interface CivicSummary {
     zoning_height_overlays: number;
     planning_applications: number;
     planning_applications_under_review: number;
+    citywide_building_permits: number;
+    citywide_permits_est_const_cost_m: number;
+    toronto_neighbourhoods: number;
     road_restrictions_citywide: number;
     road_restrictions_high_impact: number;
     energy_facilities: number;
@@ -810,6 +820,7 @@ export interface CivicSummary {
     wards: string[];
     statuses: { value: string; count: number }[];
     application_types: { value: string; count: number }[];
+    permit_types: { value: string; count: number }[];
     road_sources: string[];
     energy_property_types: string[];
   };
@@ -877,6 +888,8 @@ export interface SiteDossier {
   lat: number;
   matched_address: string | null;
   ward_name: string | null;
+  neighbourhood_name?: string | null;
+  neighbourhood_code?: string | null;
   zoning: {
     zn_zone: string | null;
     zn_holding: string | null;
@@ -898,7 +911,9 @@ export interface SiteDossier {
   } | null;
   lidar_elevation: TerrainElevationResult;
   building_permits_within_50m: number;
+  active_permits_150m_cost_m?: number;
   nearby_applications: (CivicApplicationRow & { distance_m: number })[];
+  nearby_permits?: (CitywidePermitRow & { distance_m: number })[];
   nearby_road_restrictions: (CivicRoadRestrictionRow & { distance_m: number })[];
   nearby_civic_facilities: (CivicEnergyFacilityRow & { distance_m: number })[];
   energy_benchmark: {
@@ -942,4 +957,81 @@ export interface SiteComparisonResponse {
   tool_version: string;
   sites: SiteComparisonItem[];
   markdown: string;
+}
+
+export interface CitywidePermitRow {
+  permit_id: string;
+  permit_num: string;
+  permit_type: string;
+  structure_type?: string | null;
+  work_type: string | null;
+  status: string;
+  application_date?: string | null;
+  issued_date: string | null;
+  address: string | null;
+  postal?: string | null;
+  description?: string | null;
+  builder_name: string | null;
+  dwelling_units_created: number;
+  dwelling_units_lost?: number;
+  est_const_cost: number | null;
+  ground_disturbance_flag: boolean;
+  lon?: number;
+  lat?: number;
+}
+
+export interface CivicPermitsResponse {
+  total_matching: number;
+  total_est_cost_m: number;
+  total_dwelling_units_created: number;
+  returned: number;
+  offset: number;
+  features: FeatureCollection<Point, CitywidePermitRow> & { returned: number };
+  rows: CitywidePermitRow[];
+}
+
+export interface NeighbourhoodRow {
+  area_code: string;
+  area_name: string;
+  classification: string | null;
+  area_km2: number;
+  centroid_lon: number;
+  centroid_lat: number;
+  total_apps: number;
+  under_review_apps: number;
+  active_permits: number;
+  est_const_cost_m: number;
+  dwelling_units_created: number;
+  civic_facilities_count: number;
+  high_impact_roads_count: number;
+}
+
+export interface CivicNeighbourhoodsResponse {
+  total: number;
+  rows: NeighbourhoodRow[];
+}
+
+export interface NeighbourhoodBrief extends NeighbourhoodRow {
+  top_applications: CivicApplicationRow[];
+  top_permits: CitywidePermitRow[];
+  facilities: CivicEnergyFacilityRow[];
+  brief_sha256: string;
+  tool_version: string;
+  markdown: string;
+}
+
+export interface SavedScenarioItem {
+  scenario_id: string;
+  baseline_snapshot_id: string;
+  tenant_id: string;
+  scenario_type: string;
+  title: string;
+  assumptions: Record<string, unknown>;
+  created_at: string | null;
+  metric_name: string | null;
+  metric_value: number | null;
+  metric_unit: string | null;
+  baseline_value: number | null;
+  delta_value: number | null;
+  input_hash_sha256: string | null;
 }

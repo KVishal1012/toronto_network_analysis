@@ -5,7 +5,7 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { downloadTextFile } from './csvExport';
-import type { SiteComparisonResponse, SiteDossier } from './types';
+import type { NeighbourhoodBrief, SiteComparisonResponse, SiteDossier } from './types';
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -181,6 +181,20 @@ export function printSiteDossierReport(dossier: SiteDossier): void {
           .join('')
       : '<tr><td colspan="5">No active road restrictions within 350 m.</td></tr>';
 
+  const permitRows =
+    dossier.nearby_permits && dossier.nearby_permits.length > 0
+      ? dossier.nearby_permits
+          .map(
+            (p) =>
+              `<tr><td><code>${escapeHtml(p.permit_num)}</code></td><td>${escapeHtml(p.permit_type)}</td><td>${escapeHtml(
+                p.status
+              )}</td><td>${
+                p.est_const_cost !== null ? `$${Math.round(p.est_const_cost).toLocaleString()}` : '—'
+              }</td><td>${Math.round(p.distance_m)} m</td></tr>`
+          )
+          .join('')
+      : '<tr><td colspan="5">No citywide building permits recorded within 150 m.</td></tr>';
+
   const body = `
     <header class="report-header">
       <div>
@@ -242,6 +256,12 @@ export function printSiteDossierReport(dossier: SiteDossier): void {
     <table>
       <thead><tr><th>App #</th><th>Type</th><th>Status</th><th>Address</th><th>Dist.</th></tr></thead>
       <tbody>${appsRows}</tbody>
+    </table>
+
+    <h2>Nearby Active Building Permits (within 150 m)</h2>
+    <table>
+      <thead><tr><th>Permit #</th><th>Type</th><th>Status</th><th>Est. Value</th><th>Dist.</th></tr></thead>
+      <tbody>${permitRows}</tbody>
     </table>
 
     <h2>Nearby Road Restrictions (within 350 m)</h2>
@@ -328,5 +348,95 @@ export function printSiteComparisonReport(comparison: SiteComparisonResponse): v
     `ASTER Civic — ${comparison.count}-Site Comparison`,
     body,
     `aster-civic-site-comparison-${comparison.count}.html`
+  );
+}
+
+export function printNeighbourhoodBriefReport(brief: NeighbourhoodBrief): void {
+  const appsRows =
+    brief.top_applications.length > 0
+      ? brief.top_applications
+          .map(
+            (a) =>
+              `<tr><td><code>${escapeHtml(a.application_num)}</code></td><td>${escapeHtml(
+                a.application_type || '—'
+              )}</td><td>${escapeHtml(a.status || '—')}</td><td>${escapeHtml(a.address || '—')}</td></tr>`
+          )
+          .join('')
+      : '<tr><td colspan="4">No development applications recorded in this neighbourhood.</td></tr>';
+
+  const permitRows =
+    brief.top_permits.length > 0
+      ? brief.top_permits
+          .map(
+            (p) =>
+              `<tr><td><code>${escapeHtml(p.permit_num)}</code></td><td>${escapeHtml(p.permit_type)}</td><td>${escapeHtml(
+                p.address || '—'
+              )}</td><td>${
+                p.est_const_cost !== null ? `$${Math.round(p.est_const_cost).toLocaleString()}` : '—'
+              }</td><td>${p.dwelling_units_created > 0 ? `+${p.dwelling_units_created}` : '0'}</td></tr>`
+          )
+          .join('')
+      : '<tr><td colspan="5">No active building permits recorded.</td></tr>';
+
+  const body = `
+    <header class="report-header">
+      <div>
+        <div class="brand-kicker">ASTER Civic · City of Toronto Neighbourhood Brief</div>
+        <h1>${escapeHtml(brief.area_name)} (#${escapeHtml(brief.area_code)})</h1>
+        <div class="subtitle">${escapeHtml(brief.classification || 'City of Toronto Neighbourhood')} · ${brief.area_km2.toFixed(
+          2
+        )} km²</div>
+      </div>
+      <div class="meta-right">
+        <div><strong>Generated:</strong> ${new Date().toISOString().slice(0, 10)}</div>
+        <div><strong>CRS Engine:</strong> EPSG:2952</div>
+      </div>
+    </header>
+
+    <section class="kpi-row">
+      <div class="kpi-card">
+        <div class="k">AIC Pipeline</div>
+        <div class="v">${brief.under_review_apps.toLocaleString()} Under Review</div>
+        <div class="s">${brief.total_apps.toLocaleString()} total AIC applications</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">Active Permits</div>
+        <div class="v">${brief.active_permits.toLocaleString()}</div>
+        <div class="s">+$${brief.dwelling_units_created.toLocaleString()} new housing units</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">Est. Construction Value</div>
+        <div class="v">$${brief.est_const_cost_m.toLocaleString()}M</div>
+        <div class="s">Reported across active permits</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">Civic Ops &amp; Assets</div>
+        <div class="v">${brief.high_impact_roads_count} High-Impact Road Ops</div>
+        <div class="s">${brief.civic_facilities_count} municipal reporting facilities</div>
+      </div>
+    </section>
+
+    <h2>Key AIC Development Applications</h2>
+    <table>
+      <thead><tr><th>App #</th><th>Type</th><th>Status</th><th>Address</th></tr></thead>
+      <tbody>${appsRows}</tbody>
+    </table>
+
+    <h2>Largest Active Building Permits</h2>
+    <table>
+      <thead><tr><th>Permit #</th><th>Type</th><th>Address</th><th>Est. Value</th><th>New Units</th></tr></thead>
+      <tbody>${permitRows}</tbody>
+    </table>
+
+    <footer class="footer">
+      <span>Sources: City of Toronto Open Data (Neighbourhoods, AIC Applications, Active Building Permits, Road Restrictions)</span>
+      <span>SHA-256: <code>${escapeHtml(brief.brief_sha256.slice(0, 24))}…</code></span>
+    </footer>
+  `;
+
+  openPrintHtml(
+    `Neighbourhood Brief — ${brief.area_name}`,
+    body,
+    `toronto-neighbourhood-${brief.area_code}.html`
   );
 }

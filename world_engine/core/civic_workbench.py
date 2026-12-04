@@ -212,6 +212,29 @@ def get_civic_summary(dsn: str | None = None) -> dict[str, Any]:
             )
             energy_types = [str(r["property_type"]) for r in cur.fetchall()]
 
+            cur.execute(
+                """
+                SELECT
+                    COUNT(*)::int AS permit_cnt,
+                    ROUND((COALESCE(SUM(est_const_cost), 0) / 1000000.0)::numeric, 1)::float AS est_cost_m
+                FROM citywide_building_permits
+                """
+            )
+            cw_perm = cur.fetchone()
+            cur.execute("SELECT COUNT(*)::int AS n FROM toronto_neighbourhoods")
+            nbhd_cnt = int(cur.fetchone()["n"])
+            cur.execute(
+                """
+                SELECT permit_type, COUNT(*)::int AS n
+                FROM citywide_building_permits
+                WHERE permit_type IS NOT NULL AND permit_type <> ''
+                GROUP BY permit_type
+                ORDER BY n DESC
+                LIMIT 20
+                """
+            )
+            permit_types = [{"value": str(r["permit_type"]), "count": int(r["n"])} for r in cur.fetchall()]
+
     return {
         "city": "City of Toronto",
         "tool_version": TOOL_VERSION,
@@ -223,6 +246,9 @@ def get_civic_summary(dsn: str | None = None) -> dict[str, Any]:
             "zoning_height_overlays": height_cnt,
             "planning_applications": app_cnt,
             "planning_applications_under_review": under_review_cnt,
+            "citywide_building_permits": int(cw_perm["permit_cnt"]),
+            "citywide_permits_est_const_cost_m": float(cw_perm["est_cost_m"] or 0.0),
+            "toronto_neighbourhoods": nbhd_cnt,
             "road_restrictions_citywide": road_bundle["total"],
             "road_restrictions_high_impact": road_bundle["impact_counts"]["High"],
             "energy_facilities": energy_cnt,
@@ -232,6 +258,7 @@ def get_civic_summary(dsn: str | None = None) -> dict[str, Any]:
             "wards": wards,
             "statuses": statuses,
             "application_types": app_types,
+            "permit_types": permit_types,
             "road_sources": road_bundle["sources"],
             "energy_property_types": energy_types,
         },
@@ -713,17 +740,66 @@ def get_citywide_site_dossier(
                 for r in cur.fetchall()
             ]
 
-            # 4. Active Building Permits within 50 m (pilot coverage)
+            # 4. Citywide Active Building Permits within 50 m & detailed list within 150 m
             cur.execute(
                 """
                 SELECT COUNT(*)::int AS cnt
-                FROM building_permits
-                WHERE snapshot_id = %s
-                  AND ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 50.0)
+                FROM citywide_building_permits
+                WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 50.0)
                 """,
-                (DEFAULT_SNAPSHOT_ID, x_m, y_m),
+                (x_m, y_m),
             )
             permits_50m = int(cur.fetchone()["cnt"])
+
+            cur.execute(
+                """
+                SELECT
+                    permit_id, permit_num, permit_type, work_type, status,
+                    issued_date, address, builder_name, est_const_cost,
+                    dwelling_units_created, ground_disturbance_flag,
+                    ROUND(ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952))::numeric, 0)::float AS distance_m
+                FROM citywide_building_permits
+                WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 150.0)
+                ORDER BY ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)) ASC,
+                         COALESCE(est_const_cost, 0) DESC,
+                         issued_date DESC NULLS LAST
+                LIMIT 8
+                """,
+                (x_m, y_m, x_m, y_m, x_m, y_m),
+            )
+            nearby_permits = [
+                {
+                    "permit_id": str(r["permit_id"]),
+                    "permit_num": str(r["permit_num"]),
+                    "permit_type": str(r["permit_type"]),
+                    "work_type": r["work_type"],
+                    "status": str(r["status"]),
+                    "issued_date": r["issued_date"].isoformat() if r["issued_date"] else None,
+                    "address": r["address"],
+                    "builder_name": r["builder_name"],
+                    "est_const_cost": float(r["est_const_cost"]) if r["est_const_cost"] is not None else None,
+                    "dwelling_units_created": int(r["dwelling_units_created"] or 0),
+                    "ground_disturbance_flag": bool(r["ground_disturbance_flag"]),
+                    "distance_m": float(r["distance_m"]),
+                }
+                for r in cur.fetchall()
+            ]
+            active_permits_150m_cost_m = round(
+                sum((p["est_const_cost"] or 0.0) for p in nearby_permits) / 1_000_000.0,
+                2,
+            )
+
+            # 4b. Neighbourhood Lookup (158 Official City of Toronto Neighbourhoods)
+            cur.execute(
+                """
+                SELECT area_code, area_name
+                FROM toronto_neighbourhoods
+                WHERE ST_Intersects(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952))
+                LIMIT 1
+                """,
+                (x_m, y_m),
+            )
+            nbhd_row = cur.fetchone()
 
             # 5. Nearby Civic & Municipal Energy Facilities within 1,000 m
             cur.execute(
@@ -794,6 +870,8 @@ def get_citywide_site_dossier(
 
     matched_address = str(addr_row["full_address"]) if addr_row else None
     ward_name = next((a["ward_name"] for a in nearby_apps if a.get("ward_name")), None)
+    neighbourhood_name = str(nbhd_row["area_name"]) if nbhd_row else None
+    neighbourhood_code = str(nbhd_row["area_code"]) if nbhd_row else None
 
     payload_hash = hashlib.sha256(
         json.dumps(
@@ -801,9 +879,11 @@ def get_citywide_site_dossier(
                 "lon": round(lon, 6),
                 "lat": round(lat, 6),
                 "address": matched_address,
+                "neighbourhood_code": neighbourhood_code,
                 "zoning": z_row["zn_zone"] if z_row else None,
                 "height_cap": zh_row["ht_label_m"] if zh_row else None,
                 "apps": [a["application_num"] for a in nearby_apps],
+                "permits": [p["permit_num"] for p in nearby_permits],
                 "tool_version": TOOL_VERSION,
             },
             sort_keys=True,
@@ -815,7 +895,8 @@ def get_citywide_site_dossier(
         f"# City of Toronto Site Dossier — {title}",
         "",
         f"- **Coordinates (WGS84):** `{lat:.6f}, {lon:.6f}` (Metric `EPSG:2952`: `{x_m:.1f} E, {y_m:.1f} N`)",
-        f"- **Ward (nearest AIC record):** {ward_name or 'Toronto'}",
+        f"- **Ward / Neighbourhood:** {ward_name or 'Toronto'}"
+        + (f" · {neighbourhood_name} (#{neighbourhood_code})" if neighbourhood_name else ""),
         f"- **Zoning By-law 569-2013:** `{z_row['zn_zone'] if z_row else 'Outside zone layer'}`"
         + (f" · FSI Cap: `{z_row['fsi_total']}`" if z_row and z_row["fsi_total"] is not None else "")
         + (f" · Max Height Overlay: `{zh_row['ht_label_m']} m`" if zh_row and zh_row["ht_label_m"] is not None else ""),
@@ -832,6 +913,13 @@ def get_citywide_site_dossier(
         for a in nearby_apps:
             md_lines.append(
                 f"- **{a['application_num']}** ({a['application_type'] or 'App'} · {a['status'] or 'Recorded'} · {int(a['distance_m'])} m): {a['address'] or ''} — {a['description'] or ''}"
+            )
+    if nearby_permits:
+        md_lines.extend(["", "## Nearby Active Building Permits (within 150 m)"])
+        for p in nearby_permits:
+            cost_str = f" · ${p['est_const_cost']:,.0f}" if p["est_const_cost"] is not None else ""
+            md_lines.append(
+                f"- **{p['permit_num']}** ({p['permit_type']} · {p['status']} · {int(p['distance_m'])} m{cost_str}): {p['address'] or ''}"
             )
     if nearby_roads:
         md_lines.extend(["", "## Nearby Road Restrictions (within 350 m)"])
@@ -852,6 +940,8 @@ def get_citywide_site_dossier(
         "lat": round(lat, 6),
         "matched_address": matched_address,
         "ward_name": ward_name,
+        "neighbourhood_name": neighbourhood_name,
+        "neighbourhood_code": neighbourhood_code,
         "zoning": {
             "zn_zone": z_row["zn_zone"] if z_row else None,
             "zn_holding": z_row["zn_holding"] if z_row else None,
@@ -865,7 +955,9 @@ def get_citywide_site_dossier(
         "building": bldg,
         "lidar_elevation": lidar.model_dump(),
         "building_permits_within_50m": permits_50m,
+        "active_permits_150m_cost_m": active_permits_150m_cost_m,
         "nearby_applications": nearby_apps,
+        "nearby_permits": nearby_permits,
         "nearby_road_restrictions": nearby_roads,
         "nearby_civic_facilities": nearby_facilities,
         "energy_benchmark": (
@@ -1028,5 +1120,348 @@ def compare_citywide_sites(
         "comparison_sha256": comparison_sha,
         "tool_version": TOOL_VERSION,
         "sites": compared,
+        "markdown": "\n".join(md_lines),
+    }
+
+
+def query_citywide_permits(
+    *,
+    q: str | None = None,
+    permit_type: str | None = None,
+    status: str | None = None,
+    ground_disturbance_only: bool = False,
+    min_cost: float | None = None,
+    west: float | None = None,
+    south: float | None = None,
+    east: float | None = None,
+    north: float | None = None,
+    limit: int = 150,
+    offset: int = 0,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Filter, search, and summarize all citywide Active Building Permits."""
+    clauses = ["TRUE"]
+    params: list[Any] = []
+
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        clauses.append(
+            "(address ILIKE %s OR permit_num ILIKE %s OR description ILIKE %s OR builder_name ILIKE %s)"
+        )
+        params.extend([like, like, like, like])
+    if permit_type and permit_type.strip():
+        clauses.append("permit_type = %s")
+        params.append(permit_type.strip())
+    if status and status.strip():
+        clauses.append("status = %s")
+        params.append(status.strip())
+    if ground_disturbance_only:
+        clauses.append("ground_disturbance_flag = TRUE")
+    if min_cost is not None and min_cost > 0:
+        clauses.append("est_const_cost >= %s")
+        params.append(float(min_cost))
+    if None not in (west, south, east, north):
+        clauses.append("lon BETWEEN %s AND %s AND lat BETWEEN %s AND %s")
+        params.extend([float(west), float(east), float(south), float(north)])  # type: ignore[arg-type]
+
+    where_sql = " AND ".join(clauses)
+    safe_limit = max(1, min(500, int(limit)))
+    safe_offset = max(0, int(offset))
+
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT
+                    COUNT(*)::int AS total,
+                    ROUND((COALESCE(SUM(est_const_cost), 0) / 1000000.0)::numeric, 1)::float AS cost_m,
+                    COALESCE(SUM(dwelling_units_created), 0)::int AS units_created
+                FROM citywide_building_permits
+                WHERE {where_sql}
+                """,
+                params,
+            )
+            agg = cur.fetchone()
+
+            cur.execute(
+                f"""
+                SELECT
+                    permit_id, permit_num, permit_type, structure_type, work_type, status,
+                    application_date, issued_date, address, postal, description, builder_name,
+                    dwelling_units_created, dwelling_units_lost, est_const_cost,
+                    ground_disturbance_flag, lon::float AS lon, lat::float AS lat
+                FROM citywide_building_permits
+                WHERE {where_sql}
+                ORDER BY COALESCE(est_const_cost, 0) DESC, issued_date DESC NULLS LAST, permit_id ASC
+                LIMIT %s OFFSET %s
+                """,
+                [*params, safe_limit, safe_offset],
+            )
+            db_rows = cur.fetchall()
+
+    rows: list[dict[str, Any]] = []
+    features: list[dict[str, Any]] = []
+    for r in db_rows:
+        row_obj = {
+            "permit_id": str(r["permit_id"]),
+            "permit_num": str(r["permit_num"]),
+            "permit_type": str(r["permit_type"]),
+            "structure_type": r["structure_type"],
+            "work_type": r["work_type"],
+            "status": str(r["status"]),
+            "application_date": r["application_date"].isoformat() if r["application_date"] else None,
+            "issued_date": r["issued_date"].isoformat() if r["issued_date"] else None,
+            "address": r["address"],
+            "postal": r["postal"],
+            "description": r["description"],
+            "builder_name": r["builder_name"],
+            "dwelling_units_created": int(r["dwelling_units_created"] or 0),
+            "dwelling_units_lost": int(r["dwelling_units_lost"] or 0),
+            "est_const_cost": float(r["est_const_cost"]) if r["est_const_cost"] is not None else None,
+            "ground_disturbance_flag": bool(r["ground_disturbance_flag"]),
+            "lon": round(float(r["lon"]), 6),
+            "lat": round(float(r["lat"]), 6),
+        }
+        rows.append(row_obj)
+        features.append(
+            {
+                "type": "Feature",
+                "id": row_obj["permit_id"],
+                "geometry": {"type": "Point", "coordinates": [row_obj["lon"], row_obj["lat"]]},
+                "properties": row_obj,
+            }
+        )
+
+    return {
+        "total_matching": int(agg["total"]),
+        "total_est_cost_m": float(agg["cost_m"] or 0.0),
+        "total_dwelling_units_created": int(agg["units_created"] or 0),
+        "returned": len(rows),
+        "offset": safe_offset,
+        "features": {"type": "FeatureCollection", "returned": len(features), "features": features},
+        "rows": rows,
+    }
+
+
+ALLOWED_NBHD_SORTS = {
+    "under_review_apps": "under_review_apps DESC, active_permits DESC, area_name ASC",
+    "active_permits": "active_permits DESC, est_const_cost_total DESC, area_name ASC",
+    "est_const_cost_m": "est_const_cost_total DESC, active_permits DESC, area_name ASC",
+    "dwelling_units_created": "dwelling_units_created DESC, active_permits DESC, area_name ASC",
+    "high_impact_roads_count": "high_impact_roads_count DESC, active_permits DESC, area_name ASC",
+    "area_name": "area_name ASC",
+}
+
+
+def list_toronto_neighbourhoods(
+    *,
+    q: str | None = None,
+    sort_by: str = "under_review_apps",
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Return all 158 City of Toronto Neighbourhoods with pre-aggregated civic intelligence."""
+    clauses = ["TRUE"]
+    params: list[Any] = []
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        clauses.append("(area_name ILIKE %s OR area_code ILIKE %s OR COALESCE(classification, '') ILIKE %s)")
+        params.extend([like, like, like])
+    where_sql = " AND ".join(clauses)
+    order_sql = ALLOWED_NBHD_SORTS.get(sort_by, ALLOWED_NBHD_SORTS["under_review_apps"])
+
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT
+                    area_code, area_name, classification, area_km2,
+                    centroid_lon::float AS centroid_lon, centroid_lat::float AS centroid_lat,
+                    total_apps, under_review_apps, active_permits,
+                    ROUND((est_const_cost_total / 1000000.0)::numeric, 1)::float AS est_const_cost_m,
+                    dwelling_units_created, civic_facilities_count, high_impact_roads_count
+                FROM toronto_neighbourhoods
+                WHERE {where_sql}
+                ORDER BY {order_sql}
+                """,
+                params,
+            )
+            rows = cur.fetchall()
+
+    items = [
+        {
+            "area_code": str(r["area_code"]),
+            "area_name": str(r["area_name"]),
+            "classification": r["classification"],
+            "area_km2": float(r["area_km2"]),
+            "centroid_lon": round(float(r["centroid_lon"]), 6),
+            "centroid_lat": round(float(r["centroid_lat"]), 6),
+            "total_apps": int(r["total_apps"]),
+            "under_review_apps": int(r["under_review_apps"]),
+            "active_permits": int(r["active_permits"]),
+            "est_const_cost_m": float(r["est_const_cost_m"] or 0.0),
+            "dwelling_units_created": int(r["dwelling_units_created"]),
+            "civic_facilities_count": int(r["civic_facilities_count"]),
+            "high_impact_roads_count": int(r["high_impact_roads_count"]),
+        }
+        for r in rows
+    ]
+    return {
+        "total": len(items),
+        "rows": items,
+    }
+
+
+def get_neighbourhood_brief(area_code: str, dsn: str | None = None) -> dict[str, Any]:
+    """Return an executive civic brief for one City of Toronto Neighbourhood."""
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    area_code, area_name, classification, area_km2,
+                    centroid_lon::float AS centroid_lon, centroid_lat::float AS centroid_lat,
+                    total_apps, under_review_apps, active_permits,
+                    ROUND((est_const_cost_total / 1000000.0)::numeric, 1)::float AS est_const_cost_m,
+                    dwelling_units_created, civic_facilities_count, high_impact_roads_count
+                FROM toronto_neighbourhoods
+                WHERE area_code = %s
+                """,
+                (area_code,),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise KeyError(f"Neighbourhood '{area_code}' not found.")
+
+            cur.execute(
+                """
+                SELECT p.application_id, p.application_num, p.application_type, p.status,
+                       p.address, p.date_submitted, p.description, p.lon::float AS lon, p.lat::float AS lat
+                FROM planning_applications p
+                JOIN toronto_neighbourhoods n ON n.area_code = %s
+                WHERE ST_Intersects(n.geom_2952, p.geom_2952)
+                ORDER BY (p.status = 'Under Review') DESC, p.date_submitted DESC NULLS LAST
+                LIMIT 8
+                """,
+                (area_code,),
+            )
+            top_apps = [
+                {
+                    "application_id": str(r["application_id"]),
+                    "application_num": str(r["application_num"]),
+                    "application_type": r["application_type"],
+                    "status": r["status"],
+                    "address": r["address"],
+                    "date_submitted": r["date_submitted"].isoformat() if r["date_submitted"] else None,
+                    "description": r["description"],
+                    "lon": round(float(r["lon"]), 6),
+                    "lat": round(float(r["lat"]), 6),
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                """
+                SELECT p.permit_id, p.permit_num, p.permit_type, p.status, p.address,
+                       p.est_const_cost, p.dwelling_units_created, p.builder_name,
+                       p.lon::float AS lon, p.lat::float AS lat
+                FROM citywide_building_permits p
+                JOIN toronto_neighbourhoods n ON n.area_code = %s
+                WHERE ST_Intersects(n.geom_2952, p.geom_2952)
+                ORDER BY COALESCE(p.est_const_cost, 0) DESC, p.issued_date DESC NULLS LAST
+                LIMIT 8
+                """,
+                (area_code,),
+            )
+            top_permits = [
+                {
+                    "permit_id": str(r["permit_id"]),
+                    "permit_num": str(r["permit_num"]),
+                    "permit_type": str(r["permit_type"]),
+                    "status": str(r["status"]),
+                    "address": r["address"],
+                    "est_const_cost": float(r["est_const_cost"]) if r["est_const_cost"] is not None else None,
+                    "dwelling_units_created": int(r["dwelling_units_created"] or 0),
+                    "builder_name": r["builder_name"],
+                    "lon": round(float(r["lon"]), 6),
+                    "lat": round(float(r["lat"]), 6),
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                """
+                SELECT f.facility_id, f.name, f.property_type, f.address,
+                       f.lon::float AS lon, f.lat::float AS lat
+                FROM energy_facilities f
+                JOIN toronto_neighbourhoods n ON n.area_code = %s
+                WHERE ST_Intersects(n.geom_2952, f.geom_2952)
+                ORDER BY f.name ASC
+                LIMIT 6
+                """,
+                (area_code,),
+            )
+            facilities = [
+                {
+                    "facility_id": str(r["facility_id"]),
+                    "name": str(r["name"]),
+                    "property_type": r["property_type"],
+                    "address": r["address"],
+                    "lon": round(float(r["lon"]), 6),
+                    "lat": round(float(r["lat"]), 6),
+                }
+                for r in cur.fetchall()
+            ]
+
+    brief_sha = hashlib.sha256(
+        json.dumps(
+            {
+                "area_code": str(row["area_code"]),
+                "under_review_apps": int(row["under_review_apps"]),
+                "active_permits": int(row["active_permits"]),
+                "est_const_cost_m": float(row["est_const_cost_m"] or 0.0),
+                "tool_version": TOOL_VERSION,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+
+    md_lines = [
+        f"# City of Toronto Neighbourhood Brief — {row['area_name']} (#{row['area_code']})",
+        "",
+        f"- **Area:** `{row['area_km2']} km²` · Designation: `{row['classification'] or 'City of Toronto Neighbourhood'}`",
+        f"- **Development Pipeline:** `{row['total_apps']}` AIC records (`{row['under_review_apps']}` Under Review)",
+        f"- **Active Construction:** `{row['active_permits']:,}` active permits · Est. Construction Value `${float(row['est_const_cost_m'] or 0.0):,.1f}M` · `+{int(row['dwelling_units_created']):,}` dwelling units proposed/created",
+        f"- **Civic Operations:** `{row['civic_facilities_count']}` municipal facilities · `{row['high_impact_roads_count']}` High-Impact road restrictions",
+    ]
+    if top_apps:
+        md_lines.extend(["", "## Key AIC Development Applications"])
+        for a in top_apps:
+            md_lines.append(f"- **{a['application_num']}** ({a['application_type']} · {a['status']}): {a['address'] or ''}")
+    if top_permits:
+        md_lines.extend(["", "## Largest Active Building Permits"])
+        for p in top_permits:
+            c = f"${p['est_const_cost']:,.0f}" if p["est_const_cost"] is not None else "Cost unrecorded"
+            md_lines.append(f"- **{p['permit_num']}** ({p['permit_type']} · {c}): {p['address'] or ''}")
+    md_lines.extend(["", f"Brief SHA-256: `{brief_sha}`"])
+
+    return {
+        "area_code": str(row["area_code"]),
+        "area_name": str(row["area_name"]),
+        "classification": row["classification"],
+        "area_km2": float(row["area_km2"]),
+        "centroid_lon": round(float(row["centroid_lon"]), 6),
+        "centroid_lat": round(float(row["centroid_lat"]), 6),
+        "total_apps": int(row["total_apps"]),
+        "under_review_apps": int(row["under_review_apps"]),
+        "active_permits": int(row["active_permits"]),
+        "est_const_cost_m": float(row["est_const_cost_m"] or 0.0),
+        "dwelling_units_created": int(row["dwelling_units_created"]),
+        "civic_facilities_count": int(row["civic_facilities_count"]),
+        "high_impact_roads_count": int(row["high_impact_roads_count"]),
+        "top_applications": top_apps,
+        "top_permits": top_permits,
+        "facilities": facilities,
+        "brief_sha256": brief_sha,
+        "tool_version": TOOL_VERSION,
         "markdown": "\n".join(md_lines),
     }

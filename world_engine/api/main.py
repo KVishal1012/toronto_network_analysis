@@ -38,11 +38,15 @@ from world_engine.core.civic_workbench import (
     compare_citywide_sites,
     get_civic_summary,
     get_citywide_site_dossier,
+    get_neighbourhood_brief,
+    list_toronto_neighbourhoods,
     query_citywide_buildings,
     query_citywide_energy,
+    query_citywide_permits,
     query_citywide_road_restrictions,
     query_planning_applications,
 )
+from world_engine.core.scenario_history import delete_saved_scenario, list_saved_scenarios
 from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
 from world_engine.core.matrix_pulse import (
     MatrixTelemetryResponse,
@@ -966,12 +970,24 @@ def get_vector_tile(
     status: str | None = Query(None),
     ward: str | None = Query(None),
     app_type: str | None = Query(None),
+    permit_type: str | None = Query(None),
+    ground_disturbance: bool = Query(False),
 ) -> Response:
     """Serve PostGIS ST_AsMVT / DuckDB Mapbox Vector Tiles (.pbf) for citywide 60 FPS layers."""
     if layer not in ALLOWED_TILE_LAYERS:
         raise HTTPException(status_code=404, detail=f"Unknown vector tile layer '{layer}'.")
     try:
-        payload = render_vector_tile(layer, z, x, y, status=status, ward=ward, app_type=app_type)
+        payload = render_vector_tile(
+            layer,
+            z,
+            x,
+            y,
+            status=status,
+            ward=ward,
+            app_type=app_type,
+            permit_type=permit_type,
+            ground_disturbance=ground_disturbance,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -979,3 +995,69 @@ def get_vector_tile(
     if not payload:
         return Response(status_code=204, headers=headers)
     return Response(content=payload, media_type="application/vnd.mapbox-vector-tile", headers=headers)
+
+
+@app.get("/v1/civic/permits")
+def civic_permits(
+    q: str | None = Query(None),
+    permit_type: str | None = Query(None),
+    status: str | None = Query(None),
+    ground_disturbance_only: bool = Query(False),
+    min_cost: float | None = Query(None, ge=0),
+    west: float | None = Query(None),
+    south: float | None = Query(None),
+    east: float | None = Query(None),
+    north: float | None = Query(None),
+    limit: int = Query(150, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    """Filter, search, and summarize all citywide Toronto Active Building Permits."""
+    return query_citywide_permits(
+        q=q,
+        permit_type=permit_type,
+        status=status,
+        ground_disturbance_only=ground_disturbance_only,
+        min_cost=min_cost,
+        west=west,
+        south=south,
+        east=east,
+        north=north,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/v1/civic/neighbourhoods")
+def civic_neighbourhoods(
+    q: str | None = Query(None),
+    sort_by: str = Query("under_review_apps"),
+) -> dict[str, Any]:
+    """List all 158 City of Toronto Neighbourhoods with pre-aggregated civic activity stats."""
+    return list_toronto_neighbourhoods(q=q, sort_by=sort_by)
+
+
+@app.get("/v1/civic/neighbourhoods/{area_code}")
+def civic_neighbourhood_detail(area_code: str) -> dict[str, Any]:
+    """Return an executive brief for one City of Toronto Neighbourhood."""
+    try:
+        return get_neighbourhood_brief(area_code)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/v1/scenarios")
+def list_scenarios_endpoint(
+    scenario_type: str | None = Query(None),
+    tenant_id: str | None = Query(None),
+    limit: int = Query(30, ge=1, le=100),
+) -> list[dict[str, Any]]:
+    """List recent saved simulation scenarios from PostGIS with latest KPI summary."""
+    return list_saved_scenarios(scenario_type=scenario_type, tenant_id=tenant_id, limit=limit)
+
+
+@app.delete("/v1/scenarios/{scenario_id}")
+def delete_scenario_endpoint(scenario_id: str) -> dict[str, Any]:
+    """Delete a saved scenario from PostGIS by ID."""
+    if not delete_saved_scenario(scenario_id):
+        raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.")
+    return {"deleted": True, "scenario_id": scenario_id}

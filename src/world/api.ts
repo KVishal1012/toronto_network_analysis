@@ -11,6 +11,8 @@ import type {
   CascadeSimulationResult,
   CivicApplicationsResponse,
   CivicEnergyResponse,
+  CivicNeighbourhoodsResponse,
+  CivicPermitsResponse,
   CivicRoadRestrictionsResponse,
   CivicSummary,
   CorridorAuditResult,
@@ -20,6 +22,7 @@ import type {
   MapBbox,
   MatrixTelemetryResponse,
   MatrixTransitSchedule,
+  NeighbourhoodBrief,
   PermitsCollection,
   PipelinesPayload,
   PlanningAppsCollection,
@@ -28,6 +31,7 @@ import type {
   RoadClosureRippleResult,
   RoadRestrictionsCollection,
   RoadsCollection,
+  SavedScenarioItem,
   ShadowHousingResult,
   SiteComparisonResponse,
   SiteDossier,
@@ -298,6 +302,54 @@ export const worldApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sites }),
     }),
+
+  queryCitywidePermits: (args: {
+    q?: string;
+    permitType?: string;
+    status?: string;
+    groundDisturbanceOnly?: boolean;
+    minCost?: number;
+    bbox?: MapBbox | null;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (args.q) params.set('q', args.q);
+    if (args.permitType) params.set('permit_type', args.permitType);
+    if (args.status) params.set('status', args.status);
+    if (args.groundDisturbanceOnly) params.set('ground_disturbance_only', 'true');
+    if (args.minCost && args.minCost > 0) params.set('min_cost', String(args.minCost));
+    if (args.bbox) {
+      params.set('west', String(args.bbox.west));
+      params.set('south', String(args.bbox.south));
+      params.set('east', String(args.bbox.east));
+      params.set('north', String(args.bbox.north));
+    }
+    if (args.limit !== undefined) params.set('limit', String(args.limit));
+    if (args.offset !== undefined) params.set('offset', String(args.offset));
+    return fetchJson<CivicPermitsResponse>(`/v1/civic/permits?${params.toString()}`);
+  },
+
+  listNeighbourhoods: (q?: string, sortBy = 'under_review_apps') => {
+    const params = new URLSearchParams({ sort_by: sortBy });
+    if (q) params.set('q', q);
+    return fetchJson<CivicNeighbourhoodsResponse>(`/v1/civic/neighbourhoods?${params.toString()}`);
+  },
+
+  getNeighbourhoodBrief: (areaCode: string) =>
+    fetchJson<NeighbourhoodBrief>(`/v1/civic/neighbourhoods/${encodeURIComponent(areaCode)}`),
+
+  listScenarios: (scenarioType?: string, limit = 25) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (scenarioType) params.set('scenario_type', scenarioType);
+    return fetchJson<SavedScenarioItem[]>(`/v1/scenarios?${params.toString()}`);
+  },
+
+  deleteScenario: (scenarioId: string) =>
+    fetchJson<{ deleted: boolean; scenario_id: string }>(
+      `/v1/scenarios/${encodeURIComponent(scenarioId)}`,
+      { method: 'DELETE' }
+    ),
 
   getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
 

@@ -16,11 +16,18 @@ import {
 } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import {
+  formatArea,
+  formatDistance,
+  measurePolygonMetrics,
+  measurePolylineMeters,
+} from './geoMeasure';
 import type {
   AccessibilityResult,
   ActiveVehiclePoint,
   BuildingsCollection,
   CascadeStepFrame,
+  ChoroplethMetric,
   CivicApplicationsResponse,
   CivicEnergyResponse,
   CivicRoadRestrictionsResponse,
@@ -70,13 +77,17 @@ interface WorldMap2DProps {
   showZoning: boolean;
   showPlanningApps: boolean;
   appTileFilterQuery?: string;
+  showCitywidePermits?: boolean;
+  permitTileFilterQuery?: string;
+  choroplethMetric?: ChoroplethMetric;
   showEnergyFacilities: boolean;
   showSubsurface: boolean;
   flyToTarget: FlyToTarget | null;
   onSelectEntity: (entity: SelectedEntity) => void;
   onPickCoordinate: (lon: number, lat: number) => void;
   onInspectCoordinate?: (lon: number, lat: number, featureId?: string | null) => void;
-  onViewportChange?: (bbox: MapBbox) => void;
+  onSelectNeighbourhood?: (areaCode: string) => void;
+  onViewportChange?: (bbox: MapBbox, center?: { lon: number; lat: number }) => void;
 }
 
 const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -142,17 +153,23 @@ export function WorldMap2D({
   showZoning,
   showPlanningApps,
   appTileFilterQuery = '',
+  showCitywidePermits = false,
+  permitTileFilterQuery = '',
+  choroplethMetric = 'none',
   showEnergyFacilities,
   showSubsurface,
   flyToTarget,
   onSelectEntity,
   onPickCoordinate,
   onInspectCoordinate,
+  onSelectNeighbourhood,
   onViewportChange,
 }: WorldMap2DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [measureMode, setMeasureMode] = useState<'off' | 'distance' | 'area'>('off');
+  const [measurePts, setMeasurePts] = useState<[number, number][]>([]);
 
   const refs = useRef({
     buildings,
@@ -163,9 +180,12 @@ export function WorldMap2D({
     planningApps,
     energyFacilities,
     placementMode,
+    measureMode,
+    choroplethMetric,
     onSelectEntity,
     onPickCoordinate,
     onInspectCoordinate,
+    onSelectNeighbourhood,
     onViewportChange,
   });
   refs.current = {
@@ -177,9 +197,12 @@ export function WorldMap2D({
     planningApps,
     energyFacilities,
     placementMode,
+    measureMode,
+    choroplethMetric,
     onSelectEntity,
     onPickCoordinate,
     onInspectCoordinate,
+    onSelectNeighbourhood,
     onViewportChange,
   };
 
@@ -200,7 +223,14 @@ export function WorldMap2D({
     map.on('load', () => {
       const origin = window.location.origin;
       const appQs = appTileFilterQuery ? `?${appTileFilterQuery}` : '';
+      const permQs = permitTileFilterQuery ? `?${permitTileFilterQuery}` : '';
 
+      map.addSource('neighbourhoods-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/neighbourhoods/{z}/{x}/{y}.pbf`],
+        minzoom: 9,
+        maxzoom: 16,
+      });
       map.addSource('zoning-vt', {
         type: 'vector',
         tiles: [`${origin}/v1/tiles/zoning_areas/{z}/{x}/{y}.pbf`],
@@ -211,6 +241,12 @@ export function WorldMap2D({
         type: 'vector',
         tiles: [`${origin}/v1/tiles/buildings/{z}/{x}/{y}.pbf`],
         minzoom: 13,
+        maxzoom: 18,
+      });
+      map.addSource('permits-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/permits/{z}/{x}/{y}.pbf${permQs}`],
+        minzoom: 12,
         maxzoom: 18,
       });
       map.addSource('planning-apps-vt', {
@@ -252,6 +288,31 @@ export function WorldMap2D({
       map.addSource('live-flow-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-transit-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('selected-site-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('measure-src', { type: 'geojson', data: EMPTY_FC });
+
+      map.addLayer({
+        id: 'nbhd-choro-fill',
+        type: 'fill',
+        source: 'neighbourhoods-vt',
+        'source-layer': 'neighbourhoods',
+        layout: { visibility: 'none' },
+        paint: {
+          'fill-color': '#93c5fd',
+          'fill-opacity': 0.36,
+        },
+      });
+      map.addLayer({
+        id: 'nbhd-choro-line',
+        type: 'line',
+        source: 'neighbourhoods-vt',
+        'source-layer': 'neighbourhoods',
+        layout: { visibility: 'none' },
+        paint: {
+          'line-color': '#1d4ed8',
+          'line-width': 1.2,
+          'line-opacity': 0.7,
+        },
+      });
 
       map.addLayer({
         id: 'zoning-vt-fill',
@@ -605,6 +666,21 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'permits-vt-pt',
+        type: 'circle',
+        source: 'permits-vt',
+        'source-layer': 'permits',
+        layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 3.0, 15, 5.2],
+          'circle-color': ['case', ['boolean', ['get', 'ground_disturbance_flag'], false], '#dc2626', '#d97706'],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.0,
+          'circle-opacity': 0.88,
+        },
+      });
+
+      map.addLayer({
         id: 'pipelines-2d',
         type: 'line',
         source: 'pipelines-src',
@@ -698,11 +774,38 @@ export function WorldMap2D({
         },
       });
 
+      map.addLayer({
+        id: 'measure-fill',
+        type: 'fill',
+        source: 'measure-src',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'fill-color': '#0284c7', 'fill-opacity': 0.18 },
+      });
+      map.addLayer({
+        id: 'measure-line',
+        type: 'line',
+        source: 'measure-src',
+        paint: { 'line-color': '#0369a1', 'line-width': 2.5, 'line-dasharray': [2, 1.5] },
+      });
+      map.addLayer({
+        id: 'measure-pts',
+        type: 'circle',
+        source: 'measure-src',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 5,
+          'circle-color': '#ffffff',
+          'circle-stroke-color': '#0369a1',
+          'circle-stroke-width': 2,
+        },
+      });
+
       const interactiveLayers = [
         'anomalies-2d',
         'pipelines-2d',
         'planning-apps-vt-pt',
         'planning-apps-2d',
+        'permits-vt-pt',
         'energy-fac-vt-pt',
         'energy-fac-2d',
         'restrictions-line-2d',
@@ -711,6 +814,7 @@ export function WorldMap2D({
         'roads-2d',
         'buildings-2d',
         'buildings-vt-fill',
+        'nbhd-choro-fill',
       ];
 
       map.on('click', (e: MapMouseEvent) => {
@@ -723,13 +827,20 @@ export function WorldMap2D({
           planningApps: paCol,
           energyFacilities: efCol,
           placementMode: isPlacing,
+          measureMode: mMode,
           onSelectEntity: select,
           onPickCoordinate: pickCoord,
           onInspectCoordinate: inspectCoord,
+          onSelectNeighbourhood: selectNbhd,
         } = refs.current;
 
         const lng = Number(e.lngLat.lng.toFixed(6));
         const lat = Number(e.lngLat.lat.toFixed(6));
+
+        if (mMode !== 'off') {
+          setMeasurePts((prev) => [...prev, [lng, lat]]);
+          return;
+        }
 
         if (isPlacing) {
           pickCoord(lng, lat);
@@ -777,6 +888,10 @@ export function WorldMap2D({
             });
             inspectCoord?.(pLon, pLat, null);
           }
+        } else if (top.layer.id === 'permits-vt-pt') {
+          const pLon = Number(top.properties?.lon ?? lng);
+          const pLat = Number(top.properties?.lat ?? lat);
+          inspectCoord?.(pLon, pLat, null);
         } else if (top.layer.id === 'energy-fac-vt-pt' || top.layer.id === 'energy-fac-2d') {
           const efid = String(top.properties?.facility_id);
           const found = efCol?.features.find((f) => f.properties.facility_id === efid);
@@ -817,17 +932,24 @@ export function WorldMap2D({
           const found = bCol?.features.find((f) => f.properties.feature_id === fid);
           if (found) select({ kind: 'building', data: found.properties });
           inspectCoord?.(lng, lat, fid);
+        } else if (top.layer.id === 'nbhd-choro-fill') {
+          const code = String(top.properties?.area_code ?? '');
+          if (code) selectNbhd?.(code);
         }
       });
 
       const emitBounds = () => {
         const b = map.getBounds();
-        refs.current.onViewportChange?.({
-          west: Number(b.getWest().toFixed(5)),
-          south: Number(b.getSouth().toFixed(5)),
-          east: Number(b.getEast().toFixed(5)),
-          north: Number(b.getNorth().toFixed(5)),
-        });
+        const c = map.getCenter();
+        refs.current.onViewportChange?.(
+          {
+            west: Number(b.getWest().toFixed(5)),
+            south: Number(b.getSouth().toFixed(5)),
+            east: Number(b.getEast().toFixed(5)),
+            north: Number(b.getNorth().toFixed(5)),
+          },
+          { lon: Number(c.lng.toFixed(6)), lat: Number(c.lat.toFixed(6)) }
+        );
       };
       let moveTimer: number | undefined;
       map.on('moveend', () => {
@@ -858,8 +980,42 @@ export function WorldMap2D({
 
   useEffect(() => {
     if (!loaded || !mapRef.current) return;
-    mapRef.current.getCanvas().style.cursor = placementMode ? 'crosshair' : '';
-  }, [loaded, placementMode]);
+    mapRef.current.getCanvas().style.cursor = placementMode || measureMode !== 'off' ? 'crosshair' : '';
+  }, [loaded, placementMode, measureMode]);
+
+  useEffect(() => {
+    if (!loaded || !mapRef.current) return;
+    const map = mapRef.current;
+    const src = map.getSource('measure-src') as GeoJSONSource | undefined;
+    if (!src) return;
+    if (measureMode === 'off' || measurePts.length === 0) {
+      src.setData(EMPTY_FC);
+      return;
+    }
+    const features: FeatureCollection['features'] = measurePts.map((pt) => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: pt },
+      properties: {},
+    }));
+    if (measurePts.length >= 2) {
+      features.push({
+        type: 'Feature',
+        geometry: {
+          type: 'LineString',
+          coordinates: measureMode === 'area' && measurePts.length >= 3 ? [...measurePts, measurePts[0]] : measurePts,
+        },
+        properties: {},
+      });
+    }
+    if (measureMode === 'area' && measurePts.length >= 3) {
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'Polygon', coordinates: [[...measurePts, measurePts[0]]] },
+        properties: {},
+      });
+    }
+    src.setData({ type: 'FeatureCollection', features });
+  }, [loaded, measureMode, measurePts]);
 
   useEffect(() => {
     if (!loaded || !mapRef.current) return;
@@ -874,11 +1030,50 @@ export function WorldMap2D({
   useEffect(() => {
     if (!loaded || !mapRef.current) return;
     const map = mapRef.current;
+    const src = map.getSource('permits-vt') as VectorTileSource | undefined;
+    if (src) {
+      const qs = permitTileFilterQuery ? `?${permitTileFilterQuery}` : '';
+      src.setTiles([`${window.location.origin}/v1/tiles/permits/{z}/{x}/{y}.pbf${qs}`]);
+    }
+  }, [loaded, permitTileFilterQuery]);
+
+  useEffect(() => {
+    if (!loaded || !mapRef.current) return;
+    const map = mapRef.current;
+
+    const showChoro = choroplethMetric !== 'none';
+    map.setLayoutProperty('nbhd-choro-fill', 'visibility', showChoro ? 'visible' : 'none');
+    map.setLayoutProperty('nbhd-choro-line', 'visibility', showChoro ? 'visible' : 'none');
+    if (showChoro) {
+      const stops: Record<Exclude<ChoroplethMetric, 'none'>, [number, number, number, number]> = {
+        under_review_apps: [5, 20, 45, 90],
+        active_permits: [400, 1000, 2000, 4500],
+        est_const_cost_m: [150, 600, 1500, 4000],
+        high_impact_roads_count: [1, 3, 6, 12],
+      };
+      const [s1, s2, s3, s4] = stops[choroplethMetric];
+      map.setPaintProperty('nbhd-choro-fill', 'fill-color', [
+        'interpolate',
+        ['linear'],
+        ['coalesce', ['get', choroplethMetric], 0],
+        0,
+        '#eff6ff',
+        s1,
+        '#bfdbfe',
+        s2,
+        '#60a5fa',
+        s3,
+        '#2563eb',
+        s4,
+        '#1e3a8a',
+      ]);
+    }
 
     map.setLayoutProperty('zoning-vt-fill', 'visibility', showZoning ? 'visible' : 'none');
     map.setLayoutProperty('zoning-vt-line', 'visibility', showZoning ? 'visible' : 'none');
     map.setLayoutProperty('buildings-vt-fill', 'visibility', showBuildings && !showSubsurface ? 'visible' : 'none');
     map.setLayoutProperty('planning-apps-vt-pt', 'visibility', showPlanningApps ? 'visible' : 'none');
+    map.setLayoutProperty('permits-vt-pt', 'visibility', showCitywidePermits ? 'visible' : 'none');
     map.setLayoutProperty('energy-fac-vt-pt', 'visibility', showEnergyFacilities ? 'visible' : 'none');
 
     if (buildings && showBuildings && showSubsurface) {
@@ -1157,6 +1352,8 @@ export function WorldMap2D({
     showZoning,
     planningApps,
     showPlanningApps,
+    showCitywidePermits,
+    choroplethMetric,
     energyFacilities,
     showEnergyFacilities,
     showSubsurface,
@@ -1199,21 +1396,82 @@ export function WorldMap2D({
     });
   }, [loaded, matrixMode, activeVehicles, flowPulses, showSubsurface]);
 
+  const measureReadout =
+    measureMode === 'distance' && measurePts.length >= 2
+      ? `Distance: ${formatDistance(measurePolylineMeters(measurePts).total_m)}`
+      : measureMode === 'area' && measurePts.length >= 3
+        ? (() => {
+            const m = measurePolygonMetrics(measurePts);
+            return `Area: ${formatArea(m.area_m2)} · Perimeter ${formatDistance(m.perimeter_m)}`;
+          })()
+        : measureMode !== 'off'
+          ? `Click points on map (${measurePts.length} set)`
+          : null;
+
   return (
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
         <span className="viewport-label">
-          {placementMode
-            ? pickModeLabel || 'Click any site on the map'
-            : 'Toronto Daylight Map · Click any parcel or building to inspect'}
+          {measureReadout ||
+            (placementMode
+              ? pickModeLabel || 'Click any site on the map'
+              : 'Toronto Daylight Map · Click any parcel or building to inspect')}
         </span>
-        <button
-          type="button"
-          className="mini-btn"
-          onClick={() => mapRef.current?.flyTo({ center: [-79.3984, 43.7068], zoom: 14.4, duration: 800 })}
-        >
-          Recenter
-        </button>
+        <div className="overlay-btn-row">
+          <div className="segmented-group" role="group" aria-label="Metric measurement tool">
+            <button
+              type="button"
+              className={measureMode === 'off' ? 'seg-btn active' : 'seg-btn'}
+              onClick={() => {
+                setMeasureMode('off');
+                setMeasurePts([]);
+              }}
+            >
+              Inspect
+            </button>
+            <button
+              type="button"
+              className={measureMode === 'distance' ? 'seg-btn active' : 'seg-btn'}
+              onClick={() => {
+                setMeasureMode('distance');
+                setMeasurePts([]);
+              }}
+            >
+              Measure Dist
+            </button>
+            <button
+              type="button"
+              className={measureMode === 'area' ? 'seg-btn active' : 'seg-btn'}
+              onClick={() => {
+                setMeasureMode('area');
+                setMeasurePts([]);
+              }}
+            >
+              Measure Area
+            </button>
+          </div>
+          {measureMode !== 'off' && measurePts.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => setMeasurePts((pts) => pts.slice(0, -1))}
+              >
+                Undo
+              </button>
+              <button type="button" className="mini-btn" onClick={() => setMeasurePts([])}>
+                Clear
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={() => mapRef.current?.flyTo({ center: [-79.3984, 43.7068], zoom: 14.4, duration: 800 })}
+          >
+            Recenter
+          </button>
+        </div>
       </div>
       <div ref={containerRef} className="viewport-canvas" />
       <div className="viewport-legend viewport-legend-2d">
@@ -1229,7 +1487,8 @@ export function WorldMap2D({
         {(proposedMassing || shadowHousing) && <span><i className="swatch swatch-hypo" /> Proposed Tower</span>}
         {shadowHousing && <span><i className="swatch swatch-shadow" /> Shadow Sweep</span>}
         {accessibilityResult && <span><i className="swatch swatch-isochrone" /> Isochrone</span>}
-        {showPermits && <span><i className="swatch swatch-permit" /> Permits</span>}
+        {(showPermits || showCitywidePermits) && <span><i className="swatch swatch-permit" /> Permits</span>}
+        {choroplethMetric !== 'none' && <span><i className="swatch swatch-choro" /> Neighbourhood Metric</span>}
         {showRoadRestrictions && <span><i className="swatch swatch-restriction" /> Road Closures</span>}
         {showZoning && <span><i className="swatch swatch-zoning" /> Zoning</span>}
         {showPlanningApps && <span><i className="swatch swatch-planning" /> Dev Apps</span>}
