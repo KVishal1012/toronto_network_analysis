@@ -22,6 +22,7 @@ import {
   measurePolygonMetrics,
   measurePolylineMeters,
 } from './geoMeasure';
+import { describeAppType, formatCurrencyCAD } from './humanize';
 import type {
   AccessibilityResult,
   ActiveVehiclePoint,
@@ -170,6 +171,13 @@ export function WorldMap2D({
   const [loaded, setLoaded] = useState(false);
   const [measureMode, setMeasureMode] = useState<'off' | 'distance' | 'area'>('off');
   const [measurePts, setMeasurePts] = useState<[number, number][]>([]);
+  const [hoverInfo, setHoverInfo] = useState<{
+    x: number;
+    y: number;
+    badge: string;
+    title: string;
+    detail: string;
+  } | null>(null);
 
   const refs = useRef({
     buildings,
@@ -967,6 +975,67 @@ export function WorldMap2D({
         });
       }
 
+      map.on('mousemove', (e: MapMouseEvent) => {
+        if (refs.current.measureMode !== 'off' || refs.current.placementMode) {
+          setHoverInfo(null);
+          return;
+        }
+        const hits = map.queryRenderedFeatures(e.point, { layers: interactiveLayers });
+        if (!hits.length) {
+          setHoverInfo(null);
+          return;
+        }
+        const top = hits[0];
+        const p = top.properties || {};
+        let badge = 'Toronto Parcel';
+        let title = 'Selected Feature';
+        let detail = 'Click to open Site Report';
+
+        if (top.layer.id === 'planning-apps-vt-pt' || top.layer.id === 'planning-apps-2d') {
+          badge = String(p.status || 'Development Filing');
+          title = String(p.address || p.application_num || 'Development Application');
+          detail = `${describeAppType(p.application_type ? String(p.application_type) : null)} · Click to inspect`;
+        } else if (top.layer.id === 'permits-vt-pt' || top.layer.id === 'permits-2d') {
+          badge = p.ground_disturbance_flag ? 'Excavation / New Build Permit' : 'Building Permit';
+          title = String(p.address || p.permit_num || 'Building Permit');
+          const costVal = p.est_const_cost !== undefined && p.est_const_cost !== null ? Number(p.est_const_cost) : null;
+          detail = `${String(p.permit_type || 'Permit')} · Est. ${formatCurrencyCAD(costVal)}`;
+        } else if (top.layer.id === 'restrictions-line-2d' || top.layer.id === 'restrictions-pt-2d') {
+          badge = `${String(p.max_impact || 'Active')} Impact Road Closure`;
+          title = String(p.road || 'Toronto Street');
+          detail = String(p.name || p.schedule || 'Active restriction · Click for details');
+        } else if (top.layer.id === 'energy-fac-vt-pt' || top.layer.id === 'energy-fac-2d') {
+          badge = String(p.property_type || 'Civic Facility');
+          title = String(p.name || 'Municipal Facility');
+          detail = String(p.address || 'City of Toronto facility · Click for details');
+        } else if (top.layer.id === 'nbhd-choro-fill') {
+          badge = `Neighbourhood #${String(p.area_code || '')}`;
+          title = String(p.area_name || 'Toronto Neighbourhood');
+          detail = `${Number(p.under_review_apps || 0)} under review · ${Number(p.active_permits || 0).toLocaleString()} permits · $${Number(p.est_const_cost_m || 0).toLocaleString()}M`;
+        } else if (top.layer.id === 'buildings-vt-fill' || top.layer.id === 'buildings-2d') {
+          const rawH = p.height_m ?? p.max_height_m;
+          const hNum = rawH !== undefined && rawH !== null ? Number(rawH) : null;
+          badge = 'Building Footprint';
+          title = hNum && Number.isFinite(hNum) && hNum > 0
+            ? `${hNum.toFixed(1)} m tall (~${Math.max(1, Math.round(hNum / 3.1))} floors)`
+            : 'Existing Building';
+          detail = 'Click to open full Zoning, Permit & Energy Report';
+        } else if (top.layer.id === 'pipelines-2d' || top.layer.id === 'anomalies-2d') {
+          badge = top.layer.id === 'anomalies-2d' ? 'Pipeline Inspection Anomaly' : 'Subsurface Pipeline';
+          title = String(p.corridor_name || p.anomaly_id || p.segment_id || 'Utility Segment');
+          detail = 'Click to view CSA Z662 corridor safety metrics';
+        }
+
+        const cw = containerRef.current?.clientWidth ?? 800;
+        const ch = containerRef.current?.clientHeight ?? 600;
+        const left = Math.min(e.point.x + 14, Math.max(12, cw - 295));
+        const topPx = Math.min(e.point.y + 14, Math.max(12, ch - 110));
+        setHoverInfo({ x: left, y: topPx, badge, title, detail });
+      });
+
+      map.on('mouseout', () => setHoverInfo(null));
+      map.on('dragstart', () => setHoverInfo(null));
+
       setLoaded(true);
     });
 
@@ -1415,7 +1484,7 @@ export function WorldMap2D({
           {measureReadout ||
             (placementMode
               ? pickModeLabel || 'Click any site on the map'
-              : 'Toronto Daylight Map · Click any parcel or building to inspect')}
+              : 'Hover or click any building, pin, or street to inspect')}
         </span>
         <div className="overlay-btn-row">
           <div className="segmented-group" role="group" aria-label="Metric measurement tool">
@@ -1437,7 +1506,7 @@ export function WorldMap2D({
                 setMeasurePts([]);
               }}
             >
-              Measure Dist
+              Measure Distance
             </button>
             <button
               type="button"
@@ -1474,6 +1543,13 @@ export function WorldMap2D({
         </div>
       </div>
       <div ref={containerRef} className="viewport-canvas" />
+      {hoverInfo && (
+        <div className="map-hover-tooltip" style={{ left: hoverInfo.x, top: hoverInfo.y }}>
+          <span className="map-hover-tooltip-badge">{hoverInfo.badge}</span>
+          <strong className="map-hover-tooltip-title">{hoverInfo.title}</strong>
+          <span className="map-hover-tooltip-detail">{hoverInfo.detail}</span>
+        </div>
+      )}
       <div className="viewport-legend viewport-legend-2d">
         <span><i className="swatch swatch-selected" /> Selected Building</span>
         {showSubsurface && (

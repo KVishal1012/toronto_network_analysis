@@ -5,6 +5,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { worldApi } from './api';
 import { downloadTextFile, exportRowsToCsv } from './csvExport';
+import {
+  buildSiteVerdict,
+  describeAppType,
+  describeScenarioType,
+  describeZoningCode,
+  formatCurrencyCAD,
+} from './humanize';
 import { formatClock, interpolateActiveVehicles, interpolatePipelineFlowPulses } from './matrixSim';
 import { printNeighbourhoodBriefReport, printSiteDossierReport } from './printReport';
 import { SiteCompareModal } from './SiteCompareModal';
@@ -573,9 +580,8 @@ export function WorldApp() {
   }, [activeTab, layout, pipelineView, selectedSitePoint, appStatus, appWard, appType, choroplethMetric]);
 
   useEffect(() => {
-    if (initialUrl.site) {
-      void inspectSiteAt(initialUrl.site.lon, initialUrl.site.lat, null);
-    }
+    const startSite = initialUrl.site ?? { lon: -79.3984, lat: 43.7068 };
+    void inspectSiteAt(startSite.lon, startSite.lat, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1083,14 +1089,14 @@ export function WorldApp() {
       <header className="civic-topbar">
         <div className="brand-block">
           <div className="brand-title-row">
-            <h1>ASTER Civic</h1>
+            <h1>Toronto Civic Twin</h1>
             <span className={showSubsurface && tenantId !== 'public_demo' ? 'safety-badge badge-enterprise' : 'crs-badge'}>
-              {showSubsurface ? (tenantId === 'public_demo' ? 'DEMO PIPELINES' : `TENANT: ${tenantId}`) : 'TORONTO GIS'}
+              {showSubsurface ? (tenantId === 'public_demo' ? 'PIPELINE MODE' : `TENANT: ${tenantId}`) : 'CITY OF TORONTO'}
             </span>
           </div>
           <p className="brand-subtitle">
             {civicSummary
-              ? `${civicSummary.counts.buildings_3d_citywide.toLocaleString()} Buildings · ${civicSummary.counts.planning_applications.toLocaleString()} Apps · ${civicSummary.counts.citywide_building_permits.toLocaleString()} Permits`
+              ? `${civicSummary.counts.buildings_3d_citywide.toLocaleString()} Buildings · ${civicSummary.counts.planning_applications.toLocaleString()} Dev Applications · ${civicSummary.counts.citywide_building_permits.toLocaleString()} Permits`
               : 'Connecting to City of Toronto Spatial DB…'}
           </p>
         </div>
@@ -1100,7 +1106,7 @@ export function WorldApp() {
             type="search"
             className="omnibox-input"
             aria-label="Search Toronto addresses, development applications, or facilities"
-            placeholder="Search any Toronto address, AIC project, or facility…"
+            placeholder="Search any Toronto address, street, or project (e.g. 100 Queen St W)…"
             value={searchQuery}
             onFocus={() => searchResults.length > 0 && setSearchOpen(true)}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -1160,7 +1166,7 @@ export function WorldApp() {
               className={layout === '3d' ? 'seg-btn active' : 'seg-btn'}
               onClick={() => setLayout('3d')}
             >
-              3D Scene
+              3D View
             </button>
             <button
               type="button"
@@ -1177,7 +1183,7 @@ export function WorldApp() {
             onClick={handleCopyShareLink}
             title="Copy deep link to current map view, filters, and selected site"
           >
-            {copiedShareLink ? 'Copied!' : 'Copy Link'}
+            {copiedShareLink ? 'Copied!' : 'Share Link'}
           </button>
 
           {layout === 'split' && (
@@ -1197,12 +1203,12 @@ export function WorldApp() {
               className={layersMenuOpen ? 'civic-btn active' : 'civic-btn'}
               onClick={() => setLayersMenuOpen((v) => !v)}
             >
-              Layers ({activeLayerCount})
+              Map Layers ({activeLayerCount})
             </button>
             {layersMenuOpen && (
               <div className="layers-popover" role="dialog" aria-label="Map layers">
                 <div className="layers-popover-header">
-                  <strong>Citywide Map Layers</strong>
+                  <strong>Choose What Appears on Map</strong>
                   <button type="button" className="mini-btn" onClick={() => setLayersMenuOpen(false)}>
                     Done
                   </button>
@@ -1210,15 +1216,15 @@ export function WorldApp() {
                 <label className="layer-check-item">
                   <input type="checkbox" checked={showBuildings} onChange={(e) => setShowBuildings(e.target.checked)} />
                   <div>
-                    <span>3D Building Footprints (428k)</span>
-                    <small>Citywide MVT · 428k footprints</small>
+                    <span>Building Footprints (428k)</span>
+                    <small>All Toronto 3D building outlines</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
                   <input type="checkbox" checked={showZoning} onChange={(e) => setShowZoning(e.target.checked)} />
                   <div>
-                    <span>Zoning By-law 569-2013</span>
-                    <small>Citywide MVT · 11,719 zones</small>
+                    <span>Zoning Rules (By-law 569-2013)</span>
+                    <small>Official zoning districts &amp; height limits</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -1228,8 +1234,8 @@ export function WorldApp() {
                     onChange={(e) => setShowPlanningApps(e.target.checked)}
                   />
                   <div>
-                    <span>Development Applications</span>
-                    <small>Citywide MVT · 25,760 apps</small>
+                    <span>Development Applications (25.7k)</span>
+                    <small>Rezoning, site plan &amp; official plan filings</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -1240,7 +1246,7 @@ export function WorldApp() {
                   />
                   <div>
                     <span>Active Building Permits (192k)</span>
-                    <small>Citywide MVT · construction &amp; excavation</small>
+                    <small>Active construction, renovations &amp; excavation</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -1250,8 +1256,8 @@ export function WorldApp() {
                     onChange={(e) => setChoroplethMetric(e.target.checked ? 'under_review_apps' : 'none')}
                   />
                   <div>
-                    <span>Neighbourhood Choropleth (158)</span>
-                    <small>Citywide MVT · shade by pipeline/cost</small>
+                    <span>Neighbourhood Shading (158 Areas)</span>
+                    <small>Shade neighbourhoods by activity or cost</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -1261,8 +1267,8 @@ export function WorldApp() {
                     onChange={(e) => setShowRoadRestrictions(e.target.checked)}
                   />
                   <div>
-                    <span>Citywide Road Closures</span>
-                    <small>Toronto Road Restrictions (2,489)</small>
+                    <span>Road Closures (2,489)</span>
+                    <small>Active lane closures &amp; construction detours</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -1272,22 +1278,22 @@ export function WorldApp() {
                     onChange={(e) => setShowEnergyFacilities(e.target.checked)}
                   />
                   <div>
-                    <span>Municipal Energy &amp; Civic Sites</span>
-                    <small>Citywide MVT · 247 civic sites</small>
+                    <span>Civic &amp; Energy Facilities (247)</span>
+                    <small>Fire stations, libraries, parks &amp; city sites</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
                   <input type="checkbox" checked={matrixMode} onChange={(e) => setMatrixMode(e.target.checked)} />
                   <div>
-                    <span>Scheduled TTC Transit (Y&ndash;E Pilot)</span>
-                    <small>24h GTFS subway, LRT &amp; bus trajectories</small>
+                    <span>Live TTC Transit (Midtown)</span>
+                    <small>Scheduled subway, LRT &amp; bus movement</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
                   <input type="checkbox" checked={showSubsurface} onChange={(e) => setShowSubsurface(e.target.checked)} />
                   <div>
-                    <span>Subsurface Pipelines (Pilot / BYON)</span>
-                    <small>Buried gas mains, PIR &amp; permits</small>
+                    <span>Underground Pipelines (Demo / Upload)</span>
+                    <small>Buried gas lines &amp; safety setback zones</small>
                   </div>
                 </label>
               </div>
@@ -1321,7 +1327,7 @@ export function WorldApp() {
                 className={activeTab === 'applications' ? 'wb-tab active' : 'wb-tab'}
                 onClick={() => setActiveTab('applications')}
               >
-                Pipeline
+                Development
               </button>
               <button
                 type="button"
@@ -1364,6 +1370,10 @@ export function WorldApp() {
             {/* TAB 1: DEVELOPMENT APPLICATIONS & ACTIVE BUILDING PERMITS */}
             {activeTab === 'applications' && (
               <>
+                <div className="tab-intro-banner">
+                  Browse Toronto planning filings and active construction permits. Click any project to inspect it on
+                  the map.
+                </div>
                 <div className="wb-filter-bar">
                   <div className="segmented-group full-width-seg">
                     <button
@@ -1371,7 +1381,7 @@ export function WorldApp() {
                       className={pipelineView === 'apps' ? 'seg-btn active' : 'seg-btn'}
                       onClick={() => setPipelineView('apps')}
                     >
-                      AIC Apps ({civicSummary?.counts.planning_applications.toLocaleString() ?? '25.7k'})
+                      Dev Applications ({civicSummary?.counts.planning_applications.toLocaleString() ?? '25,760'})
                     </button>
                     <button
                       type="button"
@@ -1381,7 +1391,7 @@ export function WorldApp() {
                         setShowCitywidePermits(true);
                       }}
                     >
-                      Permits ({civicSummary?.counts.citywide_building_permits.toLocaleString() ?? '192k'})
+                      Building Permits ({civicSummary?.counts.citywide_building_permits.toLocaleString() ?? '192,048'})
                     </button>
                   </div>
                 </div>
@@ -1487,7 +1497,7 @@ export function WorldApp() {
                       </div>
                       <div className="record-meta">
                         <code>{app.application_num}</code>
-                        {app.application_type && <span>&middot; {app.application_type}</span>}
+                        {app.application_type && <span>&middot; {describeAppType(app.application_type)}</span>}
                         {app.ward_name && <span>&middot; {app.ward_name}</span>}
                         {app.date_submitted && <span>&middot; {app.date_submitted}</span>}
                       </div>
@@ -1591,7 +1601,7 @@ export function WorldApp() {
                           <div className="record-card-top">
                             <span className="record-title">{p.address || p.permit_num}</span>
                             <span className={p.ground_disturbance_flag ? 'pill pill-red' : 'pill pill-amber'}>
-                              {p.est_const_cost !== null ? `$${(p.est_const_cost / 1e6).toFixed(1)}M` : p.status}
+                              {p.est_const_cost !== null ? formatCurrencyCAD(p.est_const_cost) : p.status}
                             </span>
                           </div>
                           <div className="record-meta">
@@ -1613,6 +1623,9 @@ export function WorldApp() {
             {/* TAB 2: 158 TORONTO NEIGHBOURHOODS & CHOROPLETH ANALYTICS */}
             {activeTab === 'neighbourhoods' && (
               <>
+                <div className="tab-intro-banner">
+                  Compare all 158 Toronto neighbourhoods by active development, construction value, and road closures.
+                </div>
                 <div className="wb-filter-bar">
                   <div className="wb-header-row">
                     <span className="wb-count-copy">
@@ -1704,9 +1717,12 @@ export function WorldApp() {
               </>
             )}
 
-            {/* TAB 2: CITYWIDE ROAD OPS */}
+            {/* TAB 3: CITYWIDE ROAD OPS */}
             {activeTab === 'roads' && (
               <>
+                <div className="tab-intro-banner">
+                  Active street and lane closures across Toronto. Click any closure to inspect nearby detours.
+                </div>
                 <div className="wb-filter-bar">
                   <div className="wb-header-row">
                     <span className="wb-count-copy">
@@ -1800,9 +1816,13 @@ export function WorldApp() {
               </>
             )}
 
-            {/* TAB 3: ENERGY & DECARBONIZATION REGISTRY */}
+            {/* TAB 4: ENERGY & DECARBONIZATION REGISTRY */}
             {activeTab === 'energy' && (
               <>
+                <div className="tab-intro-banner">
+                  Toronto&apos;s 247 municipal reporting facilities and 2024 Ontario building energy &amp; carbon
+                  benchmarks.
+                </div>
                 <div className="wb-filter-bar">
                   <div className="segmented-group full-width-seg">
                     <button
@@ -1935,10 +1955,10 @@ export function WorldApp() {
                           <table className="data-table">
                             <thead>
                               <tr>
-                                <th>Property Type</th>
-                                <th>EUI</th>
-                                <th>Gas</th>
-                                <th>GHG</th>
+                                <th>Building Type</th>
+                                <th>Energy Use</th>
+                                <th>Natural Gas</th>
+                                <th>Emissions</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -1958,9 +1978,13 @@ export function WorldApp() {
               </>
             )}
 
-            {/* TAB 4: SAVED WATCHLIST & ON-DEMAND SIMULATORS */}
+            {/* TAB 5: SAVED WATCHLIST & ON-DEMAND SIMULATORS */}
             {activeTab === 'tools' && (
               <div className="wb-scroll-list">
+                <div className="tab-intro-banner" style={{ borderRadius: 7, border: '1px solid var(--border-subtle)' }}>
+                  Compare saved parcels side-by-side, replay past studies, or run shadow, housing &amp; 15-minute access
+                  analysis on any Toronto site.
+                </div>
                 <details className="tool-accordion" open>
                   <summary>
                     <span>Saved Sites Watchlist ({watchlist.length})</span>
@@ -2091,8 +2115,8 @@ export function WorldApp() {
                               </span>
                             </div>
                             <span className="record-meta">
-                              {sc.scenario_type} · {sc.metric_name || 'saved'}
-                              {sc.input_hash_sha256 ? ` · #${sc.input_hash_sha256.slice(0, 8)}` : ''}
+                              {describeScenarioType(sc.scenario_type)}
+                              {sc.input_hash_sha256 ? ` · Receipt #${sc.input_hash_sha256.slice(0, 8)}` : ''}
                             </span>
                             <div className="wb-header-row" style={{ marginTop: 4 }}>
                               <button
@@ -2745,65 +2769,76 @@ export function WorldApp() {
 
             {siteDossier && (
               <div className="dossier-body">
+                <div className="site-verdict-box">
+                  <strong>Plain-English Site Summary</strong>
+                  {buildSiteVerdict(siteDossier)}
+                </div>
+
                 <section className="dossier-section">
-                  <h3>Zoning, Massing &amp; 2023 LiDAR</h3>
+                  <h3>Zoning Rules, Building Size &amp; Ground Level</h3>
                   <div className="kpi-grid" style={{ marginBottom: 8 }}>
                     <div className="kpi-box">
-                      <span className="kpi-label">Zoning By-law 569-2013</span>
-                      <strong className="kpi-value">{siteDossier.zoning.zn_zone || '—'}</strong>
+                      <span className="kpi-label">Official Zoning</span>
+                      <strong className="kpi-value">
+                        {siteDossier.zoning.zn_zone
+                          ? `${siteDossier.zoning.zn_zone} · ${describeZoningCode(siteDossier.zoning.zn_zone).label}`
+                          : 'Outside Zoning Layer'}
+                      </strong>
                       <span className="kpi-sub">
                         {siteDossier.zoning.height_cap_m !== null
-                          ? `Height Cap ${siteDossier.zoning.height_cap_m} m`
-                          : 'No height overlay'}
-                        {siteDossier.zoning.fsi_total !== null ? ` · FSI ${siteDossier.zoning.fsi_total}` : ''}
+                          ? `Max Height ${siteDossier.zoning.height_cap_m} m (~${Math.max(1, Math.round(siteDossier.zoning.height_cap_m / 3.1))} fl)`
+                          : 'No fixed height overlay'}
+                        {siteDossier.zoning.fsi_total !== null
+                          ? ` · Density ${siteDossier.zoning.fsi_total}× lot`
+                          : ''}
                       </span>
                     </div>
                     <div className="kpi-box">
-                      <span className="kpi-label">2023 LiDAR Ground</span>
+                      <span className="kpi-label">Ground Elevation</span>
                       <strong className="kpi-value">
                         {siteDossier.lidar_elevation.elevation_cgvd2013_m !== null
                           ? `${siteDossier.lidar_elevation.elevation_cgvd2013_m.toFixed(1)} m`
-                          : 'Outside TIN'}
+                          : 'Not surveyed'}
                       </strong>
-                      <span className="kpi-sub">CGVD2013 Orthometric</span>
+                      <span className="kpi-sub">Above sea level (2023 LiDAR)</span>
                     </div>
                   </div>
                   {siteDossier.building && (
                     <dl className="inspector-dl">
-                      <dt>Existing Massing</dt>
+                      <dt>Existing Building</dt>
                       <dd>
                         {siteDossier.building.max_height_m !== null
-                          ? `${siteDossier.building.max_height_m} m (~${siteDossier.building.estimated_storeys} floors)`
-                          : 'Height missing'}{' '}
-                        · {siteDossier.building.footprint_area_m2.toLocaleString()} m&sup2;
+                          ? `${siteDossier.building.max_height_m} m tall (~${siteDossier.building.estimated_storeys} floors)`
+                          : 'Height not recorded'}{' '}
+                        · {siteDossier.building.footprint_area_m2.toLocaleString()} m&sup2; footprint
                       </dd>
-                      <dt>Source</dt>
+                      <dt>Data Source</dt>
                       <dd>{siteDossier.building.building_source || 'City of Toronto 3D Massing'}</dd>
                     </dl>
                   )}
                 </section>
 
                 <section className="dossier-section">
-                  <h3>Nearby Development Apps (within 350m)</h3>
+                  <h3>Nearby Development Filings (within 350 m)</h3>
                   {siteDossier.nearby_applications.length === 0 ? (
-                    <p className="record-desc">No City AIC applications recorded within 350 m.</p>
+                    <p className="record-desc">No development filings recorded within 350 m.</p>
                   ) : (
                     <ul className="mini-list">
                       {siteDossier.nearby_applications.map((app) => (
                         <li key={app.application_id}>
                           <div className="wb-header-row">
                             <strong>
-                              {app.application_num} &middot; {app.application_type}
+                              {describeAppType(app.application_type)} &middot; {app.application_num}
                             </strong>
                             <span className={appStatusPillClass(app.status)}>{app.status || 'Recorded'}</span>
                           </div>
                           <span>
-                            {app.address} ({app.distance_m} m)
+                            {app.address} ({app.distance_m} m away)
                           </span>
                           {app.description && <p className="record-desc">{app.description}</p>}
                           {app.application_url && (
                             <a href={app.application_url} target="_blank" rel="noreferrer">
-                              Open City of Toronto AIC Record &#8599;
+                              View City of Toronto Filing &#8599;
                             </a>
                           )}
                         </li>
@@ -2813,27 +2848,27 @@ export function WorldApp() {
                 </section>
 
                 <section className="dossier-section">
-                  <h3>Active Building Permits (within 150m)</h3>
+                  <h3>Active Construction Permits (within 150 m)</h3>
                   {!siteDossier.nearby_permits || siteDossier.nearby_permits.length === 0 ? (
-                    <p className="record-desc">No citywide building permits recorded within 150 m.</p>
+                    <p className="record-desc">No active building permits recorded within 150 m.</p>
                   ) : (
                     <ul className="mini-list">
                       {siteDossier.nearby_permits.map((p) => (
                         <li key={p.permit_id}>
                           <div className="wb-header-row">
                             <strong>
-                              {p.permit_num} &middot; {p.permit_type}
+                              {p.permit_type} &middot; {p.permit_num}
                             </strong>
                             <span className={p.ground_disturbance_flag ? 'pill pill-red' : 'pill pill-amber'}>
-                              {p.est_const_cost !== null ? `$${(p.est_const_cost / 1e6).toFixed(1)}M` : p.status}
+                              {p.est_const_cost !== null ? formatCurrencyCAD(p.est_const_cost) : p.status}
                             </span>
                           </div>
                           <span>
-                            {p.address} ({p.distance_m} m)
+                            {p.address} ({p.distance_m} m away)
                           </span>
                           <span className="record-meta">
-                            {p.status}
-                            {p.dwelling_units_created > 0 ? ` · +${p.dwelling_units_created} units` : ''}
+                            Status: {p.status}
+                            {p.dwelling_units_created > 0 ? ` · +${p.dwelling_units_created} new units` : ''}
                           </span>
                         </li>
                       ))}
@@ -2886,20 +2921,20 @@ export function WorldApp() {
 
                 {siteDossier.energy_benchmark && (
                   <section className="dossier-section">
-                    <h3>2024 Ontario EWRB Energy Benchmark</h3>
+                    <h3>2024 Ontario Building Energy Benchmark</h3>
                     <dl className="inspector-dl">
-                      <dt>Peer Cohort</dt>
+                      <dt>Typical Peer</dt>
                       <dd>
                         {siteDossier.energy_benchmark.property_type} ({siteDossier.energy_benchmark.reporting_records}{' '}
-                        Toronto sites)
+                        Toronto buildings)
                       </dd>
-                      <dt>Median EUI / Gas</dt>
+                      <dt>Energy Use</dt>
                       <dd>
-                        {siteDossier.energy_benchmark.median_site_eui_gj_m2?.toFixed(2) ?? '—'} GJ/m&sup2; ·{' '}
+                        {siteDossier.energy_benchmark.median_site_eui_gj_m2?.toFixed(2) ?? '—'} GJ/m&sup2; total ·{' '}
                         {siteDossier.energy_benchmark.median_gas_gj_m2?.toFixed(2) ?? '—'} gas
                       </dd>
-                      <dt>Median GHG</dt>
-                      <dd>{siteDossier.energy_benchmark.median_ghg_kgco2e_m2?.toFixed(1) ?? '—'} kgCO&#8322;e/m&sup2;</dd>
+                      <dt>Emissions</dt>
+                      <dd>{siteDossier.energy_benchmark.median_ghg_kgco2e_m2?.toFixed(1) ?? '—'} kg CO&#8322;e/m&sup2;</dd>
                     </dl>
                   </section>
                 )}
