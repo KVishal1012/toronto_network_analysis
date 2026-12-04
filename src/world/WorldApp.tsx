@@ -2,18 +2,30 @@
  * ASTER Civic Twin — Citywide Toronto Daylight Civic GIS Workbench
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { worldApi } from './api';
+import { AreasTab } from './components/AreasTab';
+import { DataFreshnessModal } from './components/DataFreshnessModal';
+import { EnergyTab } from './components/EnergyTab';
+import { ProjectWatchlistModal } from './components/ProjectWatchlistModal';
+import { QuickStartBar } from './components/QuickStartBar';
+import { RoadsTab } from './components/RoadsTab';
+import { SiteDossierDrawer } from './components/SiteDossierDrawer';
 import { downloadTextFile, exportRowsToCsv } from './csvExport';
 import {
-  buildSiteVerdict,
+  appStatusPillClass,
   describeAppType,
   describeScenarioType,
-  describeZoningCode,
   formatCurrencyCAD,
 } from './humanize';
+import {
+  COMPACT_VIEWPORT_MAX_PX,
+  getInitialDrawerState,
+  resolveDrawerState,
+  type DrawerLayoutState,
+} from './layoutHelpers';
 import { formatClock, interpolateActiveVehicles, interpolatePipelineFlowPulses } from './matrixSim';
-import { printNeighbourhoodBriefReport, printSiteDossierReport } from './printReport';
+import { printNeighbourhoodBriefReport } from './printReport';
 import { SiteCompareModal } from './SiteCompareModal';
 import { buildShareUrl, parseInitialUrlState, syncUrlState, type PipelineSubView, type ViewLayout } from './urlState';
 import type {
@@ -29,6 +41,8 @@ import type {
   CivicEnergyResponse,
   CivicNeighbourhoodsResponse,
   CivicPermitsResponse,
+  CivicProject,
+  CivicProjectItem,
   CivicRoadRestrictionRow,
   CivicRoadRestrictionsResponse,
   CivicSummary,
@@ -39,7 +53,6 @@ import type {
   IntegrityDigRippleResult,
   MapBbox,
   NeighbourhoodBrief,
-  NeighbourhoodRow,
   PermitsCollection,
   PipelinesPayload,
   RenderMode3D,
@@ -58,7 +71,10 @@ import type {
   ZoningCollection,
 } from './types';
 import { WorldMap2D } from './WorldMap2D';
-import { WorldScene3D } from './WorldScene3D';
+
+const WorldScene3D = lazy(() =>
+  import('./WorldScene3D').then((m) => ({ default: m.WorldScene3D }))
+);
 
 const SNAP_2025 = 'yonge-eglinton-2026-pilot-v1';
 const WATCHLIST_KEY = 'aster-civic-watchlist-v1';
@@ -118,21 +134,6 @@ const SAMPLE_ENTERPRISE_GEOJSON = {
   ],
 };
 
-function appStatusPillClass(status: string | null): string {
-  const s = (status || '').toLowerCase();
-  if (s.includes('review') || s.includes('received')) return 'pill pill-blue';
-  if (s.includes('appeal')) return 'pill pill-amber';
-  if (s.includes('approved') || s.includes('noac') || s.includes('issued')) return 'pill pill-emerald';
-  return 'pill pill-slate';
-}
-
-function impactPillClass(impact: string): string {
-  const s = impact.toLowerCase();
-  if (s === 'high') return 'pill pill-red';
-  if (s === 'medium') return 'pill pill-amber';
-  return 'pill pill-blue';
-}
-
 export function WorldApp() {
   const initialUrl = useMemo(() => parseInitialUrlState(), []);
 
@@ -140,10 +141,20 @@ export function WorldApp() {
   const [renderMode, setRenderMode] = useState<RenderMode3D>('architectural');
   const [activeTab, setActiveTab] = useState<WorkbenchTab>(initialUrl.tab ?? 'applications');
   const [pipelineView, setPipelineView] = useState<PipelineSubView>(initialUrl.pipelineView ?? 'apps');
-  const [leftOpen, setLeftOpen] = useState(true);
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= COMPACT_VIEWPORT_MAX_PX : true
+  );
+  const [drawerState, setDrawerState] = useState<DrawerLayoutState>(() =>
+    getInitialDrawerState(
+      typeof window !== 'undefined' ? window.innerWidth <= COMPACT_VIEWPORT_MAX_PX : true,
+      Boolean(initialUrl.site)
+    )
+  );
+  const { leftOpen, dossierOpen, dockBoth } = drawerState;
   const [layersMenuOpen, setLayersMenuOpen] = useState(false);
   const [syncSplitCamera, setSyncSplitCamera] = useState(true);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Layer toggles
   const [showBuildings, setShowBuildings] = useState(true);
@@ -219,8 +230,13 @@ export function WorldApp() {
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity | null>(null);
   const [siteDossier, setSiteDossier] = useState<SiteDossier | null>(null);
   const [selectedSitePoint, setSelectedSitePoint] = useState<{ lon: number; lat: number } | null>(null);
-  const [dossierOpen, setDossierOpen] = useState(false);
   const [dossierLoading, setDossierLoading] = useState(false);
+
+  // Persistent PostGIS Civic Projects & Data Freshness Modals
+  const [projects, setProjects] = useState<CivicProject[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(initialUrl.project ?? null);
+  const [projectsModalOpen, setProjectsModalOpen] = useState<boolean>(Boolean(initialUrl.project));
+  const [freshnessModalOpen, setFreshnessModalOpen] = useState(false);
 
   // Saved Watchlist
   const [watchlist, setWatchlist] = useState<SavedSiteItem[]>(() => {
@@ -320,15 +336,19 @@ export function WorldApp() {
     }
   }
 
-  // Initial load: summary, road graph, tenants, initial applications, road ops, and energy
+  // Initial load: summary, road graph, tenants, and PostGIS project watchlists
   useEffect(() => {
     let cancelled = false;
-    Promise.all([worldApi.getCivicSummary(), worldApi.getRoads(), worldApi.getTenants()])
-      .then(([sum, rds, tList]) => {
+    Promise.all([worldApi.getCivicSummary(), worldApi.getRoads(), worldApi.getTenants(), worldApi.listProjects()])
+      .then(([sum, rds, tList, projList]) => {
         if (cancelled) return;
         setCivicSummary(sum);
         setRoadsGraph(rds);
         setTenants(tList);
+        setProjects(projList);
+        if (!activeProjectId && projList.length > 0) {
+          setActiveProjectId(projList[0].project_id);
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to connect to FastAPI Civic Engine (:8050)');
@@ -336,6 +356,22 @@ export function WorldApp() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // Keep compact/laptop viewport (< 1560px) clear by resolving single active drawer unless Dock Both is active
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mql = window.matchMedia(`(max-width: ${COMPACT_VIEWPORT_MAX_PX}px)`);
+    const syncViewport = () => {
+      const compact = mql.matches;
+      setIsCompactViewport(compact);
+      if (compact) {
+        setDrawerState((prev) => resolveDrawerState('viewport-shrink', prev, compact));
+      }
+    };
+    syncViewport();
+    mql.addEventListener('change', syncViewport);
+    return () => mql.removeEventListener('change', syncViewport);
   }, []);
 
   // Filtered Development Applications (25,760 records)
@@ -576,12 +612,14 @@ export function WorldApp() {
       ward: appWard,
       appType,
       choro: choroplethMetric,
+      project: activeProjectId,
     });
-  }, [activeTab, layout, pipelineView, selectedSitePoint, appStatus, appWard, appType, choroplethMetric]);
+  }, [activeTab, layout, pipelineView, selectedSitePoint, appStatus, appWard, appType, choroplethMetric, activeProjectId]);
 
   useEffect(() => {
     const startSite = initialUrl.site ?? { lon: -79.3984, lat: 43.7068 };
-    void inspectSiteAt(startSite.lon, startSite.lat, null);
+    const shouldOpenDossierNow = Boolean(initialUrl.site) || window.innerWidth > COMPACT_VIEWPORT_MAX_PX;
+    void inspectSiteAt(startSite.lon, startSite.lat, null, { openDrawer: shouldOpenDossierNow });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -650,9 +688,17 @@ export function WorldApp() {
       ? [cascadeResult.coupled_surface_edge_id]
       : [];
 
-  async function inspectSiteAt(lon: number, lat: number, featureId?: string | null) {
+  async function inspectSiteAt(
+    lon: number,
+    lat: number,
+    featureId?: string | null,
+    options?: { openDrawer?: boolean }
+  ) {
+    const shouldOpen = options?.openDrawer ?? true;
     setSelectedSitePoint({ lon, lat });
-    setDossierOpen(true);
+    if (shouldOpen) {
+      setDrawerState((prev) => resolveDrawerState('open-dossier', prev, isCompactViewport));
+    }
     setDossierLoading(true);
     setError(null);
     try {
@@ -663,6 +709,145 @@ export function WorldApp() {
     } finally {
       setDossierLoading(false);
     }
+  }
+
+  async function refreshProjects() {
+    try {
+      const list = await worldApi.listProjects();
+      setProjects(list);
+    } catch {
+      // Ignore background refresh error
+    }
+  }
+
+  async function handleCreateProject(payload: { name: string; description: string; ward_focus: string | null }) {
+    setBusyAction(`Creating project "${payload.name}"…`);
+    try {
+      const created = await worldApi.createProject(payload);
+      await refreshProjects();
+      setActiveProjectId(created.project_id);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to create project');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDeleteProject(projectId: string) {
+    setBusyAction('Deleting project…');
+    try {
+      await worldApi.deleteProject(projectId);
+      const list = await worldApi.listProjects();
+      setProjects(list);
+      if (activeProjectId === projectId) {
+        setActiveProjectId(list[0]?.project_id ?? null);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to delete project');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDeleteProjectItem(projectId: string, itemId: string) {
+    try {
+      await worldApi.deleteProjectItem(projectId, itemId);
+      await refreshProjects();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to remove project item');
+    }
+  }
+
+  async function handleSaveSiteToProject(args: { projectId?: string; newProjectName?: string; notes: string }) {
+    if (!siteDossier) return;
+    setBusyAction('Pinning site to PostGIS project…');
+    try {
+      let pid = args.projectId;
+      if (!pid) {
+        const created = await worldApi.createProject({
+          name: args.newProjectName || `${siteDossier.neighbourhood_name || siteDossier.ward_name || 'Toronto'} Watch`,
+          description: 'Created from Toronto Civic Twin Site Dossier',
+          ward_focus: siteDossier.ward_name,
+        });
+        pid = created.project_id;
+      }
+      await worldApi.addProjectItem(pid, {
+        item_type: 'site',
+        label: siteDossier.matched_address || `Toronto Site (${siteDossier.lat.toFixed(4)}, ${siteDossier.lon.toFixed(4)})`,
+        subtitle: `${siteDossier.neighbourhood_name ? `${siteDossier.neighbourhood_name} · ` : ''}${siteDossier.zoning.zn_zone || 'Outside Zoning'}`,
+        lon: siteDossier.lon,
+        lat: siteDossier.lat,
+        ref_id: siteDossier.building?.feature_id || null,
+        notes: args.notes,
+        metrics: {
+          zoning: siteDossier.zoning.zn_zone,
+          height_cap_m: siteDossier.zoning.height_cap_m,
+          building_height_m: siteDossier.building?.max_height_m ?? null,
+        },
+      });
+      await refreshProjects();
+      setActiveProjectId(pid);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to pin site to project');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleSaveNeighbourhoodToProject(brief: NeighbourhoodBrief) {
+    setBusyAction(`Pinning ${brief.area_name} to project…`);
+    try {
+      let pid = activeProjectId || projects[0]?.project_id;
+      if (!pid) {
+        const created = await worldApi.createProject({
+          name: `${brief.area_name} Watchlist`,
+          description: 'Toronto Neighbourhood Brief Watchlist',
+        });
+        pid = created.project_id;
+      }
+      await worldApi.addProjectItem(pid, {
+        item_type: 'neighbourhood',
+        label: `${brief.area_name} (#${brief.area_code})`,
+        subtitle: `${brief.under_review_apps} under review · $${brief.est_const_cost_m.toLocaleString()}M permits`,
+        lon: brief.centroid_lon,
+        lat: brief.centroid_lat,
+        ref_id: brief.area_code,
+        notes: `Saved from Neighbourhood Executive Brief (${brief.active_permits.toLocaleString()} active permits).`,
+      });
+      await refreshProjects();
+      setActiveProjectId(pid);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to pin neighbourhood');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function handleInspectProjectItem(item: CivicProjectItem) {
+    setFlyToTarget({ lon: item.lon, lat: item.lat, label: item.label, nonce: Date.now() });
+    if (item.item_type === 'neighbourhood' && item.ref_id) {
+      void handleOpenNeighbourhoodBrief(item.ref_id);
+    } else {
+      void inspectSiteAt(item.lon, item.lat, item.ref_id);
+    }
+  }
+
+  function handleCopyProjectShareLink(projectId: string) {
+    const shareUrl = buildShareUrl({
+      tab: activeTab,
+      layout,
+      pipelineView,
+      site: selectedSitePoint,
+      status: appStatus,
+      ward: appWard,
+      appType,
+      choro: choroplethMetric,
+      project: projectId,
+    });
+    navigator.clipboard?.writeText(shareUrl).then(() => {
+      setCopiedShareLink(true);
+      window.setTimeout(() => setCopiedShareLink(false), 2000);
+    }).catch(() => {});
   }
 
   function handleSelectDistrict(id: string) {
@@ -719,6 +904,7 @@ export function WorldApp() {
       ward: appWard,
       appType,
       choro: choroplethMetric,
+      project: activeProjectId,
     });
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(shareUrl).then(() => {
@@ -1103,6 +1289,7 @@ export function WorldApp() {
 
         <div className="omnibox-wrap">
           <input
+            ref={searchInputRef}
             type="search"
             className="omnibox-input"
             aria-label="Search Toronto addresses, development applications, or facilities"
@@ -1176,6 +1363,24 @@ export function WorldApp() {
               Split
             </button>
           </div>
+
+          <button
+            type="button"
+            className={projectsModalOpen ? 'civic-btn active' : 'civic-btn'}
+            onClick={() => setProjectsModalOpen(true)}
+            title="Open saved PostGIS civic projects and watchlists"
+          >
+            Projects ({projects.length})
+          </button>
+
+          <button
+            type="button"
+            className={dockBoth ? 'civic-btn active' : 'civic-btn'}
+            onClick={() => setDrawerState((prev) => resolveDrawerState('toggle-dock-both', prev, isCompactViewport))}
+            title="Show left panel and right Site Dossier together"
+          >
+            Dock Both
+          </button>
 
           <button
             type="button"
@@ -1622,360 +1827,53 @@ export function WorldApp() {
 
             {/* TAB 2: 158 TORONTO NEIGHBOURHOODS & CHOROPLETH ANALYTICS */}
             {activeTab === 'neighbourhoods' && (
-              <>
-                <div className="tab-intro-banner">
-                  Compare all 158 Toronto neighbourhoods by active development, construction value, and road closures.
-                </div>
-                <div className="wb-filter-bar">
-                  <div className="wb-header-row">
-                    <span className="wb-count-copy">
-                      <strong>{nbhdsData?.total ?? 158}</strong> Toronto Neighbourhoods
-                    </span>
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      disabled={!nbhdsData?.rows.length}
-                      onClick={() =>
-                        nbhdsData &&
-                        exportRowsToCsv(
-                          'toronto-158-neighbourhoods.csv',
-                          [
-                            { key: 'area_code', header: 'Code' },
-                            { key: 'area_name', header: 'Neighbourhood' },
-                            { key: 'under_review_apps', header: 'Under Review Apps' },
-                            { key: 'total_apps', header: 'Total AIC Apps' },
-                            { key: 'active_permits', header: 'Active Permits' },
-                            { key: 'est_const_cost_m', header: 'Est Const Cost ($M)' },
-                            { key: 'dwelling_units_created', header: 'Units Created' },
-                            { key: 'high_impact_roads_count', header: 'High-Impact Roads' },
-                            { key: 'civic_facilities_count', header: 'Civic Facilities' },
-                          ],
-                          nbhdsData.rows
-                        )
-                      }
-                    >
-                      Export CSV
-                    </button>
-                  </div>
-                  <input
-                    type="search"
-                    className="civic-input"
-                    placeholder="Filter 158 neighbourhoods (e.g. Annex, Scarborough)…"
-                    value={nbhdQuery}
-                    onChange={(e) => setNbhdQuery(e.target.value)}
-                  />
-                  <div className="filter-grid-2">
-                    <select
-                      aria-label="Map choropleth shading"
-                      className="civic-select"
-                      value={choroplethMetric}
-                      onChange={(e) => setChoroplethMetric(e.target.value as ChoroplethMetric)}
-                    >
-                      <option value="none">Map Shade: Off</option>
-                      <option value="under_review_apps">Shade: Under Review Apps</option>
-                      <option value="active_permits">Shade: Active Permits</option>
-                      <option value="est_const_cost_m">Shade: Construction ($M)</option>
-                      <option value="high_impact_roads_count">Shade: High Road Ops</option>
-                    </select>
-                    <select
-                      aria-label="Sort neighbourhoods"
-                      className="civic-select"
-                      value={nbhdSortBy}
-                      onChange={(e) => setNbhdSortBy(e.target.value)}
-                    >
-                      <option value="under_review_apps">Sort: Under Review</option>
-                      <option value="est_const_cost_m">Sort: Construction $M</option>
-                      <option value="active_permits">Sort: Active Permits</option>
-                      <option value="dwelling_units_created">Sort: Units Created</option>
-                      <option value="high_impact_roads_count">Sort: Road Ops</option>
-                      <option value="area_name">Sort: A–Z Name</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="wb-scroll-list">
-                  {nbhdsData?.rows.map((nb: NeighbourhoodRow) => (
-                    <button
-                      key={nb.area_code}
-                      type="button"
-                      className={
-                        neighbourhoodBrief?.area_code === nb.area_code ? 'record-card selected' : 'record-card'
-                      }
-                      onClick={() => void handleOpenNeighbourhoodBrief(nb.area_code)}
-                    >
-                      <div className="record-card-top">
-                        <span className="record-title">{nb.area_name}</span>
-                        <span className="pill pill-blue">{nb.under_review_apps} Review</span>
-                      </div>
-                      <div className="record-meta">
-                        {nb.active_permits.toLocaleString()} permits · ${nb.est_const_cost_m.toLocaleString()}M · +
-                        {nb.dwelling_units_created.toLocaleString()} units
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </>
+              <AreasTab
+                nbhdsData={nbhdsData}
+                nbhdQuery={nbhdQuery}
+                nbhdSortBy={nbhdSortBy}
+                choroplethMetric={choroplethMetric}
+                activeAreaCode={neighbourhoodBrief?.area_code ?? null}
+                onChangeQuery={setNbhdQuery}
+                onChangeSortBy={setNbhdSortBy}
+                onChangeChoropleth={setChoroplethMetric}
+                onOpenBrief={(code) => void handleOpenNeighbourhoodBrief(code)}
+              />
             )}
 
             {/* TAB 3: CITYWIDE ROAD OPS */}
             {activeTab === 'roads' && (
-              <>
-                <div className="tab-intro-banner">
-                  Active street and lane closures across Toronto. Click any closure to inspect nearby detours.
-                </div>
-                <div className="wb-filter-bar">
-                  <div className="wb-header-row">
-                    <span className="wb-count-copy">
-                      <strong>{roadsData?.total_matching.toLocaleString() ?? '—'}</strong> restrictions (
-                      {roadsData?.impact_counts.High ?? 0} High)
-                    </span>
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      disabled={!roadsData?.rows.length}
-                      onClick={() =>
-                        roadsData &&
-                        exportRowsToCsv(
-                          'toronto-road-restrictions.csv',
-                          [
-                            { key: 'road', header: 'Road' },
-                            { key: 'name', header: 'Location' },
-                            { key: 'max_impact', header: 'Impact' },
-                            { key: 'source', header: 'Agency' },
-                            { key: 'contractor', header: 'Contractor' },
-                            { key: 'schedule', header: 'Schedule' },
-                            { key: 'directions_affected', header: 'Directions' },
-                            { key: 'description', header: 'Description' },
-                          ],
-                          roadsData.rows
-                        )
-                      }
-                    >
-                      Export CSV
-                    </button>
-                  </div>
-                  <input
-                    type="search"
-                    className="civic-input"
-                    placeholder="Filter by street, intersection, or contractor…"
-                    value={roadQuery}
-                    onChange={(e) => setRoadQuery(e.target.value)}
-                  />
-                  <div className="filter-grid-2">
-                    <select className="civic-select" value={roadImpact} onChange={(e) => setRoadImpact(e.target.value)}>
-                      <option value="">All Impacts ({civicSummary?.counts.road_restrictions_citywide ?? 2489})</option>
-                      <option value="High">High Impact Only</option>
-                      <option value="Medium">Medium Impact Only</option>
-                      <option value="Low">Low Impact Only</option>
-                    </select>
-                    <select className="civic-select" value={roadSource} onChange={(e) => setRoadSource(e.target.value)}>
-                      <option value="">All Agencies</option>
-                      {civicSummary?.facets.road_sources.slice(0, 15).map((src) => (
-                        <option key={src} value={src}>
-                          {src}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <label className="checkbox-inline">
-                    <input
-                      type="checkbox"
-                      checked={roadMapBoundsOnly}
-                      onChange={(e) => setRoadMapBoundsOnly(e.target.checked)}
-                    />
-                    <span>Current map area</span>
-                  </label>
-                </div>
-
-                <div className="wb-scroll-list">
-                  {roadsData?.rows.map((rr) => (
-                    <button
-                      key={rr.id}
-                      type="button"
-                      className={
-                        selectedEntity?.kind === 'restriction' && selectedEntity.data.id === rr.id
-                          ? 'record-card selected'
-                          : 'record-card'
-                      }
-                      onClick={() => handleClickRoadRow(rr)}
-                    >
-                      <div className="record-card-top">
-                        <span className="record-title">{rr.road}</span>
-                        <span className={impactPillClass(rr.max_impact)}>{rr.max_impact}</span>
-                      </div>
-                      <div className="record-meta">
-                        <span>{rr.name}</span>
-                      </div>
-                      <div className="record-meta">
-                        <span>{rr.source}</span>
-                        <span>&middot; {rr.schedule}</span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </>
+              <RoadsTab
+                civicSummary={civicSummary}
+                roadsData={roadsData}
+                roadQuery={roadQuery}
+                roadImpact={roadImpact}
+                roadSource={roadSource}
+                roadMapBoundsOnly={roadMapBoundsOnly}
+                selectedEntity={selectedEntity}
+                onChangeQuery={setRoadQuery}
+                onChangeImpact={setRoadImpact}
+                onChangeSource={setRoadSource}
+                onChangeBoundsOnly={setRoadMapBoundsOnly}
+                onClickRow={handleClickRoadRow}
+              />
             )}
 
             {/* TAB 4: ENERGY & DECARBONIZATION REGISTRY */}
             {activeTab === 'energy' && (
-              <>
-                <div className="tab-intro-banner">
-                  Toronto&apos;s 247 municipal reporting facilities and 2024 Ontario building energy &amp; carbon
-                  benchmarks.
-                </div>
-                <div className="wb-filter-bar">
-                  <div className="segmented-group full-width-seg">
-                    <button
-                      type="button"
-                      className={energySubTab === 'facilities' ? 'seg-btn active' : 'seg-btn'}
-                      onClick={() => setEnergySubTab('facilities')}
-                    >
-                      Municipal Sites ({energyData?.returned ?? 247})
-                    </button>
-                    <button
-                      type="button"
-                      className={energySubTab === 'ewrb' ? 'seg-btn active' : 'seg-btn'}
-                      onClick={() => setEnergySubTab('ewrb')}
-                    >
-                      EWRB 2024 Benchmarks ({energyData?.cohorts.length ?? 37})
-                    </button>
-                  </div>
-
-                  {energySubTab === 'facilities' ? (
-                    <>
-                      <div className="wb-header-row">
-                        <span className="wb-count-copy">
-                          <strong>{energyData?.returned ?? 0}</strong> of {energyData?.total_facilities ?? 247} sites
-                        </span>
-                        <button
-                          type="button"
-                          className="mini-btn"
-                          disabled={!energyData?.facilities.length}
-                          onClick={() =>
-                            energyData &&
-                            exportRowsToCsv(
-                              'toronto-municipal-energy-facilities.csv',
-                              [
-                                { key: 'name', header: 'Facility Name' },
-                                { key: 'property_type', header: 'Property Type' },
-                                { key: 'address', header: 'Address' },
-                                { key: 'region', header: 'Region' },
-                                { key: 'lon', header: 'Longitude' },
-                                { key: 'lat', header: 'Latitude' },
-                              ],
-                              energyData.facilities
-                            )
-                          }
-                        >
-                          Export CSV
-                        </button>
-                      </div>
-                      <input
-                        type="search"
-                        className="civic-input"
-                        placeholder="Search library, fire station, rec centre…"
-                        value={energyQuery}
-                        onChange={(e) => setEnergyQuery(e.target.value)}
-                      />
-                      <select
-                        className="civic-select"
-                        value={energyType}
-                        onChange={(e) => setEnergyType(e.target.value)}
-                      >
-                        <option value="">All Property Types</option>
-                        {civicSummary?.facets.energy_property_types.map((pt) => (
-                          <option key={pt} value={pt}>
-                            {pt}
-                          </option>
-                        ))}
-                      </select>
-                      <label className="checkbox-inline">
-                        <input
-                          type="checkbox"
-                          checked={energyMapBoundsOnly}
-                          onChange={(e) => setEnergyMapBoundsOnly(e.target.checked)}
-                        />
-                        <span>Current map area</span>
-                      </label>
-                    </>
-                  ) : (
-                    <div className="wb-header-row">
-                      <span className="wb-count-copy">2024 Ontario EWRB Large Building Medians</span>
-                      <button
-                        type="button"
-                        className="mini-btn"
-                        disabled={!energyData?.cohorts.length}
-                        onClick={() =>
-                          energyData &&
-                          exportRowsToCsv(
-                            'ontario-ewrb-2024-toronto-benchmarks.csv',
-                            [
-                              { key: 'property_type', header: 'Property Type' },
-                              { key: 'reporting_records', header: 'Records' },
-                              { key: 'median_site_eui', header: 'Site EUI (GJ/m2)' },
-                              { key: 'median_gas_intensity', header: 'Gas (GJ/m2)' },
-                              { key: 'median_electricity_intensity', header: 'Electricity (GJ/m2)' },
-                              { key: 'median_ghg_intensity', header: 'GHG (kgCO2e/m2)' },
-                            ],
-                            energyData.cohorts
-                          )
-                        }
-                      >
-                        Export CSV
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="wb-scroll-list">
-                  {energySubTab === 'facilities'
-                    ? energyData?.facilities.map((fac) => (
-                        <button
-                          key={fac.facility_id}
-                          type="button"
-                          className={
-                            selectedEntity?.kind === 'energy_facility' &&
-                            selectedEntity.data.facility_id === fac.facility_id
-                              ? 'record-card selected'
-                              : 'record-card'
-                          }
-                          onClick={() => handleClickEnergyRow(fac)}
-                        >
-                          <div className="record-card-top">
-                            <span className="record-title">{fac.name}</span>
-                            <span className="pill pill-emerald">{fac.property_type || 'Facility'}</span>
-                          </div>
-                          <div className="record-meta">
-                            <span>{fac.address || fac.region || 'City of Toronto'}</span>
-                          </div>
-                        </button>
-                      ))
-                    : energyData && (
-                        <div className="data-table-wrap">
-                          <table className="data-table">
-                            <thead>
-                              <tr>
-                                <th>Building Type</th>
-                                <th>Energy Use</th>
-                                <th>Natural Gas</th>
-                                <th>Emissions</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {energyData.cohorts.map((c) => (
-                                <tr key={c.cohort_id}>
-                                  <td title={`${c.reporting_records} properties`}>{c.property_type}</td>
-                                  <td>{c.median_site_eui !== null ? c.median_site_eui.toFixed(2) : '—'}</td>
-                                  <td>{c.median_gas_intensity !== null ? c.median_gas_intensity.toFixed(2) : '—'}</td>
-                                  <td>{c.median_ghg_intensity !== null ? c.median_ghg_intensity.toFixed(1) : '—'}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                </div>
-              </>
+              <EnergyTab
+                civicSummary={civicSummary}
+                energyData={energyData}
+                energySubTab={energySubTab}
+                energyQuery={energyQuery}
+                energyType={energyType}
+                energyMapBoundsOnly={energyMapBoundsOnly}
+                selectedEntity={selectedEntity}
+                onChangeSubTab={setEnergySubTab}
+                onChangeQuery={setEnergyQuery}
+                onChangeType={setEnergyType}
+                onChangeBoundsOnly={setEnergyMapBoundsOnly}
+                onClickRow={handleClickEnergyRow}
+              />
             )}
 
             {/* TAB 5: SAVED WATCHLIST & ON-DEMAND SIMULATORS */}
@@ -2536,62 +2434,85 @@ export function WorldApp() {
           type="button"
           className={leftOpen ? 'rail-collapse-btn' : 'rail-collapse-btn is-collapsed'}
           title={leftOpen ? 'Collapse workbench panel' : 'Expand workbench panel'}
-          onClick={() => setLeftOpen((v) => !v)}
+          onClick={() =>
+            setDrawerState((prev) => resolveDrawerState(prev.leftOpen ? 'close-left' : 'open-left', prev, isCompactViewport))
+          }
         >
           {leftOpen ? '‹' : '›'}
         </button>
 
         {/* CENTER MAP / 3D VIEWPORT */}
         <main className="center-stage-column">
+          <QuickStartBar
+            summaryAsOf={civicSummary?.freshness?.summary_as_of || '2026-12-03'}
+            projectsCount={projects.length}
+            siteDossier={siteDossier}
+            dossierOpen={dossierOpen}
+            onFocusSearch={() => searchInputRef.current?.focus()}
+            onExploreNeighbourhoods={() => {
+              setActiveTab('neighbourhoods');
+              setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
+            }}
+            onCompareSites={() => {
+              setActiveTab('tools');
+              setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
+            }}
+            onOpenProjects={() => setProjectsModalOpen(true)}
+            onOpenFreshness={() => setFreshnessModalOpen(true)}
+            onOpenDossier={() => setDrawerState((prev) => resolveDrawerState('open-dossier', prev, isCompactViewport))}
+          />
+
           <div className={`viewports-stage layout-${layout}`}>
             {(layout === 'split' || layout === '3d') && (
-              <WorldScene3D
-                buildings={buildings}
-                roads={roadsGraph}
-                pipelines={pipelines}
-                permits={permits}
-                roadRestrictions={roadsData?.features ?? null}
-                zoning={zoning}
-                planningApps={appsData?.features ?? null}
-                energyFacilities={energyData?.features ?? null}
-                rewindDiff={null}
-                proposedMassing={null}
-                shadowHousing={shadowHousing}
-                activeShadowHour={shadowHour}
-                solarDateIso={SOLAR_DATE_CONFIG[shadowDatePreset].iso}
-                solarUtcOffsetHours={SOLAR_DATE_CONFIG[shadowDatePreset].offset}
-                accessibilityResult={accessibilityResult}
-                activeCascadeFrame={activeCascadeFrame}
-                dependentBuildingIds={cascadeResult?.dependent_feature_ids ?? []}
-                placementMode={placementMode}
-                pickModeLabel={pickModeLabel}
-                matrixMode={matrixMode}
-                thermalBand={0}
-                activeVehicles={activeVehicles}
-                flowPulses={flowPulses}
-                selectedSegmentId={selectedSegmentId}
-                selectedSitePoint={selectedSitePoint}
-                disabledEdgeIds={disabledEdgeIds}
-                subsurfaceXray={subsurfaceXray}
-                showBuildings={showBuildings}
-                showPermits={showPermits}
-                showRoadRestrictions={showRoadRestrictions}
-                showZoning={showZoning}
-                showPlanningApps={showPlanningApps}
-                showEnergyFacilities={showEnergyFacilities}
-                showSubsurface={showSubsurface}
-                flyToTarget={flyToTarget}
-                selectedEntity={selectedEntity}
-                renderMode={renderMode}
-                simSeconds={simSeconds}
-                googleApiKey={activeGoogleKey}
-                onSelectRenderMode={setRenderMode}
-                onSetSessionGoogleKey={handleSetSessionGoogleKey}
-                onSelectEntity={setSelectedEntity}
-                onPickCoordinate={handlePickCoordinate}
-                onInspectCoordinate={(lon, lat, fid) => void inspectSiteAt(lon, lat, fid)}
-                onViewportChange={setViewportBbox}
-              />
+              <Suspense fallback={<div className="scene-loading-card">Loading 3D Toronto View…</div>}>
+                <WorldScene3D
+                  buildings={buildings}
+                  roads={roadsGraph}
+                  pipelines={pipelines}
+                  permits={permits}
+                  roadRestrictions={roadsData?.features ?? null}
+                  zoning={zoning}
+                  planningApps={appsData?.features ?? null}
+                  energyFacilities={energyData?.features ?? null}
+                  rewindDiff={null}
+                  proposedMassing={null}
+                  shadowHousing={shadowHousing}
+                  activeShadowHour={shadowHour}
+                  solarDateIso={SOLAR_DATE_CONFIG[shadowDatePreset].iso}
+                  solarUtcOffsetHours={SOLAR_DATE_CONFIG[shadowDatePreset].offset}
+                  accessibilityResult={accessibilityResult}
+                  activeCascadeFrame={activeCascadeFrame}
+                  dependentBuildingIds={cascadeResult?.dependent_feature_ids ?? []}
+                  placementMode={placementMode}
+                  pickModeLabel={pickModeLabel}
+                  matrixMode={matrixMode}
+                  thermalBand={0}
+                  activeVehicles={activeVehicles}
+                  flowPulses={flowPulses}
+                  selectedSegmentId={selectedSegmentId}
+                  selectedSitePoint={selectedSitePoint}
+                  disabledEdgeIds={disabledEdgeIds}
+                  subsurfaceXray={subsurfaceXray}
+                  showBuildings={showBuildings}
+                  showPermits={showPermits}
+                  showRoadRestrictions={showRoadRestrictions}
+                  showZoning={showZoning}
+                  showPlanningApps={showPlanningApps}
+                  showEnergyFacilities={showEnergyFacilities}
+                  showSubsurface={showSubsurface}
+                  flyToTarget={flyToTarget}
+                  selectedEntity={selectedEntity}
+                  renderMode={renderMode}
+                  simSeconds={simSeconds}
+                  googleApiKey={activeGoogleKey}
+                  onSelectRenderMode={setRenderMode}
+                  onSetSessionGoogleKey={handleSetSessionGoogleKey}
+                  onSelectEntity={setSelectedEntity}
+                  onPickCoordinate={handlePickCoordinate}
+                  onInspectCoordinate={(lon, lat, fid) => void inspectSiteAt(lon, lat, fid)}
+                  onViewportChange={setViewportBbox}
+                />
+              </Suspense>
             )}
             {(layout === 'split' || layout === '2d') && (
               <WorldMap2D
@@ -2671,278 +2592,67 @@ export function WorldApp() {
 
         {/* CONTEXTUAL RIGHT SITE DOSSIER DRAWER */}
         {dossierOpen && (
-          <aside className="dossier-drawer" aria-label="Toronto Site Dossier">
-            <div className="dossier-header">
-              <div className="dossier-title-row">
-                <div>
-                  <h2>
-                    {dossierLoading
-                      ? 'Resolving Site Dossier…'
-                      : siteDossier?.matched_address ||
-                        siteDossier?.building?.feature_id ||
-                        'Selected Toronto Site'}
-                  </h2>
-                  <span className="dossier-subtitle">
-                    {siteDossier
-                      ? `${siteDossier.neighbourhood_name ? `${siteDossier.neighbourhood_name} · ` : ''}${siteDossier.ward_name || 'City of Toronto'} · ${siteDossier.lat.toFixed(5)}, ${siteDossier.lon.toFixed(5)}`
-                      : 'Querying PostGIS & 2023 LiDAR…'}
-                  </span>
-                </div>
-                <button type="button" className="mini-btn" onClick={() => setDossierOpen(false)}>
-                  Close
-                </button>
-              </div>
-
-              {siteDossier && (
-                <div className="dossier-actions">
-                  <button
-                    type="button"
-                    className={isCurrentSiteSaved ? 'mini-btn active' : 'mini-btn'}
-                    onClick={toggleSaveActiveSite}
-                  >
-                    {isCurrentSiteSaved ? 'Saved' : '+ Save Site'}
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() =>
-                      downloadTextFile(
-                        `site-dossier-${siteDossier.lon.toFixed(4)}-${siteDossier.lat.toFixed(4)}.md`,
-                        siteDossier.markdown,
-                        'text/markdown;charset=utf-8'
-                      )
-                    }
-                  >
-                    Export .MD
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => {
-                      setLayout('3d');
-                      setFlyToTarget({
-                        lon: siteDossier.lon,
-                        lat: siteDossier.lat,
-                        label: siteDossier.matched_address || 'Selected Site',
-                        nonce: Date.now(),
-                      });
-                    }}
-                  >
-                    View 3D
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => printSiteDossierReport(siteDossier)}
-                  >
-                    Print / PDF
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => {
-                      const label = siteDossier.matched_address || `Toronto Site (${siteDossier.lat.toFixed(4)})`;
-                      setAccessLon(siteDossier.lon);
-                      setAccessLat(siteDossier.lat);
-                      setAccessOriginLabel(label);
-                      setActiveTab('tools');
-                      void handleRunAccessibility(siteDossier.lon, siteDossier.lat, label);
-                    }}
-                  >
-                    15-Min Access
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn active"
-                    onClick={() => {
-                      setPropLon(siteDossier.lon);
-                      setPropLat(siteDossier.lat);
-                      setActiveTab('tools');
-                      void handleRunShadowHousing(siteDossier.lon, siteDossier.lat);
-                    }}
-                  >
-                    Run Shadow &amp; Yield
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {siteDossier && (
-              <div className="dossier-body">
-                <div className="site-verdict-box">
-                  <strong>Plain-English Site Summary</strong>
-                  {buildSiteVerdict(siteDossier)}
-                </div>
-
-                <section className="dossier-section">
-                  <h3>Zoning Rules, Building Size &amp; Ground Level</h3>
-                  <div className="kpi-grid" style={{ marginBottom: 8 }}>
-                    <div className="kpi-box">
-                      <span className="kpi-label">Official Zoning</span>
-                      <strong className="kpi-value">
-                        {siteDossier.zoning.zn_zone
-                          ? `${siteDossier.zoning.zn_zone} · ${describeZoningCode(siteDossier.zoning.zn_zone).label}`
-                          : 'Outside Zoning Layer'}
-                      </strong>
-                      <span className="kpi-sub">
-                        {siteDossier.zoning.height_cap_m !== null
-                          ? `Max Height ${siteDossier.zoning.height_cap_m} m (~${Math.max(1, Math.round(siteDossier.zoning.height_cap_m / 3.1))} fl)`
-                          : 'No fixed height overlay'}
-                        {siteDossier.zoning.fsi_total !== null
-                          ? ` · Density ${siteDossier.zoning.fsi_total}× lot`
-                          : ''}
-                      </span>
-                    </div>
-                    <div className="kpi-box">
-                      <span className="kpi-label">Ground Elevation</span>
-                      <strong className="kpi-value">
-                        {siteDossier.lidar_elevation.elevation_cgvd2013_m !== null
-                          ? `${siteDossier.lidar_elevation.elevation_cgvd2013_m.toFixed(1)} m`
-                          : 'Not surveyed'}
-                      </strong>
-                      <span className="kpi-sub">Above sea level (2023 LiDAR)</span>
-                    </div>
-                  </div>
-                  {siteDossier.building && (
-                    <dl className="inspector-dl">
-                      <dt>Existing Building</dt>
-                      <dd>
-                        {siteDossier.building.max_height_m !== null
-                          ? `${siteDossier.building.max_height_m} m tall (~${siteDossier.building.estimated_storeys} floors)`
-                          : 'Height not recorded'}{' '}
-                        · {siteDossier.building.footprint_area_m2.toLocaleString()} m&sup2; footprint
-                      </dd>
-                      <dt>Data Source</dt>
-                      <dd>{siteDossier.building.building_source || 'City of Toronto 3D Massing'}</dd>
-                    </dl>
-                  )}
-                </section>
-
-                <section className="dossier-section">
-                  <h3>Nearby Development Filings (within 350 m)</h3>
-                  {siteDossier.nearby_applications.length === 0 ? (
-                    <p className="record-desc">No development filings recorded within 350 m.</p>
-                  ) : (
-                    <ul className="mini-list">
-                      {siteDossier.nearby_applications.map((app) => (
-                        <li key={app.application_id}>
-                          <div className="wb-header-row">
-                            <strong>
-                              {describeAppType(app.application_type)} &middot; {app.application_num}
-                            </strong>
-                            <span className={appStatusPillClass(app.status)}>{app.status || 'Recorded'}</span>
-                          </div>
-                          <span>
-                            {app.address} ({app.distance_m} m away)
-                          </span>
-                          {app.description && <p className="record-desc">{app.description}</p>}
-                          {app.application_url && (
-                            <a href={app.application_url} target="_blank" rel="noreferrer">
-                              View City of Toronto Filing &#8599;
-                            </a>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-
-                <section className="dossier-section">
-                  <h3>Active Construction Permits (within 150 m)</h3>
-                  {!siteDossier.nearby_permits || siteDossier.nearby_permits.length === 0 ? (
-                    <p className="record-desc">No active building permits recorded within 150 m.</p>
-                  ) : (
-                    <ul className="mini-list">
-                      {siteDossier.nearby_permits.map((p) => (
-                        <li key={p.permit_id}>
-                          <div className="wb-header-row">
-                            <strong>
-                              {p.permit_type} &middot; {p.permit_num}
-                            </strong>
-                            <span className={p.ground_disturbance_flag ? 'pill pill-red' : 'pill pill-amber'}>
-                              {p.est_const_cost !== null ? formatCurrencyCAD(p.est_const_cost) : p.status}
-                            </span>
-                          </div>
-                          <span>
-                            {p.address} ({p.distance_m} m away)
-                          </span>
-                          <span className="record-meta">
-                            Status: {p.status}
-                            {p.dwelling_units_created > 0 ? ` · +${p.dwelling_units_created} new units` : ''}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-
-                <section className="dossier-section">
-                  <h3>Nearby Road Restrictions (within 350m)</h3>
-                  {siteDossier.nearby_road_restrictions.length === 0 ? (
-                    <p className="record-desc">No active restrictions within 350 m.</p>
-                  ) : (
-                    <ul className="mini-list">
-                      {siteDossier.nearby_road_restrictions.map((rr) => (
-                        <li key={rr.id}>
-                          <div className="wb-header-row">
-                            <strong>{rr.road}</strong>
-                            <span className={impactPillClass(rr.max_impact)}>{rr.max_impact}</span>
-                          </div>
-                          <span>
-                            {rr.name} ({rr.distance_m} m)
-                          </span>
-                          <span className="record-meta">
-                            {rr.source} &middot; {rr.schedule}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-
-                <section className="dossier-section">
-                  <h3>Civic Amenities (within 1 km)</h3>
-                  {siteDossier.nearby_civic_facilities.length === 0 ? (
-                    <p className="record-desc">No municipal reporting facilities within 1 km.</p>
-                  ) : (
-                    <ul className="mini-list">
-                      {siteDossier.nearby_civic_facilities.map((fac) => (
-                        <li key={fac.facility_id}>
-                          <div className="wb-header-row">
-                            <strong>{fac.name}</strong>
-                            <span className="pill pill-slate">{fac.distance_m} m</span>
-                          </div>
-                          <span className="record-meta">{fac.property_type || 'Civic Facility'}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-
-                {siteDossier.energy_benchmark && (
-                  <section className="dossier-section">
-                    <h3>2024 Ontario Building Energy Benchmark</h3>
-                    <dl className="inspector-dl">
-                      <dt>Typical Peer</dt>
-                      <dd>
-                        {siteDossier.energy_benchmark.property_type} ({siteDossier.energy_benchmark.reporting_records}{' '}
-                        Toronto buildings)
-                      </dd>
-                      <dt>Energy Use</dt>
-                      <dd>
-                        {siteDossier.energy_benchmark.median_site_eui_gj_m2?.toFixed(2) ?? '—'} GJ/m&sup2; total ·{' '}
-                        {siteDossier.energy_benchmark.median_gas_gj_m2?.toFixed(2) ?? '—'} gas
-                      </dd>
-                      <dt>Emissions</dt>
-                      <dd>{siteDossier.energy_benchmark.median_ghg_kgco2e_m2?.toFixed(1) ?? '—'} kg CO&#8322;e/m&sup2;</dd>
-                    </dl>
-                  </section>
-                )}
-              </div>
-            )}
-          </aside>
+          <SiteDossierDrawer
+            siteDossier={siteDossier}
+            dossierLoading={dossierLoading}
+            isCurrentSiteSaved={isCurrentSiteSaved}
+            projects={projects}
+            activeProjectId={activeProjectId}
+            onClose={() => setDrawerState((prev) => resolveDrawerState('close-dossier', prev, isCompactViewport))}
+            onToggleSaveSite={toggleSaveActiveSite}
+            onSaveSiteToProject={handleSaveSiteToProject}
+            onView3D={(dossier) => {
+              setLayout('3d');
+              setFlyToTarget({
+                lon: dossier.lon,
+                lat: dossier.lat,
+                label: dossier.matched_address || 'Selected Site',
+                nonce: Date.now(),
+              });
+            }}
+            onRunAccessibility={(dossier) => {
+              const label = dossier.matched_address || `Toronto Site (${dossier.lat.toFixed(4)})`;
+              setAccessLon(dossier.lon);
+              setAccessLat(dossier.lat);
+              setAccessOriginLabel(label);
+              setActiveTab('tools');
+              setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
+              void handleRunAccessibility(dossier.lon, dossier.lat, label);
+            }}
+            onRunShadowHousing={(dossier) => {
+              setPropLon(dossier.lon);
+              setPropLat(dossier.lat);
+              setActiveTab('tools');
+              setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
+              void handleRunShadowHousing(dossier.lon, dossier.lat);
+            }}
+          />
         )}
       </div>
+
+      {/* DATA PROVENANCE & FRESHNESS MODAL */}
+      {freshnessModalOpen && (
+        <DataFreshnessModal
+          freshness={civicSummary?.freshness ?? null}
+          onClose={() => setFreshnessModalOpen(false)}
+        />
+      )}
+
+      {/* CIVIC PROJECTS & WATCHLIST MODAL */}
+      {projectsModalOpen && (
+        <ProjectWatchlistModal
+          projects={projects}
+          activeProjectId={activeProjectId}
+          wards={civicSummary?.facets.wards ?? []}
+          onSelectProject={setActiveProjectId}
+          onCreateProject={handleCreateProject}
+          onDeleteProject={handleDeleteProject}
+          onDeleteItem={handleDeleteProjectItem}
+          onInspectItem={handleInspectProjectItem}
+          onCopyProjectShareLink={handleCopyProjectShareLink}
+          onClose={() => setProjectsModalOpen(false)}
+        />
+      )}
 
       {/* ENTERPRISE BYON UPLOAD MODAL */}
       {byonModalOpen && (
@@ -3054,6 +2764,13 @@ export function WorldApp() {
                 </p>
               </div>
               <div className="brief-modal-actions">
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() => void handleSaveNeighbourhoodToProject(neighbourhoodBrief)}
+                >
+                  + Save to Project
+                </button>
                 <button
                   type="button"
                   className="mini-btn"

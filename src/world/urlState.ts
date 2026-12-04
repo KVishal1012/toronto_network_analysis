@@ -16,6 +16,7 @@ export interface ShareableAppState {
   ward: string;
   appType: string;
   choro: ChoroplethMetric;
+  project?: string | null;
 }
 
 const VALID_TABS = new Set<WorkbenchTab>(['applications', 'neighbourhoods', 'roads', 'energy', 'tools']);
@@ -53,6 +54,11 @@ export function parseInitialUrlState(): Partial<ShareableAppState> {
     }
   }
 
+  const projectRaw = params.get('project');
+  if (projectRaw && projectRaw.trim()) {
+    out.project = projectRaw.trim();
+  }
+
   if (params.has('status')) out.status = params.get('status') ?? '';
   if (params.has('ward')) out.ward = params.get('ward') ?? '';
   if (params.has('appType')) out.appType = params.get('appType') ?? '';
@@ -69,6 +75,7 @@ export function buildShareUrl(state: ShareableAppState): string {
   if (state.pipelineView !== 'apps') p.set('pv', state.pipelineView);
   if (state.choro !== 'none') p.set('choro', state.choro);
   if (state.site) p.set('site', `${state.site.lon.toFixed(5)},${state.site.lat.toFixed(5)}`);
+  if (state.project) p.set('project', state.project);
   if (state.status !== 'Under Review') p.set('status', state.status);
   if (state.ward) p.set('ward', state.ward);
   if (state.appType) p.set('appType', state.appType);

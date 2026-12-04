@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
 
@@ -32,6 +33,7 @@ from world_engine.core.road_restrictions import (
     _clean_source_field,
     _format_schedule,
     _parse_xml_fallback,
+    classify_road_source,
 )
 from world_engine.core.terrain_elevation import sample_lidar_elevation
 from world_engine.db import get_connection
@@ -69,6 +71,7 @@ def load_citywide_road_restrictions_cached() -> dict[str, Any]:
     raw_receipt = bundle.get("receipt", {})
     impact_counts = {"High": 0, "Medium": 0, "Low": 0}
     sources_set: set[str] = set()
+    category_counts: dict[str, int] = {}
     cleaned_items: list[dict[str, Any]] = []
 
     for feat in bundle.get("features", []):
@@ -101,7 +104,9 @@ def load_citywide_road_restrictions_cached() -> dict[str, Any]:
         raw_work_evt = str(props.get("WorkEventType") or "")
         clean_source = _clean_source_field(props.get("Source") or raw_work_evt)
         clean_work_evt = _clean_source_field(raw_work_evt or props.get("Source"))
+        source_category = classify_road_source(clean_source, clean_work_evt)
         sources_set.add(clean_source)
+        category_counts[source_category] = category_counts.get(source_category, 0) + 1
         penalty = _capacity_penalty(max_imp_raw)
 
         row_props = {
@@ -109,6 +114,7 @@ def load_citywide_road_restrictions_cached() -> dict[str, Any]:
             "road": str(props.get("Road") or "Unknown road").strip(),
             "name": str(props.get("Name") or rid).strip(),
             "source": clean_source,
+            "source_category": source_category,
             "work_event_type": clean_work_evt,
             "contractor": str(props.get("Contractor") or "Unspecified").strip(),
             "max_impact": imp_norm,
@@ -132,10 +138,16 @@ def load_citywide_road_restrictions_cached() -> dict[str, Any]:
             }
         )
 
+    source_categories = [
+        {"value": cat, "count": cnt}
+        for cat, cnt in sorted(category_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+
     return {
         "total": len(cleaned_items),
         "impact_counts": impact_counts,
         "sources": sorted(sources_set),
+        "source_categories": source_categories,
         "receipt": {
             "name": raw_receipt.get("name", "Road Restrictions"),
             "sha256": raw_receipt.get("sha256", ""),
@@ -235,6 +247,7 @@ def get_civic_summary(dsn: str | None = None) -> dict[str, Any]:
             )
             permit_types = [{"value": str(r["permit_type"]), "count": int(r["n"])} for r in cur.fetchall()]
 
+    freshness = get_dataset_freshness(dsn)
     return {
         "city": "City of Toronto",
         "tool_version": TOOL_VERSION,
@@ -260,8 +273,163 @@ def get_civic_summary(dsn: str | None = None) -> dict[str, Any]:
             "application_types": app_types,
             "permit_types": permit_types,
             "road_sources": road_bundle["sources"],
+            "road_source_categories": road_bundle["source_categories"],
             "energy_property_types": energy_types,
         },
+        "freshness": freshness,
+    }
+
+
+def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
+    """Return per-dataset provenance, record counts, and latest open-data vs synthetic dates."""
+    road_bundle = load_citywide_road_restrictions_cached()
+    bldg_count = get_citywide_building_count()
+
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT dataset_id, provider, title, license, content_sha256,
+                       published_at::text AS published_at,
+                       retrieved_at::text AS retrieved_at,
+                       quality_notes
+                FROM datasets
+                ORDER BY retrieved_at DESC, dataset_id ASC
+                """
+            )
+            datasets_rows = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                "SELECT COUNT(*)::int AS cnt, MAX(date_submitted)::text AS latest FROM planning_applications"
+            )
+            app_stats = cur.fetchone()
+            cur.execute(
+                "SELECT COUNT(*)::int AS cnt, MAX(issued_date)::text AS latest FROM citywide_building_permits"
+            )
+            perm_stats = cur.fetchone()
+            cur.execute("SELECT COUNT(*)::int AS cnt FROM toronto_neighbourhoods")
+            nbhd_cnt = int(cur.fetchone()["cnt"])
+            cur.execute("SELECT COUNT(*)::int AS cnt FROM energy_facilities")
+            energy_cnt = int(cur.fetchone()["cnt"])
+            cur.execute("SELECT COUNT(*)::int AS cnt FROM zoning_areas")
+            zone_cnt = int(cur.fetchone()["cnt"])
+            cur.execute(
+                """
+                SELECT COUNT(*)::int AS cnt
+                FROM pipeline_segments
+                WHERE data_classification = 'synthetic_demo'
+                """
+            )
+            synth_row = cur.fetchone()
+            synth_cnt = int(synth_row["cnt"]) if synth_row else 0
+
+    by_id = {d["dataset_id"]: d for d in datasets_rows}
+
+    def _retrieved_for(*candidates: str) -> str | None:
+        for cid in candidates:
+            item = by_id.get(cid)
+            if item and item.get("retrieved_at"):
+                return str(item["retrieved_at"])[:10]
+        return None
+
+    road_retrieved = str(road_bundle["receipt"].get("retrieved_at") or "")[:10] or None
+
+    official_datasets = [
+        {
+            "key": "planning_applications",
+            "title": "Development Applications (AIC)",
+            "provider": "City of Toronto Open Data",
+            "provenance_tier": "official_open_data",
+            "record_count": int(app_stats["cnt"]),
+            "as_of": app_stats["latest"] or _retrieved_for("toronto_planning_applications", "toronto_aic"),
+            "notes": "Latest submitted application date across all 25 wards.",
+        },
+        {
+            "key": "citywide_building_permits",
+            "title": "Active Building Permits (Geocoded)",
+            "provider": "City of Toronto Open Data",
+            "provenance_tier": "official_open_data",
+            "record_count": int(perm_stats["cnt"]),
+            "as_of": perm_stats["latest"] or _retrieved_for("toronto_active_building_permits", "sprint_d_permits"),
+            "notes": "Latest issued permit date; joined to City of Toronto Address Points.",
+        },
+        {
+            "key": "toronto_neighbourhoods",
+            "title": "Toronto 158 Official Neighbourhoods",
+            "provider": "City of Toronto Social Development",
+            "provenance_tier": "official_open_data",
+            "record_count": nbhd_cnt,
+            "as_of": _retrieved_for("toronto_neighbourhoods", "sprint_d_neighbourhoods") or "2026-12-03",
+            "notes": "158 boundary polygons with pre-aggregated PostGIS activity metrics.",
+        },
+        {
+            "key": "road_restrictions",
+            "title": "Road Restrictions & Work Events",
+            "provider": "City of Toronto Transportation Services",
+            "provenance_tier": "official_open_data",
+            "record_count": int(road_bundle["total"]),
+            "as_of": road_retrieved or "Local Snapshot",
+            "notes": f"SHA-256: {str(road_bundle['receipt'].get('sha256') or '')[:12]}",
+        },
+        {
+            "key": "zoning_areas",
+            "title": "Zoning By-law 569-2013 & Height Overlays",
+            "provider": "City of Toronto City Planning",
+            "provenance_tier": "official_open_data",
+            "record_count": zone_cnt,
+            "as_of": _retrieved_for("toronto_zoning", "toronto_zoning_569_2013") or "Official By-law 569-2013",
+            "notes": "Parcel zoning codes, FSI, density, and height overlay limits.",
+        },
+        {
+            "key": "buildings_3d",
+            "title": "3D Massing & 2023 Bare-Earth LiDAR",
+            "provider": "City of Toronto Open Data",
+            "provenance_tier": "official_open_data",
+            "record_count": bldg_count,
+            "as_of": "2023 LiDAR / Massing",
+            "notes": "Citywide 3D building footprints and CGVD2013 ground elevation.",
+        },
+        {
+            "key": "energy_facilities",
+            "title": "Municipal Energy Facilities & 2024 Ontario EWRB",
+            "provider": "City of Toronto & Ontario Ministry of Energy",
+            "provenance_tier": "official_open_data",
+            "record_count": energy_cnt,
+            "as_of": _retrieved_for("toronto_energy_facilities", "ontario_ewrb_2024") or "2024 EWRB Reporting Year",
+            "notes": "Reported energy, gas, water, and GHG benchmarks.",
+        },
+    ]
+
+    synthetic_layers = [
+        {
+            "key": "subsurface_pipeline_demo",
+            "title": "Underground High-Pressure Pipeline Demo Corridor",
+            "provider": "ASTER Synthetic Reference / Customer BYON Upload",
+            "provenance_tier": "synthetic_demo",
+            "record_count": synth_cnt,
+            "as_of": "Deterministic Model",
+            "notes": "Clearly tagged synthetic reference line used to demonstrate CSA Z662 / 200 m encroachment screening; replace with customer GeoJSON/Shapefile upload.",
+        },
+        {
+            "key": "scenarios_engine",
+            "title": "Shadow, Housing Yield & 15-Min / EMS Access Models",
+            "provider": "ASTER Geometric & NetworkX Solver",
+            "provenance_tier": "synthetic_demo",
+            "record_count": 0,
+            "as_of": "On-Demand Compute",
+            "notes": "Real-time calculations derived from official 3D buildings, zoning, Centreline road network, and GTFS schedules.",
+        },
+    ]
+
+    summary_candidates = [str(d["as_of"]) for d in official_datasets if d["as_of"] and str(d["as_of"])[:4].isdigit()]
+    summary_as_of = max(summary_candidates) if summary_candidates else "Verified Local Snapshot"
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "summary_as_of": summary_as_of,
+        "official_datasets": official_datasets,
+        "synthetic_layers": synthetic_layers,
+        "datasets_table": datasets_rows,
     }
 
 
@@ -464,8 +632,9 @@ def query_citywide_road_restrictions(
         rp = item["row"]
         if imp_norm and rp["max_impact"] != imp_norm:
             continue
-        if src_norm and src_norm not in rp["source"].lower():
-            continue
+        if src_norm:
+            if src_norm != rp["source_category"].lower() and src_norm not in rp["source"].lower():
+                continue
         if has_bbox and not (
             float(west) <= rp["lon"] <= float(east) and float(south) <= rp["lat"] <= float(north)  # type: ignore[arg-type]
         ):

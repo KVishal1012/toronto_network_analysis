@@ -13,9 +13,13 @@ import type {
   CivicEnergyResponse,
   CivicNeighbourhoodsResponse,
   CivicPermitsResponse,
+  CivicProject,
+  CivicProjectItem,
+  CivicProjectItemType,
   CivicRoadRestrictionsResponse,
   CivicSummary,
   CorridorAuditResult,
+  DatasetFreshnessResponse,
   EnergyFacilitiesCollection,
   EvidenceBriefResponse,
   IntegrityDigRippleResult,
@@ -350,6 +354,54 @@ export const worldApi = {
       `/v1/scenarios/${encodeURIComponent(scenarioId)}`,
       { method: 'DELETE' }
     ),
+
+  getFreshness: () => fetchJson<DatasetFreshnessResponse>('/v1/civic/freshness'),
+
+  listProjects: () => fetchJson<CivicProject[]>('/v1/civic/projects'),
+
+  getProject: (projectId: string) =>
+    fetchJson<CivicProject>(`/v1/civic/projects/${encodeURIComponent(projectId)}`),
+
+  createProject: (payload: { name: string; description?: string; ward_focus?: string | null }) =>
+    fetchJson<CivicProject>('/v1/civic/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteProject: (projectId: string) =>
+    fetchJson<{ deleted: boolean; project_id: string }>(
+      `/v1/civic/projects/${encodeURIComponent(projectId)}`,
+      { method: 'DELETE' }
+    ),
+
+  addProjectItem: (
+    projectId: string,
+    payload: {
+      item_type: CivicProjectItemType;
+      label: string;
+      subtitle?: string | null;
+      lon: number;
+      lat: number;
+      ref_id?: string | null;
+      notes?: string;
+      tags?: string[];
+      metrics?: Record<string, unknown>;
+    }
+  ) =>
+    fetchJson<CivicProjectItem>(`/v1/civic/projects/${encodeURIComponent(projectId)}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteProjectItem: (projectId: string, itemId: string) =>
+    fetchJson<{ deleted: boolean; project_id: string; item_id: string }>(
+      `/v1/civic/projects/${encodeURIComponent(projectId)}/items/${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' }
+    ),
+
+  getProjectBriefUrl: (projectId: string) => `/v1/civic/projects/${encodeURIComponent(projectId)}/brief.md`,
 
   getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
 

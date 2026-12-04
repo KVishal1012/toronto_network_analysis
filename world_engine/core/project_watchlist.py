@@ -1,0 +1,312 @@
+"""PostGIS-backed Civic Projects & Planner Watchlists.
+
+Enables municipal planners, developers, and community groups to organize saved
+sites, neighbourhoods, planning applications, and building permits into named
+projects with notes and exportable Markdown project briefs.
+
+Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from world_engine.db import get_connection
+
+VALID_ITEM_TYPES = {"site", "neighbourhood", "application", "permit"}
+
+_DDL_SQL = """
+CREATE TABLE IF NOT EXISTS civic_projects (
+    project_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    ward_focus TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS civic_project_items (
+    item_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES civic_projects(project_id) ON DELETE CASCADE,
+    item_type TEXT NOT NULL CHECK (item_type IN ('site', 'neighbourhood', 'application', 'permit')),
+    label TEXT NOT NULL,
+    subtitle TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    ref_id TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+    metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_civic_project_items_proj ON civic_project_items (project_id, created_at DESC);
+"""
+
+
+def ensure_project_tables(conn: Any) -> None:
+    """Create civic_projects and civic_project_items idempotently."""
+    with conn.cursor() as cur:
+        cur.execute(_DDL_SQL)
+    conn.commit()
+
+
+def _serialize_item(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "item_id": str(row["item_id"]),
+        "project_id": str(row["project_id"]),
+        "item_type": str(row["item_type"]),
+        "label": str(row["label"]),
+        "subtitle": row.get("subtitle"),
+        "lon": round(float(row["lon"]), 6),
+        "lat": round(float(row["lat"]), 6),
+        "ref_id": row.get("ref_id"),
+        "notes": str(row.get("notes") or ""),
+        "tags": list(row.get("tags") or []),
+        "metrics_json": dict(row.get("metrics_json") or {}),
+        "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+    }
+
+
+def _serialize_project(row: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "project_id": str(row["project_id"]),
+        "name": str(row["name"]),
+        "description": str(row.get("description") or ""),
+        "ward_focus": row.get("ward_focus"),
+        "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
+        "item_count": len(items),
+        "items": items,
+    }
+
+
+def list_civic_projects(dsn: str | None = None) -> list[dict[str, Any]]:
+    """Return all saved civic projects sorted by most recently updated."""
+    with get_connection(dsn) as conn:
+        ensure_project_tables(conn)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT project_id, name, description, ward_focus, created_at, updated_at
+                FROM civic_projects
+                ORDER BY updated_at DESC, created_at DESC, project_id DESC
+                """
+            )
+            proj_rows = cur.fetchall()
+            cur.execute(
+                """
+                SELECT item_id, project_id, item_type, label, subtitle, lon, lat,
+                       ref_id, notes, tags, metrics_json, created_at
+                FROM civic_project_items
+                ORDER BY created_at DESC, item_id DESC
+                """
+            )
+            item_rows = cur.fetchall()
+
+    items_by_proj: dict[str, list[dict[str, Any]]] = {}
+    for ir in item_rows:
+        pid = str(ir["project_id"])
+        items_by_proj.setdefault(pid, []).append(_serialize_item(ir))
+
+    return [_serialize_project(pr, items_by_proj.get(str(pr["project_id"]), [])) for pr in proj_rows]
+
+
+def get_civic_project(project_id: str, dsn: str | None = None) -> dict[str, Any]:
+    """Return a single civic project with its items, or raise KeyError."""
+    with get_connection(dsn) as conn:
+        ensure_project_tables(conn)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT project_id, name, description, ward_focus, created_at, updated_at
+                FROM civic_projects
+                WHERE project_id = %s
+                """,
+                (project_id,),
+            )
+            pr = cur.fetchone()
+            if not pr:
+                raise KeyError(f"Civic project '{project_id}' not found.")
+            cur.execute(
+                """
+                SELECT item_id, project_id, item_type, label, subtitle, lon, lat,
+                       ref_id, notes, tags, metrics_json, created_at
+                FROM civic_project_items
+                WHERE project_id = %s
+                ORDER BY created_at DESC, item_id DESC
+                """,
+                (project_id,),
+            )
+            items = [_serialize_item(ir) for ir in cur.fetchall()]
+    return _serialize_project(pr, items)
+
+
+def create_civic_project(
+    name: str,
+    description: str = "",
+    ward_focus: str | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Create a new civic watchlist project."""
+    clean_name = name.strip()
+    if not clean_name:
+        raise ValueError("Project name cannot be empty.")
+    project_id = f"proj_{uuid.uuid4().hex[:10]}"
+    clean_ward = ward_focus.strip() if ward_focus and ward_focus.strip() else None
+
+    with get_connection(dsn) as conn:
+        ensure_project_tables(conn)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO civic_projects (project_id, name, description, ward_focus)
+                VALUES (%s, %s, %s, %s)
+                RETURNING project_id, name, description, ward_focus, created_at, updated_at
+                """,
+                (project_id, clean_name, description.strip(), clean_ward),
+            )
+            pr = cur.fetchone()
+        conn.commit()
+    return _serialize_project(pr, [])
+
+
+def delete_civic_project(project_id: str, dsn: str | None = None) -> bool:
+    """Delete a civic project and cascade delete all saved items."""
+    with get_connection(dsn) as conn:
+        ensure_project_tables(conn)
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM civic_projects WHERE project_id = %s RETURNING project_id", (project_id,))
+            deleted = cur.fetchone() is not None
+        conn.commit()
+    return deleted
+
+
+def add_civic_project_item(
+    project_id: str,
+    *,
+    item_type: str,
+    label: str,
+    lon: float,
+    lat: float,
+    subtitle: str | None = None,
+    ref_id: str | None = None,
+    notes: str = "",
+    tags: list[str] | None = None,
+    metrics: dict[str, Any] | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Pin a site, neighbourhood, planning application, or permit into a project."""
+    clean_type = item_type.strip().lower()
+    if clean_type not in VALID_ITEM_TYPES:
+        raise ValueError(f"Unsupported item_type '{item_type}'. Allowed: {sorted(VALID_ITEM_TYPES)}")
+    clean_label = label.strip()
+    if not clean_label:
+        raise ValueError("Item label cannot be empty.")
+
+    item_id = f"item_{uuid.uuid4().hex[:10]}"
+    with get_connection(dsn) as conn:
+        ensure_project_tables(conn)
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM civic_projects WHERE project_id = %s", (project_id,))
+            if not cur.fetchone():
+                raise KeyError(f"Civic project '{project_id}' not found.")
+            cur.execute(
+                """
+                INSERT INTO civic_project_items (
+                    item_id, project_id, item_type, label, subtitle, lon, lat,
+                    ref_id, notes, tags, metrics_json
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
+                RETURNING item_id, project_id, item_type, label, subtitle, lon, lat,
+                          ref_id, notes, tags, metrics_json, created_at
+                """,
+                (
+                    item_id,
+                    project_id,
+                    clean_type,
+                    clean_label,
+                    subtitle.strip() if subtitle and subtitle.strip() else None,
+                    float(lon),
+                    float(lat),
+                    ref_id.strip() if ref_id and ref_id.strip() else None,
+                    notes.strip(),
+                    json.dumps(tags or []),
+                    json.dumps(metrics or {}),
+                ),
+            )
+            ir = cur.fetchone()
+            cur.execute("UPDATE civic_projects SET updated_at = NOW() WHERE project_id = %s", (project_id,))
+        conn.commit()
+    return _serialize_item(ir)
+
+
+def delete_civic_project_item(project_id: str, item_id: str, dsn: str | None = None) -> bool:
+    """Remove a single saved item from a civic project."""
+    with get_connection(dsn) as conn:
+        ensure_project_tables(conn)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                DELETE FROM civic_project_items
+                WHERE project_id = %s AND item_id = %s
+                RETURNING item_id
+                """,
+                (project_id, item_id),
+            )
+            deleted = cur.fetchone() is not None
+            if deleted:
+                cur.execute("UPDATE civic_projects SET updated_at = NOW() WHERE project_id = %s", (project_id,))
+        conn.commit()
+    return deleted
+
+
+def render_civic_project_markdown(project_id: str, dsn: str | None = None) -> str:
+    """Render a shareable Markdown Civic Project Brief for stakeholder distribution."""
+    project = get_civic_project(project_id, dsn=dsn)
+    counts = {"site": 0, "neighbourhood": 0, "application": 0, "permit": 0}
+    for item in project["items"]:
+        it = item["item_type"]
+        counts[it] = counts.get(it, 0) + 1
+
+    lines: list[str] = [
+        f"# Civic Project Brief — {project['name']}",
+        "",
+        f"- **Project ID:** `{project['project_id']}`",
+        f"- **Ward Focus:** {project['ward_focus'] or 'Citywide Toronto'}",
+        f"- **Saved Items:** {project['item_count']} (Sites: {counts['site']}, Neighbourhoods: {counts['neighbourhood']}, Planning Filings: {counts['application']}, Permits: {counts['permit']})",
+        f"- **Exported:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
+    ]
+    if project["description"]:
+        lines.extend(["", f"> {project['description']}"])
+
+    lines.extend(
+        [
+            "",
+            "## Saved Locations & Watchlist Records",
+            "",
+            "| Type | Label | Details | Coordinates | Planner Notes |",
+            "|---|---|---|---|---|",
+        ]
+    )
+    if not project["items"]:
+        lines.append("| — | No items saved yet | — | — | Add sites or neighbourhoods from Toronto Civic Twin |")
+    else:
+        for item in project["items"]:
+            label = str(item["label"]).replace("|", "\\|")
+            subtitle = str(item.get("subtitle") or item.get("ref_id") or "—").replace("|", "\\|")
+            notes = str(item.get("notes") or "—").replace("|", "\\|").replace("\n", " ")
+            coords = f"{item['lat']:.5f}, {item['lon']:.5f}"
+            lines.append(f"| {item['item_type'].title()} | {label} | {subtitle} | `{coords}` | {notes} |")
+
+    lines.extend(
+        [
+            "",
+            "---",
+            "_Generated by **ASTER Civic Twin** (City of Toronto Open Data & PostGIS 3.5 Workbench)._",
+            "",
+        ]
+    )
+    return "\n".join(lines)

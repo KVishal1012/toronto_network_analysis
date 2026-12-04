@@ -1,0 +1,36 @@
+services:
+  postgis:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: toronto_world
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aster_staging_pw}
+    ports:
+      - "5433:5432"
+    volumes:
+      - civic_pgdata:/var/lib/postgresql/data
+      - ./docs/toronto-3d-intelligence/SCHEMA.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d toronto_world"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  civic-twin:
+    build:
+      context: .
+      dockerfile: Dockerfile.world
+    depends_on:
+      postgis:
+        condition: service_healthy
+    environment:
+      WORLD_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-aster_staging_pw}@postgis:5432/toronto_world
+      WORLD_SERVE_STATIC: "1"
+      WORLD_CORS_ORIGINS: ${WORLD_CORS_ORIGINS:-http://localhost:8050,http://127.0.0.1:8050}
+    ports:
+      - "8050:8050"
+    volumes:
+      - ./data:/app/data:ro
+
+volumes:
+  civic_pgdata:

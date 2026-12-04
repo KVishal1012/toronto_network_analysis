@@ -11,9 +11,14 @@ Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from world_engine.config import (
@@ -22,6 +27,7 @@ from world_engine.config import (
     DEFAULT_TENANT_ID,
     METRIC_SRID,
     PERMIT_CRITICAL_RADIUS_M,
+    ROOT_DIR,
     TOOL_VERSION,
     WORLD_SOURCE_DIR,
     YONGE_EGLINTON_PILOT,
@@ -38,6 +44,7 @@ from world_engine.core.civic_workbench import (
     compare_citywide_sites,
     get_civic_summary,
     get_citywide_site_dossier,
+    get_dataset_freshness,
     get_neighbourhood_brief,
     list_toronto_neighbourhoods,
     query_citywide_buildings,
@@ -45,6 +52,15 @@ from world_engine.core.civic_workbench import (
     query_citywide_permits,
     query_citywide_road_restrictions,
     query_planning_applications,
+)
+from world_engine.core.project_watchlist import (
+    add_civic_project_item,
+    create_civic_project,
+    delete_civic_project,
+    delete_civic_project_item,
+    get_civic_project,
+    list_civic_projects,
+    render_civic_project_markdown,
 )
 from world_engine.core.scenario_history import delete_saved_scenario, list_saved_scenarios
 from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
@@ -91,6 +107,22 @@ app = FastAPI(
         "proposed massing simulations, coupled Integrity Dig ripples, and SHA-256 "
         "signed Evidence Brief exports."
     ),
+)
+
+_CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        "WORLD_CORS_ORIGINS",
+        "http://127.0.0.1:5180,http://localhost:5180",
+    ).split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -182,6 +214,24 @@ class SiteComparisonInput(BaseModel):
 
 class SiteComparisonRequest(BaseModel):
     sites: list[SiteComparisonInput] = Field(..., min_length=2, max_length=4)
+
+
+class CivicProjectCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = Field("", max_length=600)
+    ward_focus: str | None = Field(None, max_length=120)
+
+
+class CivicProjectItemCreateRequest(BaseModel):
+    item_type: str = Field(..., pattern="^(site|neighbourhood|application|permit)$")
+    label: str = Field(..., min_length=1, max_length=240)
+    subtitle: str | None = Field(None, max_length=240)
+    lon: float
+    lat: float
+    ref_id: str | None = Field(None, max_length=120)
+    notes: str = Field("", max_length=2000)
+    tags: list[str] = Field(default_factory=list)
+    metrics: dict[str, Any] = Field(default_factory=dict)
 
 
 @app.get("/v1/health")
@@ -1061,3 +1111,102 @@ def delete_scenario_endpoint(scenario_id: str) -> dict[str, Any]:
     if not delete_saved_scenario(scenario_id):
         raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.")
     return {"deleted": True, "scenario_id": scenario_id}
+
+
+@app.get("/v1/civic/freshness")
+def civic_freshness() -> dict[str, Any]:
+    """Return per-dataset provenance, retrieval timestamps, and official vs. synthetic tags."""
+    return get_dataset_freshness()
+
+
+@app.get("/v1/civic/projects")
+def civic_projects_list() -> list[dict[str, Any]]:
+    """List saved PostGIS civic projects & planner watchlists."""
+    return list_civic_projects()
+
+
+@app.post("/v1/civic/projects")
+def civic_projects_create(req: CivicProjectCreateRequest) -> dict[str, Any]:
+    """Create a named civic watchlist project in PostGIS."""
+    try:
+        return create_civic_project(
+            name=req.name,
+            description=req.description,
+            ward_focus=req.ward_focus,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/v1/civic/projects/{project_id}")
+def civic_project_get(project_id: str) -> dict[str, Any]:
+    """Get a single civic project and all pinned items."""
+    try:
+        return get_civic_project(project_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/v1/civic/projects/{project_id}")
+def civic_project_delete(project_id: str) -> dict[str, Any]:
+    """Delete a saved civic project."""
+    if not delete_civic_project(project_id):
+        raise HTTPException(status_code=404, detail=f"Civic project '{project_id}' not found.")
+    return {"deleted": True, "project_id": project_id}
+
+
+@app.post("/v1/civic/projects/{project_id}/items")
+def civic_project_add_item(project_id: str, req: CivicProjectItemCreateRequest) -> dict[str, Any]:
+    """Pin a site, neighbourhood, application, or permit into a civic project."""
+    try:
+        return add_civic_project_item(
+            project_id,
+            item_type=req.item_type,
+            label=req.label,
+            subtitle=req.subtitle,
+            lon=req.lon,
+            lat=req.lat,
+            ref_id=req.ref_id,
+            notes=req.notes,
+            tags=req.tags,
+            metrics=req.metrics,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/v1/civic/projects/{project_id}/items/{item_id}")
+def civic_project_remove_item(project_id: str, item_id: str) -> dict[str, Any]:
+    """Remove an item from a civic project."""
+    if not delete_civic_project_item(project_id, item_id):
+        raise HTTPException(status_code=404, detail=f"Item '{item_id}' not found in '{project_id}'.")
+    return {"deleted": True, "project_id": project_id, "item_id": item_id}
+
+
+@app.get("/v1/civic/projects/{project_id}/brief.md")
+def civic_project_brief_markdown(project_id: str) -> Response:
+    """Download a shareable Markdown Civic Project Brief."""
+    try:
+        md = render_civic_project_markdown(project_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(
+        content=md,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="civic-project-{project_id}.md"'},
+    )
+
+
+_DIST_WORLD_DIR = Path(ROOT_DIR) / "dist-world"
+if os.environ.get("WORLD_SERVE_STATIC", "0") == "1" and (_DIST_WORLD_DIR / "world.html").exists():
+    if (_DIST_WORLD_DIR / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=str(_DIST_WORLD_DIR / "assets")), name="world_assets")
+    if (_DIST_WORLD_DIR / "cesium").exists():
+        app.mount("/cesium", StaticFiles(directory=str(_DIST_WORLD_DIR / "cesium")), name="world_cesium")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/world.html", include_in_schema=False)
+    def serve_world_entry() -> FileResponse:
+        return FileResponse(str(_DIST_WORLD_DIR / "world.html"))

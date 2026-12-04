@@ -1,0 +1,44 @@
+# ASTER Civic Twin — Staging Multi-Stage Container
+FROM node:22-slim AS frontend-builder
+WORKDIR /app
+COPY package.json package-lock.json* ./
+RUN npm ci
+COPY tsconfig.json vite.world.config.ts world.html ./
+COPY public ./public
+COPY scripts ./scripts
+COPY src ./src
+RUN npm run build:world
+
+FROM python:3.12-slim AS runtime
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    WORLD_SERVE_STATIC=1
+
+RUN pip install --no-cache-dir \
+    "duckdb>=1.4,<2" \
+    "fastapi>=0.115,<1" \
+    "httpx>=0.28,<1" \
+    "networkx>=3.4,<4" \
+    "numpy>=2.0,<3" \
+    "openpyxl>=3.1,<4" \
+    "psycopg[binary]>=3.2,<4" \
+    "pydantic>=2.10,<3" \
+    "pyproj>=3.7,<4" \
+    "pyshp>=2.3,<3" \
+    "python-dotenv>=1.0,<2" \
+    "pyyaml>=6.0,<7" \
+    "shapely>=2.0,<3" \
+    "uvicorn[standard]>=0.32,<1"
+
+COPY world_engine ./world_engine
+COPY docs/toronto-3d-intelligence/SCHEMA.sql ./docs/toronto-3d-intelligence/SCHEMA.sql
+COPY --from=frontend-builder /app/dist-world ./dist-world
+
+EXPOSE 8050
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8050/v1/health', timeout=3)" || exit 1
+
+CMD ["uvicorn", "world_engine.api.main:app", "--host", "0.0.0.0", "--port", "8050"]

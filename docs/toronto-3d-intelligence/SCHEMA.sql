@@ -400,3 +400,30 @@ CREATE TABLE IF NOT EXISTS toronto_neighbourhoods (
 );
 
 CREATE INDEX IF NOT EXISTS idx_to_nbhd_geom ON toronto_neighbourhoods USING GIST (geom_2952);
+
+-- 9. Civic Projects & Planner Watchlists (Product Polish)
+CREATE TABLE IF NOT EXISTS civic_projects (
+    project_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    ward_focus TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS civic_project_items (
+    item_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES civic_projects(project_id) ON DELETE CASCADE,
+    item_type TEXT NOT NULL CHECK (item_type IN ('site', 'neighbourhood', 'application', 'permit')),
+    label TEXT NOT NULL,
+    subtitle TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    ref_id TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+    metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_civic_project_items_proj ON civic_project_items (project_id, created_at DESC);

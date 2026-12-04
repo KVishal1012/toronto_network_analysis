@@ -43,6 +43,13 @@ export default defineConfig(({ mode }) => {
       outDir: 'dist-world',
       rollupOptions: {
         input: 'world.html',
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom', 'lucide-react'],
+            'vendor-maplibre': ['maplibre-gl'],
+            'vendor-3d': ['three', 'cesium'],
+          },
+        },
       },
     },
   };

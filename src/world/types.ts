@@ -404,6 +404,7 @@ export interface RoadRestrictionProperties {
   road: string;
   name: string;
   source: string;
+  source_category?: string;
   work_event_type: string;
   contractor: string;
   max_impact: string;
@@ -822,8 +823,56 @@ export interface CivicSummary {
     application_types: { value: string; count: number }[];
     permit_types: { value: string; count: number }[];
     road_sources: string[];
+    road_source_categories?: { value: string; count: number }[];
     energy_property_types: string[];
   };
+  freshness?: DatasetFreshnessResponse;
+}
+
+export interface DatasetFreshnessItem {
+  key: string;
+  title: string;
+  provider: string;
+  provenance_tier: 'official_open_data' | 'synthetic_demo';
+  record_count: number;
+  as_of: string | null;
+  notes: string;
+}
+
+export interface DatasetFreshnessResponse {
+  generated_at: string;
+  summary_as_of: string;
+  official_datasets: DatasetFreshnessItem[];
+  synthetic_layers: DatasetFreshnessItem[];
+  datasets_table?: Array<Record<string, unknown>>;
+}
+
+export type CivicProjectItemType = 'site' | 'neighbourhood' | 'application' | 'permit';
+
+export interface CivicProjectItem {
+  item_id: string;
+  project_id: string;
+  item_type: CivicProjectItemType;
+  label: string;
+  subtitle: string | null;
+  lon: number;
+  lat: number;
+  ref_id: string | null;
+  notes: string;
+  tags: string[];
+  metrics_json: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export interface CivicProject {
+  project_id: string;
+  name: string;
+  description: string;
+  ward_focus: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  item_count: number;
+  items: CivicProjectItem[];
 }
 
 export interface CivicApplicationRow extends PlanningAppProperties {
@@ -844,6 +893,7 @@ export interface CivicRoadRestrictionRow {
   road: string;
   name: string;
   source: string;
+  source_category?: string;
   work_event_type: string;
   contractor: string;
   max_impact: string;

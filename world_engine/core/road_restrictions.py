@@ -29,6 +29,9 @@ IMPACT_PENALTIES: dict[str, float] = {
 _TABLEDATA_OPTION_RE = re.compile(r'"Option"\s*:\s*"([^"]+)"')
 
 
+_INVALID_SOURCE_VALUES = {"", "false", "true", "null", "none", "n/a", "unknown"}
+
+
 def _clean_source_field(raw: str | None) -> str:
     if not raw:
         return "City of Toronto"
@@ -36,10 +39,60 @@ def _clean_source_field(raw: str | None) -> str:
     if text.startswith("{"):
         m = _TABLEDATA_OPTION_RE.search(text)
         if m:
-            return m.group(1).strip()
-        cleaned = re.sub(r'[{}\[\]"]+', "", text).replace("tabledata:", "").replace("Option:", "").strip()
-        return cleaned or "City of Toronto"
+            text = m.group(1).strip()
+        else:
+            text = re.sub(r'[{}\[\]"]+', "", text).replace("tabledata:", "").replace("Option:", "").strip()
+    if text.lower() in _INVALID_SOURCE_VALUES:
+        return "City of Toronto"
     return text
+
+
+def classify_road_source(source: str | None, work_event_type: str | None = None) -> str:
+    """Group noisy City XML source/work-event strings into 8 clean civic categories."""
+    combined = f"{source or ''} {work_event_type or ''}".lower()
+    if any(k in combined for k in ("ttc", "toronto transit", "metrolinx", "subway", "lrt", "streetcar")):
+        return "TTC & Transit"
+    if any(k in combined for k in ("water", "watermain", "sewer", "drain")):
+        return "Toronto Water & Sewer"
+    if any(k in combined for k in ("hydro", "street lighting", "electrical")):
+        return "Toronto Hydro & Power"
+    if any(k in combined for k in ("gas", "enbridge", "telecom", "utility")):
+        return "Gas & Telecom Utilities"
+    if any(
+        k in combined
+        for k in (
+            "crane",
+            "hoisting",
+            "concrete",
+            "cherry picker",
+            "scaffold",
+            "trailer",
+            "storage of materials",
+            "construction staging",
+            "developer",
+        )
+    ):
+        return "Private Construction & Cranes"
+    if any(
+        k in combined
+        for k in (
+            "transportation services",
+            "road resurfacing",
+            "road reconstruction",
+            "road recontruction",
+            "sidewalk",
+            "bridge",
+            "streetscape",
+            "city planning",
+            "city of toronto",
+            "waterfront toronto",
+            "community housing",
+        )
+    ):
+        return "City Road & Streetscape"
+    if any(k in combined for k in ("police", "fire", "emergency")):
+        return "Police & Emergency"
+    return "Other / General"
 
 
 def _capacity_penalty(max_impact: str | None) -> float:

@@ -162,3 +162,18 @@ export function buildSiteVerdict(dossier: SiteDossier): string {
 
   return `${sentence1} Nearby activity: ${parts.join(', ')}.`;
 }
+
+export function appStatusPillClass(status: string | null): string {
+  const s = (status || '').toLowerCase();
+  if (s.includes('review') || s.includes('received')) return 'pill pill-blue';
+  if (s.includes('appeal')) return 'pill pill-amber';
+  if (s.includes('approved') || s.includes('noac') || s.includes('issued')) return 'pill pill-emerald';
+  return 'pill pill-slate';
+}
+
+export function impactPillClass(impact: string): string {
+  const s = impact.toLowerCase();
+  if (s === 'high') return 'pill pill-red';
+  if (s === 'medium') return 'pill pill-amber';
+  return 'pill pill-blue';
+}
