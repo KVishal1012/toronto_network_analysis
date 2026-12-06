@@ -53,6 +53,7 @@ from world_engine.core.civic_workbench import (
     query_citywide_road_restrictions,
     query_planning_applications,
 )
+from world_engine.core.live_transit import get_live_ttc_feed
 from world_engine.core.project_watchlist import (
     add_civic_project_item,
     create_civic_project,
@@ -62,6 +63,8 @@ from world_engine.core.project_watchlist import (
     list_civic_projects,
     render_civic_project_markdown,
 )
+from world_engine.core.traffic_cameras import fetch_camera_snapshot_bytes, query_traffic_cameras
+from world_engine.ingest.refresh_open_data import apply_live_open_data_sync
 from world_engine.core.scenario_history import delete_saved_scenario, list_saved_scenarios
 from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
 from world_engine.core.matrix_pulse import (
@@ -1197,6 +1200,71 @@ def civic_project_brief_markdown(project_id: str) -> Response:
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="civic-project-{project_id}.md"'},
     )
+
+
+@app.get("/v1/civic/ttc/live")
+def civic_ttc_live(
+    route_id: str | None = Query(None),
+    west: float | None = Query(None),
+    south: float | None = Query(None),
+    east: float | None = Query(None),
+    north: float | None = Query(None),
+    force_refresh: bool = Query(False),
+) -> dict[str, Any]:
+    """Stream official live TTC GTFS-RT surface vehicle positions and service alerts."""
+    return get_live_ttc_feed(
+        route_id=route_id,
+        west=west,
+        south=south,
+        east=east,
+        north=north,
+        force_refresh=force_refresh,
+    )
+
+
+@app.get("/v1/civic/traffic-cameras")
+def civic_traffic_cameras(
+    q: str | None = Query(None),
+    west: float | None = Query(None),
+    south: float | None = Query(None),
+    east: float | None = Query(None),
+    north: float | None = Query(None),
+    limit: int = Query(350, ge=1, le=600),
+) -> dict[str, Any]:
+    """Query City of Toronto RESCU Traffic Cameras from PostGIS."""
+    return query_traffic_cameras(
+        q=q,
+        west=west,
+        south=south,
+        east=east,
+        north=north,
+        limit=limit,
+    )
+
+
+@app.get("/v1/civic/traffic-cameras/{camera_id}/snapshot.jpg")
+def civic_traffic_camera_snapshot(camera_id: str) -> Response:
+    """Proxy live JPEG snapshot from official City of Toronto RESCU camera registry."""
+    try:
+        jpg_bytes, ctype = fetch_camera_snapshot_bytes(camera_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"Live camera snapshot unavailable: {exc}") from exc
+    return Response(
+        content=jpg_bytes,
+        media_type=ctype,
+        headers={"Cache-Control": "public, max-age=20"},
+    )
+
+
+@app.post("/v1/civic/sync")
+def civic_sync_open_data(datasets: str = Query("cameras")) -> dict[str, Any]:
+    """Run an idempotent live sync for supported City of Toronto Open Data datasets."""
+    requested = [s.strip() for s in datasets.split(",") if s.strip()]
+    return apply_live_open_data_sync(requested)
 
 
 _DIST_WORLD_DIR = Path(ROOT_DIR) / "dist-world"

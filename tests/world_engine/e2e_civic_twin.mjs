@@ -1,0 +1,124 @@
+/**
+ * Real-Browser Headless Playwright E2E QA Suite for Toronto Civic Twin
+ * Tests http://127.0.0.1:5180/world.html across 1280x800 (laptop), 1024x768 (tablet),
+ * and 1920x1080 (ultrawide): zero uncaught errors, single-drawer map-first layout,
+ * live Data Freshness Modal, Roads / Traffic Cams / Live TTC tabs, By-law Feasibility,
+ * and full Create Project -> Pin Site -> Delete Project roundtrip.
+ *
+ * Run: npm run test:e2e:world
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { chromium } from 'playwright-core';
+
+const BASE_URL = process.env.WORLD_E2E_URL || 'http://127.0.0.1:5180/world.html';
+const CHROME_PATH =
+  process.env.CHROME_EXECUTABLE_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+if (!fs.existsSync(CHROME_PATH)) {
+  throw new Error(`Google Chrome binary not found at ${CHROME_PATH}`);
+}
+
+const browser = await chromium.launch({
+  executablePath: CHROME_PATH,
+  headless: true,
+  args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader'],
+});
+
+const pageErrors = [];
+const serverErrors = [];
+
+try {
+  // 1. Laptop 1280x800 — Map-First Layout & Interactive Flows
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+
+  page.on('pageerror', (err) => pageErrors.push(String(err)));
+  page.on('response', (resp) => {
+    if (resp.status() >= 500) {
+      serverErrors.push(`${resp.status()} ${resp.url()}`);
+    }
+  });
+
+  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForSelector('h1:has-text("Toronto Civic Twin")', { timeout: 20000 });
+
+  // Wait for /v1/civic/summary and Yonge & Eglinton preload
+  await page.waitForSelector('.freshness-pill', { timeout: 15000 });
+  await page.waitForSelector('button:has-text("Inspect")', { timeout: 15000 });
+
+  // Assert zero horizontal overflow at 1280x800
+  const overflow1280 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  assert.ok(overflow1280 <= 2, `Expected no horizontal overflow at 1280x800, got ${overflow1280}px`);
+
+  // Open Site Dossier via QuickStartBar -> verify single-drawer rule closed left rail at 1280x800
+  await page.click('.quickstart-pill-accent');
+  await page.waitForSelector('[data-testid="feasibility-verdict"]', { timeout: 10000 });
+  const leftCountWhenDossierOpen = await page.locator('.left-workbench-rail').count();
+  assert.equal(leftCountWhenDossierOpen, 0, 'Left rail should auto-close on 1280px when Site Dossier opens');
+
+  // Test Data Freshness modal
+  await page.click('.freshness-pill');
+  await page.waitForSelector('h2:has-text("Data Provenance")', { timeout: 10000 });
+  await page.waitForSelector('text=SIMULATED / DEMO', { timeout: 5000 });
+  await page.click('.brief-modal button:has-text("Close")');
+
+  // Test Roads -> Closures, Traffic Cams, Live TTC sub-tabs
+  await page.click('button.rail-collapse-btn');
+  await page.waitForSelector('.left-workbench-rail', { timeout: 5000 });
+  await page.click('[role="tab"]:has-text("Roads")');
+  await page.waitForSelector('button:has-text("Traffic Cams")', { timeout: 5000 });
+  await page.click('button:has-text("Traffic Cams")');
+  await page.waitForSelector('.camera-preview-box', { timeout: 10000 });
+  await page.click('button:has-text("Live TTC")');
+  await page.waitForSelector('.live-status-pill', { timeout: 10000 });
+
+  // Test Create Project -> Pin Site -> Verify Item -> Delete Project roundtrip
+  const projectName = `E2E QA ${Date.now()}`;
+  await page.click('header button:has-text("Projects")');
+  await page.waitForSelector('h2:has-text("Civic Projects")', { timeout: 5000 });
+  await page.fill('input[placeholder*="Project name"]', projectName);
+  await page.click('button:has-text("+ Create Project")');
+  await page.waitForSelector(`.project-list-col button:has-text("${projectName}")`, { timeout: 10000 });
+  await page.click('.brief-modal button:has-text("Close")');
+
+  // Pin active site via QuickStartBar -> Site Dossier
+  await page.click('.quickstart-pill-accent');
+  await page.waitForSelector('button:has-text("+ Save to Project")', { timeout: 5000 });
+  await page.click('button:has-text("+ Save to Project")');
+  await page.fill('.save-to-project-popover input[placeholder*="Planner note"]', 'Playwright verified pin');
+  await page.click('.save-to-project-popover button:has-text("Save Pin")');
+
+  // Confirm item inside Projects modal and delete test project to leave DB clean
+  await page.click('header button:has-text("Projects")');
+  await page.waitForSelector(`.project-card:has-text("Playwright verified pin")`, { timeout: 10000 });
+  await page.click('button:has-text("Delete Project")');
+  await page.waitForFunction(
+    (name) => !document.body.innerText.includes(name),
+    projectName,
+    { timeout: 10000 }
+  );
+  await page.click('.brief-modal button:has-text("Close")');
+
+  // 2. Tablet 1024x768 check
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.waitForTimeout(250);
+  const overflow1024 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  assert.ok(overflow1024 <= 2, `Expected no horizontal overflow at 1024x768, got ${overflow1024}px`);
+
+  // 3. Desktop 1920x1080 check — both drawers open cleanly with Dock Both
+  const desktopContext = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  const desktopPage = await desktopContext.newPage();
+  desktopPage.on('pageerror', (err) => pageErrors.push(String(err)));
+  await desktopPage.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await desktopPage.waitForSelector('.left-workbench-rail', { timeout: 15000 });
+  await desktopPage.waitForSelector('.dossier-drawer', { timeout: 15000 });
+  await desktopContext.close();
+
+  assert.equal(pageErrors.length, 0, `Uncaught page errors: ${pageErrors.join(' | ')}`);
+  assert.equal(serverErrors.length, 0, `HTTP 5xx errors: ${serverErrors.join(' | ')}`);
+
+  console.log('✓ Playwright E2E QA passed across 1280x800, 1024x768, and 1920x1080');
+} finally {
+  await browser.close();
+}

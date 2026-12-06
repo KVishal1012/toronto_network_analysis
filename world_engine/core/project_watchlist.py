@@ -13,9 +13,13 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from pyproj import Transformer
+
+from world_engine.config import DISPLAY_SRID, METRIC_SRID
 from world_engine.db import get_connection
 
 VALID_ITEM_TYPES = {"site", "neighbourhood", "application", "permit"}
+TO_METRIC = Transformer.from_crs(f"EPSG:{DISPLAY_SRID}", f"EPSG:{METRIC_SRID}", always_xy=True).transform
 
 _DDL_SQL = """
 CREATE TABLE IF NOT EXISTS civic_projects (
@@ -70,7 +74,49 @@ def _serialize_item(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _serialize_project(row: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+def _compute_recent_activity(cur: Any, items: list[dict[str, Any]], proj_created: Any) -> dict[str, int]:
+    """Count nearby planning applications & active permits around pinned project items."""
+    if not items:
+        return {"recent_apps_nearby": 0, "active_permits_nearby": 0}
+    seen_apps: set[str] = set()
+    seen_permits: set[str] = set()
+    cutoff_date = proj_created.date() if hasattr(proj_created, "date") else None
+    for item in items[:15]:
+        x_m, y_m = TO_METRIC(float(item["lon"]), float(item["lat"]))
+        cur.execute(
+            """
+            SELECT application_num, date_submitted
+            FROM planning_applications
+            WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 350.0)
+              AND (status = 'Under Review' OR (%s::date IS NOT NULL AND date_submitted >= %s::date))
+            LIMIT 40
+            """,
+            (x_m, y_m, cutoff_date, cutoff_date),
+        )
+        for r in cur.fetchall():
+            seen_apps.add(str(r["application_num"]))
+        cur.execute(
+            """
+            SELECT permit_num
+            FROM citywide_building_permits
+            WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 150.0)
+            LIMIT 40
+            """,
+            (x_m, y_m),
+        )
+        for r in cur.fetchall():
+            seen_permits.add(str(r["permit_num"]))
+    return {
+        "recent_apps_nearby": len(seen_apps),
+        "active_permits_nearby": len(seen_permits),
+    }
+
+
+def _serialize_project(
+    row: dict[str, Any],
+    items: list[dict[str, Any]],
+    recent_activity: dict[str, int] | None = None,
+) -> dict[str, Any]:
     return {
         "project_id": str(row["project_id"]),
         "name": str(row["name"]),
@@ -79,6 +125,7 @@ def _serialize_project(row: dict[str, Any], items: list[dict[str, Any]]) -> dict
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
         "item_count": len(items),
+        "recent_activity": recent_activity or {"recent_apps_nearby": 0, "active_permits_nearby": 0},
         "items": items,
     }
 
@@ -106,12 +153,18 @@ def list_civic_projects(dsn: str | None = None) -> list[dict[str, Any]]:
             )
             item_rows = cur.fetchall()
 
-    items_by_proj: dict[str, list[dict[str, Any]]] = {}
-    for ir in item_rows:
-        pid = str(ir["project_id"])
-        items_by_proj.setdefault(pid, []).append(_serialize_item(ir))
+            items_by_proj: dict[str, list[dict[str, Any]]] = {}
+            for ir in item_rows:
+                pid = str(ir["project_id"])
+                items_by_proj.setdefault(pid, []).append(_serialize_item(ir))
 
-    return [_serialize_project(pr, items_by_proj.get(str(pr["project_id"]), [])) for pr in proj_rows]
+            out: list[dict[str, Any]] = []
+            for pr in proj_rows:
+                pid = str(pr["project_id"])
+                p_items = items_by_proj.get(pid, [])
+                act = _compute_recent_activity(cur, p_items, pr.get("created_at"))
+                out.append(_serialize_project(pr, p_items, act))
+            return out
 
 
 def get_civic_project(project_id: str, dsn: str | None = None) -> dict[str, Any]:
@@ -141,7 +194,8 @@ def get_civic_project(project_id: str, dsn: str | None = None) -> dict[str, Any]
                 (project_id,),
             )
             items = [_serialize_item(ir) for ir in cur.fetchall()]
-    return _serialize_project(pr, items)
+            act = _compute_recent_activity(cur, items, pr.get("created_at"))
+    return _serialize_project(pr, items, act)
 
 
 def create_civic_project(

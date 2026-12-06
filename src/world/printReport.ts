@@ -5,7 +5,13 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { downloadTextFile } from './csvExport';
-import type { NeighbourhoodBrief, SiteComparisonResponse, SiteDossier } from './types';
+import type { BylawFeasibilityResult } from './feasibility';
+import type {
+  NeighbourhoodBrief,
+  ShadowHousingResult,
+  SiteComparisonResponse,
+  SiteDossier,
+} from './types';
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -438,5 +444,92 @@ export function printNeighbourhoodBriefReport(brief: NeighbourhoodBrief): void {
     `Neighbourhood Brief — ${brief.area_name}`,
     body,
     `toronto-neighbourhood-${brief.area_code}.html`
+  );
+}
+
+export function printPreAppScreeningMemo(
+  dossier: SiteDossier,
+  result: BylawFeasibilityResult,
+  proposed: { heightM: number; storeys: number; lotAreaM2: number; gfaM2: number },
+  shadowHousing?: ShadowHousingResult | null
+): void {
+  const title = dossier.matched_address || `Toronto Site (${dossier.lat.toFixed(5)}, ${dossier.lon.toFixed(5)})`;
+  const flagItems = result.flags.map((f) => `<li>${escapeHtml(f)}</li>`).join('');
+  const nextStepItems = result.nextSteps.map((s) => `<li>${escapeHtml(s)}</li>`).join('');
+
+  const body = `
+    <header class="report-header">
+      <div>
+        <div class="brand-kicker">ASTER Civic · Pre-Application By-law 569-2013 Screening Memo</div>
+        <h1>${escapeHtml(title)}</h1>
+        <div class="subtitle">${
+          dossier.neighbourhood_name ? `${escapeHtml(dossier.neighbourhood_name)} · ` : ''
+        }${escapeHtml(dossier.ward_name || 'City of Toronto')} · ${dossier.lat.toFixed(5)}, ${dossier.lon.toFixed(5)}</div>
+      </div>
+      <div class="meta-right">
+        <div><strong>Pathway:</strong> ${escapeHtml(result.pathwayLabel)}</div>
+        <div><strong>Date:</strong> ${new Date().toISOString().slice(0, 10)}</div>
+      </div>
+    </header>
+
+    <section class="kpi-row">
+      <div class="kpi-card">
+        <div class="k">Approval Pathway</div>
+        <div class="v">${escapeHtml(result.pathwayLabel)}</div>
+        <div class="s">${escapeHtml(result.zoningLabel)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">Proposed Height</div>
+        <div class="v">${proposed.heightM} m (~${proposed.storeys} fl)</div>
+        <div class="s">Cap: ${
+          dossier.zoning.height_cap_m !== null ? `${dossier.zoning.height_cap_m} m` : 'No fixed overlay'
+        }</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">Proposed GFA / FSI</div>
+        <div class="v">${proposed.gfaM2.toLocaleString()} m² (${result.impliedFsi}×)</div>
+        <div class="s">Lot area ${proposed.lotAreaM2.toLocaleString()} m²${
+          dossier.zoning.fsi_total !== null ? ` · Cap ${dossier.zoning.fsi_total}×` : ''
+        }</div>
+      </div>
+      <div class="kpi-card">
+        <div class="k">Site Context</div>
+        <div class="v">${dossier.nearby_applications.length} Nearby Filings</div>
+        <div class="s">${dossier.nearby_permits?.length ?? 0} active permits within 150 m</div>
+      </div>
+    </section>
+
+    <h2>Assessment Summary</h2>
+    <p>${escapeHtml(result.summary)}</p>
+
+    <h2>By-law 569-2013 Compliance Flags</h2>
+    <ul>${flagItems}</ul>
+
+    ${
+      shadowHousing
+        ? `<h2>3D Shadow &amp; Yield Simulation Context</h2>
+           <table>
+             <tbody>
+               <tr><th>Estimated Units</th><td>${shadowHousing.housing_yield.estimated_total_units} units (~${shadowHousing.housing_yield.estimated_residents} residents)</td></tr>
+               <tr><th>Buildings Shaded (Selected Hour / Sweep)</th><td>${shadowHousing.shaded_buildings_at_selected_hour} / ${shadowHousing.shaded_buildings_in_sweep}</td></tr>
+               <tr><th>Open Space / Parks Shaded (Sweep)</th><td>${Math.round(shadowHousing.shaded_open_space_m2_sweep).toLocaleString()} m²</td></tr>
+             </tbody>
+           </table>`
+        : ''
+    }
+
+    <h2>Recommended Pre-Application Steps</h2>
+    <ol>${nextStepItems}</ol>
+
+    <footer class="footer">
+      <span>Preliminary screening based on City of Toronto Open Data (By-law 569-2013 &amp; 2023 LiDAR). Not an official City Planning ruling.</span>
+      <span>SHA-256: <code>${escapeHtml(dossier.dossier_sha256.slice(0, 20))}…</code></span>
+    </footer>
+  `;
+
+  openPrintHtml(
+    `Pre-App Screening Memo — ${title}`,
+    body,
+    `pre-app-screening-${dossier.lon.toFixed(4)}-${dossier.lat.toFixed(4)}.html`
   );
 }

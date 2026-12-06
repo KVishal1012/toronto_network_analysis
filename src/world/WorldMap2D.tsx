@@ -35,6 +35,7 @@ import type {
   EnergyFacilitiesCollection,
   FlowPulsePoint,
   FlyToTarget,
+  LiveTtcFeedResponse,
   MapBbox,
   PermitsCollection,
   PipelinesPayload,
@@ -45,6 +46,7 @@ import type {
   RoadsCollection,
   SelectedEntity,
   ShadowHousingResult,
+  TrafficCamerasResponse,
   ZoningCollection,
 } from './types';
 
@@ -81,6 +83,10 @@ interface WorldMap2DProps {
   showCitywidePermits?: boolean;
   permitTileFilterQuery?: string;
   choroplethMetric?: ChoroplethMetric;
+  showTrafficCameras?: boolean;
+  trafficCameras?: TrafficCamerasResponse['features'] | null;
+  showLiveTtc?: boolean;
+  liveTtcVehicles?: LiveTtcFeedResponse['features'] | null;
   showEnergyFacilities: boolean;
   showSubsurface: boolean;
   flyToTarget: FlyToTarget | null;
@@ -157,6 +163,10 @@ export function WorldMap2D({
   showCitywidePermits = false,
   permitTileFilterQuery = '',
   choroplethMetric = 'none',
+  showTrafficCameras = false,
+  trafficCameras = null,
+  showLiveTtc = false,
+  liveTtcVehicles = null,
   showEnergyFacilities,
   showSubsurface,
   flyToTarget,
@@ -295,6 +305,8 @@ export function WorldMap2D({
       map.addSource('anomalies-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-flow-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-transit-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('traffic-cameras-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('live-ttc-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('selected-site-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('measure-src', { type: 'geojson', data: EMPTY_FC });
 
@@ -747,6 +759,30 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'traffic-cameras-pt',
+        type: 'circle',
+        source: 'traffic-cameras-src',
+        paint: {
+          'circle-radius': 6.5,
+          'circle-color': '#7c3aed',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.8,
+        },
+      });
+
+      map.addLayer({
+        id: 'live-ttc-pt',
+        type: 'circle',
+        source: 'live-ttc-src',
+        paint: {
+          'circle-radius': 5.2,
+          'circle-color': '#e11d48',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.4,
+        },
+      });
+
+      map.addLayer({
         id: 'civic-dest-pt',
         type: 'circle',
         source: 'civic-dest-src',
@@ -811,6 +847,8 @@ export function WorldMap2D({
       const interactiveLayers = [
         'anomalies-2d',
         'pipelines-2d',
+        'traffic-cameras-pt',
+        'live-ttc-pt',
         'planning-apps-vt-pt',
         'planning-apps-2d',
         'permits-vt-pt',
@@ -870,6 +908,10 @@ export function WorldMap2D({
           const sid = String(top.properties?.segment_id);
           const found = pCol?.features.find((f) => f.properties.segment_id === sid);
           if (found) select({ kind: 'pipeline', data: found.properties });
+        } else if (top.layer.id === 'traffic-cameras-pt' || top.layer.id === 'live-ttc-pt') {
+          const tLon = Number(top.properties?.lon ?? lng);
+          const tLat = Number(top.properties?.lat ?? lat);
+          inspectCoord?.(tLon, tLat, null);
         } else if (top.layer.id === 'planning-apps-vt-pt' || top.layer.id === 'planning-apps-2d') {
           const paid = String(top.properties?.application_id);
           const found = paCol?.features.find((f) => f.properties.application_id === paid);
@@ -1020,6 +1062,15 @@ export function WorldMap2D({
             ? `${hNum.toFixed(1)} m tall (~${Math.max(1, Math.round(hNum / 3.1))} floors)`
             : 'Existing Building';
           detail = 'Click to open full Zoning, Permit & Energy Report';
+        } else if (top.layer.id === 'traffic-cameras-pt') {
+          badge = `RESCU Camera #${String(p.number || '')}`;
+          title = String(p.name || 'Toronto Traffic Camera');
+          detail = 'Click to open intersection dossier & live JPEG snapshot';
+        } else if (top.layer.id === 'live-ttc-pt') {
+          badge = `Live TTC · Route ${String(p.route_id || '')}`;
+          title = `Vehicle ${String(p.label || p.vehicle_id || '')} (${String(p.status || 'In Transit')})`;
+          const spd = p.speed_kmh !== undefined && p.speed_kmh !== null ? `${Number(p.speed_kmh)} km/h` : 'Live GPS';
+          detail = `${spd} · Real-time Bustime GTFS-RT`;
         } else if (top.layer.id === 'pipelines-2d' || top.layer.id === 'anomalies-2d') {
           badge = top.layer.id === 'anomalies-2d' ? 'Pipeline Inspection Anomaly' : 'Subsurface Pipeline';
           title = String(p.corridor_name || p.anomaly_id || p.segment_id || 'Utility Segment');
@@ -1306,6 +1357,18 @@ export function WorldMap2D({
       (map.getSource('restrictions-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
+    if (trafficCameras && showTrafficCameras) {
+      (map.getSource('traffic-cameras-src') as GeoJSONSource | undefined)?.setData(trafficCameras as FeatureCollection);
+    } else {
+      (map.getSource('traffic-cameras-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
+    if (liveTtcVehicles && showLiveTtc) {
+      (map.getSource('live-ttc-src') as GeoJSONSource | undefined)?.setData(liveTtcVehicles as FeatureCollection);
+    } else {
+      (map.getSource('live-ttc-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
     if (selectedSitePoint) {
       (map.getSource('selected-site-src') as GeoJSONSource | undefined)?.setData({
         type: 'FeatureCollection',
@@ -1425,6 +1488,10 @@ export function WorldMap2D({
     choroplethMetric,
     energyFacilities,
     showEnergyFacilities,
+    showTrafficCameras,
+    trafficCameras,
+    showLiveTtc,
+    liveTtcVehicles,
     showSubsurface,
   ]);
 

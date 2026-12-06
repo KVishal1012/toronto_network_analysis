@@ -9,9 +9,10 @@ import { DataFreshnessModal } from './components/DataFreshnessModal';
 import { EnergyTab } from './components/EnergyTab';
 import { ProjectWatchlistModal } from './components/ProjectWatchlistModal';
 import { QuickStartBar } from './components/QuickStartBar';
-import { RoadsTab } from './components/RoadsTab';
+import { RoadsTab, type RoadsSubTab } from './components/RoadsTab';
 import { SiteDossierDrawer } from './components/SiteDossierDrawer';
 import { downloadTextFile, exportRowsToCsv } from './csvExport';
+import { evaluateBylawCompliance } from './feasibility';
 import {
   appStatusPillClass,
   describeAppType,
@@ -25,7 +26,7 @@ import {
   type DrawerLayoutState,
 } from './layoutHelpers';
 import { formatClock, interpolateActiveVehicles, interpolatePipelineFlowPulses } from './matrixSim';
-import { printNeighbourhoodBriefReport } from './printReport';
+import { printNeighbourhoodBriefReport, printPreAppScreeningMemo } from './printReport';
 import { SiteCompareModal } from './SiteCompareModal';
 import { buildShareUrl, parseInitialUrlState, syncUrlState, type PipelineSubView, type ViewLayout } from './urlState';
 import type {
@@ -51,6 +52,7 @@ import type {
   EvidenceBriefResponse,
   FlyToTarget,
   IntegrityDigRippleResult,
+  LiveTtcFeedResponse,
   MapBbox,
   NeighbourhoodBrief,
   PermitsCollection,
@@ -66,6 +68,8 @@ import type {
   SiteDossier,
   SolarDatePreset,
   TenantSummaryItem,
+  TrafficCameraRow,
+  TrafficCamerasResponse,
   UnifiedSearchItem,
   WorkbenchTab,
   ZoningCollection,
@@ -163,6 +167,8 @@ export function WorldApp() {
   const [showCitywidePermits, setShowCitywidePermits] = useState(false);
   const [choroplethMetric, setChoroplethMetric] = useState<ChoroplethMetric>(initialUrl.choro ?? 'none');
   const [showRoadRestrictions, setShowRoadRestrictions] = useState(true);
+  const [showTrafficCameras, setShowTrafficCameras] = useState(true);
+  const [showLiveTtc, setShowLiveTtc] = useState(false);
   const [showEnergyFacilities, setShowEnergyFacilities] = useState(false);
   const [showPermits, setShowPermits] = useState(false);
   const [showSubsurface, setShowSubsurface] = useState(false);
@@ -206,12 +212,17 @@ export function WorldApp() {
   const [savedScenarios, setSavedScenarios] = useState<SavedScenarioItem[]>([]);
   const [scenarioFilterType, setScenarioFilterType] = useState('');
 
-  // Tab 2: Road Ops filter state
+  // Tab 3: Road Ops, Traffic Cameras & Live TTC filter state
+  const [roadsSubTab, setRoadsSubTab] = useState<RoadsSubTab>('closures');
   const [roadQuery, setRoadQuery] = useState('');
   const [roadImpact, setRoadImpact] = useState('');
   const [roadSource, setRoadSource] = useState('');
   const [roadMapBoundsOnly, setRoadMapBoundsOnly] = useState(false);
   const [roadsData, setRoadsData] = useState<CivicRoadRestrictionsResponse | null>(null);
+  const [camQuery, setCamQuery] = useState('');
+  const [trafficCamerasData, setTrafficCamerasData] = useState<TrafficCamerasResponse | null>(null);
+  const [ttcRouteFilter, setTtcRouteFilter] = useState('');
+  const [liveTtcData, setLiveTtcData] = useState<LiveTtcFeedResponse | null>(null);
 
   // Tab 3: Energy filter state
   const [energySubTab, setEnergySubTab] = useState<'facilities' | 'ewrb'>('facilities');
@@ -420,6 +431,44 @@ export function WorldApp() {
       window.clearTimeout(timer);
     };
   }, [roadQuery, roadImpact, roadSource, roadMapBoundsOnly, viewportBbox]);
+
+  // Filtered City of Toronto RESCU Traffic Cameras
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      worldApi
+        .queryTrafficCameras({ q: camQuery.trim() || undefined, limit: 350 })
+        .then((res) => {
+          if (!cancelled) setTrafficCamerasData(res);
+        })
+        .catch(() => {});
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [camQuery]);
+
+  // Real-Time TTC GTFS-RT Vehicles & Service Alerts (auto-poll when visible)
+  useEffect(() => {
+    const active = showLiveTtc || (activeTab === 'roads' && roadsSubTab === 'ttc');
+    if (!active) return;
+    let cancelled = false;
+    const loadLive = (force = false) => {
+      worldApi
+        .getLiveTtc({ routeId: ttcRouteFilter || undefined, forceRefresh: force })
+        .then((res) => {
+          if (!cancelled) setLiveTtcData(res);
+        })
+        .catch(() => {});
+    };
+    loadLive(false);
+    const id = window.setInterval(() => loadLive(true), 25000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [showLiveTtc, activeTab, roadsSubTab, ttcRouteFilter]);
 
   // Filtered Citywide Municipal Energy Facilities & EWRB Cohorts
   useEffect(() => {
@@ -1266,6 +1315,8 @@ export function WorldApp() {
     (showCitywidePermits ? 1 : 0) +
     (choroplethMetric !== 'none' ? 1 : 0) +
     (showRoadRestrictions ? 1 : 0) +
+    (showTrafficCameras ? 1 : 0) +
+    (showLiveTtc ? 1 : 0) +
     (showEnergyFacilities ? 1 : 0) +
     (showSubsurface ? 1 : 0);
 
@@ -1474,6 +1525,28 @@ export function WorldApp() {
                   <div>
                     <span>Road Closures (2,489)</span>
                     <small>Active lane closures &amp; construction detours</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showTrafficCameras}
+                    onChange={(e) => setShowTrafficCameras(e.target.checked)}
+                  />
+                  <div>
+                    <span>RESCU Traffic Cameras ({trafficCamerasData?.total ?? civicSummary?.counts.traffic_cameras ?? 15})</span>
+                    <small>Official intersection camera live snapshots</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showLiveTtc}
+                    onChange={(e) => setShowLiveTtc(e.target.checked)}
+                  />
+                  <div>
+                    <span>Real-Time TTC Vehicles (GTFS-RT)</span>
+                    <small>Live surface bus/streetcar GPS &amp; alerts</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -1840,21 +1913,48 @@ export function WorldApp() {
               />
             )}
 
-            {/* TAB 3: CITYWIDE ROAD OPS */}
+            {/* TAB 3: CITYWIDE ROAD OPS, TRAFFIC CAMERAS & LIVE TTC */}
             {activeTab === 'roads' && (
               <RoadsTab
                 civicSummary={civicSummary}
                 roadsData={roadsData}
+                roadsSubTab={roadsSubTab}
                 roadQuery={roadQuery}
                 roadImpact={roadImpact}
                 roadSource={roadSource}
                 roadMapBoundsOnly={roadMapBoundsOnly}
+                trafficCamerasData={trafficCamerasData}
+                camQuery={camQuery}
+                liveTtcData={liveTtcData}
+                ttcRouteFilter={ttcRouteFilter}
                 selectedEntity={selectedEntity}
+                onChangeSubTab={(sub) => {
+                  setRoadsSubTab(sub);
+                  if (sub === 'cameras') setShowTrafficCameras(true);
+                  if (sub === 'ttc') setShowLiveTtc(true);
+                }}
                 onChangeQuery={setRoadQuery}
                 onChangeImpact={setRoadImpact}
                 onChangeSource={setRoadSource}
                 onChangeBoundsOnly={setRoadMapBoundsOnly}
+                onChangeCamQuery={setCamQuery}
+                onChangeTtcRoute={setTtcRouteFilter}
+                onRefreshLiveTtc={() => {
+                  worldApi
+                    .getLiveTtc({ routeId: ttcRouteFilter || undefined, forceRefresh: true })
+                    .then(setLiveTtcData)
+                    .catch(() => {});
+                }}
                 onClickRow={handleClickRoadRow}
+                onClickCamera={(cam: TrafficCameraRow) => {
+                  setShowTrafficCameras(true);
+                  setFlyToTarget({ lon: cam.lon, lat: cam.lat, label: cam.name, nonce: Date.now() });
+                  void inspectSiteAt(cam.lon, cam.lat, null, { openDrawer: false });
+                }}
+                onClickVehicle={(veh) => {
+                  setShowLiveTtc(true);
+                  setFlyToTarget({ lon: veh.lon, lat: veh.lat, label: `TTC Route ${veh.route_id}`, nonce: Date.now() });
+                }}
               />
             )}
 
@@ -2207,6 +2307,36 @@ export function WorldApp() {
                         >
                           View in 3D
                         </button>
+                        {siteDossier && (
+                          <button
+                            type="button"
+                            className="mini-btn active"
+                            onClick={() => {
+                              const comp = evaluateBylawCompliance({
+                                zoningCode: shadowHousing.zoning_code ?? siteDossier.zoning.zn_zone,
+                                znHolding: siteDossier.zoning.zn_holding,
+                                heightCapM: shadowHousing.zoning_height_cap_m ?? siteDossier.zoning.height_cap_m,
+                                fsiCap: shadowHousing.housing_yield.zoning_fsi_cap ?? siteDossier.zoning.fsi_total,
+                                proposedHeightM: shadowHousing.height_m,
+                                proposedLotAreaM2: shadowHousing.housing_yield.effective_lot_area_m2,
+                                shadedOpenSpaceM2: shadowHousing.shaded_open_space_m2_sweep,
+                              });
+                              printPreAppScreeningMemo(
+                                siteDossier,
+                                comp,
+                                {
+                                  heightM: shadowHousing.height_m,
+                                  storeys: shadowHousing.housing_yield.estimated_storeys,
+                                  lotAreaM2: Math.round(shadowHousing.housing_yield.effective_lot_area_m2),
+                                  gfaM2: Math.round(shadowHousing.housing_yield.gross_floor_area_m2),
+                                },
+                                shadowHousing
+                              );
+                            }}
+                          >
+                            Pre-App Memo (PDF)
+                          </button>
+                        )}
                         <button type="button" className="mini-btn" onClick={() => setShadowHousing(null)}>
                           Clear Shadow
                         </button>
@@ -2548,6 +2678,10 @@ export function WorldApp() {
                 showCitywidePermits={showCitywidePermits}
                 permitTileFilterQuery={permitTileFilterQuery}
                 choroplethMetric={choroplethMetric}
+                showTrafficCameras={showTrafficCameras}
+                trafficCameras={trafficCamerasData?.features ?? null}
+                showLiveTtc={showLiveTtc}
+                liveTtcVehicles={liveTtcData?.features ?? null}
                 showEnergyFacilities={showEnergyFacilities}
                 showSubsurface={showSubsurface}
                 flyToTarget={flyToTarget}
@@ -2598,6 +2732,7 @@ export function WorldApp() {
             isCurrentSiteSaved={isCurrentSiteSaved}
             projects={projects}
             activeProjectId={activeProjectId}
+            shadowHousing={shadowHousing}
             onClose={() => setDrawerState((prev) => resolveDrawerState('close-dossier', prev, isCompactViewport))}
             onToggleSaveSite={toggleSaveActiveSite}
             onSaveSiteToProject={handleSaveSiteToProject}

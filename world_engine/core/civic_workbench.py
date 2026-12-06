@@ -36,6 +36,7 @@ from world_engine.core.road_restrictions import (
     classify_road_source,
 )
 from world_engine.core.terrain_elevation import sample_lidar_elevation
+from world_engine.core.traffic_cameras import ensure_traffic_cameras_table, get_nearest_traffic_cameras
 from world_engine.db import get_connection
 
 TORONTO_WEST = -79.65
@@ -164,6 +165,7 @@ def get_civic_summary(dsn: str | None = None) -> dict[str, Any]:
     bldg_count = get_citywide_building_count()
 
     with get_connection(dsn) as conn:
+        ensure_traffic_cameras_table(conn)
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*)::int AS n FROM address_points")
             addr_cnt = int(cur.fetchone()["n"])
@@ -235,6 +237,8 @@ def get_civic_summary(dsn: str | None = None) -> dict[str, Any]:
             cw_perm = cur.fetchone()
             cur.execute("SELECT COUNT(*)::int AS n FROM toronto_neighbourhoods")
             nbhd_cnt = int(cur.fetchone()["n"])
+            cur.execute("SELECT COUNT(*)::int AS n FROM traffic_cameras")
+            cam_cnt = int(cur.fetchone()["n"])
             cur.execute(
                 """
                 SELECT permit_type, COUNT(*)::int AS n
@@ -264,6 +268,7 @@ def get_civic_summary(dsn: str | None = None) -> dict[str, Any]:
             "toronto_neighbourhoods": nbhd_cnt,
             "road_restrictions_citywide": road_bundle["total"],
             "road_restrictions_high_impact": road_bundle["impact_counts"]["High"],
+            "traffic_cameras": cam_cnt,
             "energy_facilities": energy_cnt,
             "energy_cohorts": cohort_cnt,
         },
@@ -286,6 +291,7 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
     bldg_count = get_citywide_building_count()
 
     with get_connection(dsn) as conn:
+        ensure_traffic_cameras_table(conn)
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -313,6 +319,17 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
             energy_cnt = int(cur.fetchone()["cnt"])
             cur.execute("SELECT COUNT(*)::int AS cnt FROM zoning_areas")
             zone_cnt = int(cur.fetchone()["cnt"])
+            cur.execute("SELECT COUNT(*)::int AS cnt, MAX(updated_at)::text AS latest FROM traffic_cameras")
+            cam_stats = cur.fetchone()
+            cur.execute(
+                """
+                SELECT run_id, started_at::text AS started_at, finished_at::text AS finished_at, mode, datasets_updated
+                FROM open_data_sync_runs
+                ORDER BY started_at DESC
+                LIMIT 1
+                """
+            )
+            last_sync_row = cur.fetchone()
             cur.execute(
                 """
                 SELECT COUNT(*)::int AS cnt
@@ -372,6 +389,15 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
             "notes": f"SHA-256: {str(road_bundle['receipt'].get('sha256') or '')[:12]}",
         },
         {
+            "key": "traffic_cameras",
+            "title": "RESCU Traffic Cameras (Live Snapshots)",
+            "provider": "City of Toronto Transportation Services",
+            "provenance_tier": "official_open_data",
+            "record_count": int(cam_stats["cnt"]),
+            "as_of": _retrieved_for("toronto-traffic-cameras") or (str(cam_stats["latest"])[:10] if cam_stats["latest"] else "Official RESCU"),
+            "notes": "Intersection cameras with live JPEG snapshots from opendata.toronto.ca.",
+        },
+        {
             "key": "zoning_areas",
             "title": "Zoning By-law 569-2013 & Height Overlays",
             "provider": "City of Toronto City Planning",
@@ -400,6 +426,8 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
         },
     ]
 
+    last_sync_run = dict(last_sync_row) if last_sync_row else None
+
     synthetic_layers = [
         {
             "key": "subsurface_pipeline_demo",
@@ -427,6 +455,7 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "summary_as_of": summary_as_of,
+        "last_sync_run": last_sync_run,
         "official_datasets": official_datasets,
         "synthetic_layers": synthetic_layers,
         "datasets_table": datasets_rows,
@@ -1036,6 +1065,7 @@ def get_citywide_site_dossier(
             nearby_roads.append({**rp, "distance_m": round(dist, 0)})
     nearby_roads.sort(key=lambda r: (r["distance_m"], r["road"]))
     nearby_roads = nearby_roads[:8]
+    nearby_cameras = get_nearest_traffic_cameras(lon, lat, radius_m=1500.0, limit=2, dsn=dsn)
 
     matched_address = str(addr_row["full_address"]) if addr_row else None
     ward_name = next((a["ward_name"] for a in nearby_apps if a.get("ward_name")), None)
@@ -1128,6 +1158,7 @@ def get_citywide_site_dossier(
         "nearby_applications": nearby_apps,
         "nearby_permits": nearby_permits,
         "nearby_road_restrictions": nearby_roads,
+        "nearby_traffic_cameras": nearby_cameras,
         "nearby_civic_facilities": nearby_facilities,
         "energy_benchmark": (
             {

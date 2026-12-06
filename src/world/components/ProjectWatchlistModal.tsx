@@ -127,6 +127,14 @@ export function ProjectWatchlistModal({
                         <span className="pill pill-blue">{proj.item_count}</span>
                       </div>
                       <div className="record-meta">{proj.ward_focus || 'Citywide Toronto'}</div>
+                      {proj.recent_activity &&
+                        (proj.recent_activity.recent_apps_nearby > 0 ||
+                          proj.recent_activity.active_permits_nearby > 0) && (
+                          <div className="record-meta" style={{ color: '#0369a1', fontWeight: 600 }}>
+                            {proj.recent_activity.recent_apps_nearby} active filings ·{' '}
+                            {proj.recent_activity.active_permits_nearby} permits nearby
+                          </div>
+                        )}
                     </button>
                   ))
                 )}

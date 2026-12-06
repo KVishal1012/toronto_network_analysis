@@ -814,6 +814,7 @@ export interface CivicSummary {
     toronto_neighbourhoods: number;
     road_restrictions_citywide: number;
     road_restrictions_high_impact: number;
+    traffic_cameras?: number;
     energy_facilities: number;
     energy_cohorts: number;
   };
@@ -864,6 +865,63 @@ export interface CivicProjectItem {
   created_at: string | null;
 }
 
+export interface TrafficCameraRow {
+  camera_id: string;
+  number: string;
+  name: string;
+  main_road: string | null;
+  cross_road: string | null;
+  district: string | null;
+  image_url: string;
+  direction_views: Record<string, string>;
+  lon: number;
+  lat: number;
+  updated_at: string | null;
+  distance_m?: number;
+}
+
+export interface TrafficCamerasResponse {
+  total: number;
+  returned: number;
+  rows: TrafficCameraRow[];
+  features: FeatureCollection<Point, TrafficCameraRow> & { returned: number };
+}
+
+export interface LiveTtcVehicleRow {
+  vehicle_id: string;
+  label: string;
+  route_id: string;
+  trip_id: string | null;
+  lon: number;
+  lat: number;
+  bearing: number;
+  speed_kmh: number | null;
+  status: string;
+  timestamp: number | null;
+}
+
+export interface LiveTtcAlertRow {
+  alert_id: string;
+  effect: string;
+  routes: string[];
+  stop_count: number;
+  header: string;
+  description: string;
+}
+
+export interface LiveTtcFeedResponse {
+  live_status: 'live' | 'fallback_unavailable';
+  status_message: string;
+  fetched_at: string | null;
+  total_vehicles: number;
+  returned_vehicles: number;
+  total_alerts: number;
+  top_routes: { route_id: string; count: number }[];
+  alerts: LiveTtcAlertRow[];
+  vehicles: LiveTtcVehicleRow[];
+  features: FeatureCollection<Point, LiveTtcVehicleRow> & { returned: number };
+}
+
 export interface CivicProject {
   project_id: string;
   name: string;
@@ -872,6 +930,10 @@ export interface CivicProject {
   created_at: string | null;
   updated_at: string | null;
   item_count: number;
+  recent_activity?: {
+    recent_apps_nearby: number;
+    active_permits_nearby: number;
+  };
   items: CivicProjectItem[];
 }
 
@@ -965,6 +1027,7 @@ export interface SiteDossier {
   nearby_applications: (CivicApplicationRow & { distance_m: number })[];
   nearby_permits?: (CitywidePermitRow & { distance_m: number })[];
   nearby_road_restrictions: (CivicRoadRestrictionRow & { distance_m: number })[];
+  nearby_traffic_cameras?: (TrafficCameraRow & { distance_m: number })[];
   nearby_civic_facilities: (CivicEnergyFacilityRow & { distance_m: number })[];
   energy_benchmark: {
     property_type: string;

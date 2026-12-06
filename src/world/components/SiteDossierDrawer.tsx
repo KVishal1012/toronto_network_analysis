@@ -1,9 +1,15 @@
 /**
- * Contextual Right Site Dossier Drawer with inline Save-to-Project workflow.
+ * Contextual Right Site Dossier Drawer with:
+ *   - By-law 569-2013 Feasibility Screening & Pre-Application Memo Export
+ *   - Nearest Live Toronto RESCU Traffic Camera Preview
+ *   - Inline Save-to-Project Workflow
+ *
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { worldApi } from '../api';
 import { downloadTextFile } from '../csvExport';
+import { buildScreeningMemoMarkdown, evaluateBylawCompliance } from '../feasibility';
 import {
   appStatusPillClass,
   buildSiteVerdict,
@@ -12,8 +18,8 @@ import {
   formatCurrencyCAD,
   impactPillClass,
 } from '../humanize';
-import { printSiteDossierReport } from '../printReport';
-import type { CivicProject, SiteDossier } from '../types';
+import { printPreAppScreeningMemo, printSiteDossierReport } from '../printReport';
+import type { CivicProject, ShadowHousingResult, SiteDossier } from '../types';
 
 interface SiteDossierDrawerProps {
   siteDossier: SiteDossier | null;
@@ -21,6 +27,7 @@ interface SiteDossierDrawerProps {
   isCurrentSiteSaved: boolean;
   projects: CivicProject[];
   activeProjectId: string | null;
+  shadowHousing?: ShadowHousingResult | null;
   onClose: () => void;
   onToggleSaveSite: () => void;
   onSaveSiteToProject: (args: {
@@ -39,6 +46,7 @@ export function SiteDossierDrawer({
   isCurrentSiteSaved,
   projects,
   activeProjectId,
+  shadowHousing,
   onClose,
   onToggleSaveSite,
   onSaveSiteToProject,
@@ -52,7 +60,41 @@ export function SiteDossierDrawer({
   const [itemNotes, setItemNotes] = useState('');
   const [savingToProject, setSavingToProject] = useState(false);
 
+  // Interactive By-law Feasibility Screening Inputs
+  const [proposedHeightM, setProposedHeightM] = useState<number>(36);
+  const [proposedLotAreaM2, setProposedLotAreaM2] = useState<number>(1200);
+  const [camCacheBust, setCamCacheBust] = useState<number>(() => Date.now());
+  const [camError, setCamError] = useState(false);
+
+  useEffect(() => {
+    if (!siteDossier) return;
+    const defaultHeight =
+      siteDossier.zoning.height_cap_m ??
+      (siteDossier.building?.max_height_m ? Math.round(siteDossier.building.max_height_m + 12) : 36);
+    const defaultLot = siteDossier.building?.footprint_area_m2
+      ? Math.max(400, Math.round(siteDossier.building.footprint_area_m2 * 1.45))
+      : 1200;
+    setProposedHeightM(defaultHeight);
+    setProposedLotAreaM2(defaultLot);
+    setCamError(false);
+    setCamCacheBust(Date.now());
+  }, [siteDossier]);
+
+  const feasibility = useMemo(() => {
+    if (!siteDossier) return null;
+    return evaluateBylawCompliance({
+      zoningCode: siteDossier.zoning.zn_zone,
+      znHolding: siteDossier.zoning.zn_holding,
+      heightCapM: siteDossier.zoning.height_cap_m,
+      fsiCap: siteDossier.zoning.fsi_total,
+      proposedHeightM,
+      proposedLotAreaM2,
+      shadedOpenSpaceM2: shadowHousing?.shaded_open_space_m2_sweep,
+    });
+  }, [siteDossier, proposedHeightM, proposedLotAreaM2, shadowHousing]);
+
   const effectiveProjectId = targetProjectId || activeProjectId || projects[0]?.project_id || '';
+  const nearestCam = siteDossier?.nearby_traffic_cameras?.[0] ?? null;
 
   async function handleConfirmSaveToProject(e: React.FormEvent) {
     e.preventDefault();
@@ -69,6 +111,13 @@ export function SiteDossierDrawer({
     } finally {
       setSavingToProject(false);
     }
+  }
+
+  function pathwayPillClass(pathway: string): string {
+    if (pathway === 'as_of_right') return 'pill pill-emerald';
+    if (pathway === 'minor_variance') return 'pill pill-amber';
+    if (pathway === 'rezoning_required') return 'pill pill-red';
+    return 'pill pill-slate';
   }
 
   return (
@@ -191,6 +240,136 @@ export function SiteDossierDrawer({
             <strong>Plain-English Site Summary</strong>
             {buildSiteVerdict(siteDossier)}
           </div>
+
+          {feasibility && (
+            <section className="feasibility-card" aria-label="By-law 569-2013 Feasibility Screening">
+              <div className="wb-header-row">
+                <strong>By-law 569-2013 Feasibility Check</strong>
+                <span className={pathwayPillClass(feasibility.pathway)} data-testid="feasibility-verdict">
+                  {feasibility.pathwayLabel}
+                </span>
+              </div>
+              <p className="record-desc" style={{ margin: '2px 0' }}>
+                {feasibility.summary}
+              </p>
+              <div className="filter-grid-2">
+                <label className="feasibility-field">
+                  <span>Proposed Height (m)</span>
+                  <input
+                    type="number"
+                    min={3}
+                    max={350}
+                    className="civic-input"
+                    value={proposedHeightM}
+                    onChange={(e) => setProposedHeightM(Math.max(3, Number(e.target.value) || 12))}
+                  />
+                </label>
+                <label className="feasibility-field">
+                  <span>Lot Area (m²)</span>
+                  <input
+                    type="number"
+                    min={100}
+                    max={100000}
+                    step={50}
+                    className="civic-input"
+                    value={proposedLotAreaM2}
+                    onChange={(e) => setProposedLotAreaM2(Math.max(100, Number(e.target.value) || 1200))}
+                  />
+                </label>
+              </div>
+              <div className="record-meta">
+                <span>
+                  ~{feasibility.proposedStoreys} floors · {feasibility.estimatedGfaM2.toLocaleString()} m² est. GFA ·{' '}
+                  {feasibility.impliedFsi}× implied density
+                </span>
+              </div>
+              <ul className="feasibility-flag-list">
+                {feasibility.flags.slice(0, 3).map((flag, i) => (
+                  <li key={i}>{flag}</li>
+                ))}
+              </ul>
+              <div className="inline-actions">
+                <button
+                  type="button"
+                  className="mini-btn active"
+                  onClick={() =>
+                    printPreAppScreeningMemo(
+                      siteDossier,
+                      feasibility,
+                      {
+                        heightM: proposedHeightM,
+                        storeys: feasibility.proposedStoreys,
+                        lotAreaM2: proposedLotAreaM2,
+                        gfaM2: feasibility.estimatedGfaM2,
+                      },
+                      shadowHousing
+                    )
+                  }
+                >
+                  Pre-App Memo (PDF)
+                </button>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() =>
+                    downloadTextFile(
+                      `pre-app-memo-${siteDossier.lon.toFixed(4)}-${siteDossier.lat.toFixed(4)}.md`,
+                      buildScreeningMemoMarkdown(
+                        siteDossier,
+                        feasibility,
+                        {
+                          heightM: proposedHeightM,
+                          storeys: feasibility.proposedStoreys,
+                          lotAreaM2: proposedLotAreaM2,
+                          gfaM2: feasibility.estimatedGfaM2,
+                        },
+                        shadowHousing
+                      ),
+                      'text/markdown;charset=utf-8'
+                    )
+                  }
+                >
+                  Memo (.MD)
+                </button>
+              </div>
+            </section>
+          )}
+
+          {nearestCam && (
+            <section className="dossier-section">
+              <div className="wb-header-row" style={{ marginBottom: 6 }}>
+                <h3 style={{ margin: 0 }}>Nearest Live Traffic Camera</h3>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() => {
+                    setCamError(false);
+                    setCamCacheBust(Date.now());
+                  }}
+                >
+                  Refresh Cam
+                </button>
+              </div>
+              <div className="camera-preview-box">
+                <div className="record-meta">
+                  <strong>{nearestCam.name}</strong>
+                  <span> · {nearestCam.distance_m} m away</span>
+                </div>
+                {camError ? (
+                  <div className="camera-fallback-note">
+                    Camera #{nearestCam.number} live snapshot unreachable offline.
+                  </div>
+                ) : (
+                  <img
+                    className="camera-snapshot-img"
+                    src={worldApi.getTrafficCameraSnapshotUrl(nearestCam.camera_id, camCacheBust)}
+                    alt={`Live traffic camera near ${nearestCam.name}`}
+                    onError={() => setCamError(true)}
+                  />
+                )}
+              </div>
+            </section>
+          )}
 
           <section className="dossier-section">
             <h3>Zoning Rules, Building Size &amp; Ground Level</h3>

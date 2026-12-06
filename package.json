@@ -37,7 +37,8 @@
     "dev:world": "node scripts/prepare-cesium.mjs && vite --config vite.world.config.ts --open /world.html",
     "build:world": "node scripts/prepare-cesium.mjs && tsc -b && vite build --config vite.world.config.ts",
     "start:world": "sh scripts/start_world.sh",
-    "test:world": ".venv-world/bin/python -m pytest tests/world_engine -v"
+    "test:world": ".venv-world/bin/python -m pytest tests/world_engine -v",
+    "test:e2e:world": "node tests/world_engine/e2e_civic_twin.mjs"
   },
   "dependencies": {
     "cesium": "1.145.0",
@@ -53,6 +54,7 @@
     "@types/react-dom": "19.1.9",
     "@types/three": "^0.180.0",
     "@vitejs/plugin-react": "5.0.3",
+    "playwright-core": "^1.65.2",
     "typescript": "5.9.2",
     "vite": "7.3.6"
   }

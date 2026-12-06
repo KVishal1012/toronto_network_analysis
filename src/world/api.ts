@@ -23,6 +23,7 @@ import type {
   EnergyFacilitiesCollection,
   EvidenceBriefResponse,
   IntegrityDigRippleResult,
+  LiveTtcFeedResponse,
   MapBbox,
   MatrixTelemetryResponse,
   MatrixTransitSchedule,
@@ -43,6 +44,7 @@ import type {
   StudyAreaSummary,
   TenantSummaryItem,
   TerrainElevationResult,
+  TrafficCamerasResponse,
   UnifiedSearchItem,
   ZoningCollection,
 } from './types';
@@ -402,6 +404,37 @@ export const worldApi = {
     ),
 
   getProjectBriefUrl: (projectId: string) => `/v1/civic/projects/${encodeURIComponent(projectId)}/brief.md`,
+
+  queryTrafficCameras: (args?: { q?: string; bbox?: MapBbox | null; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (args?.q) params.set('q', args.q);
+    if (args?.bbox) {
+      params.set('west', String(args.bbox.west));
+      params.set('south', String(args.bbox.south));
+      params.set('east', String(args.bbox.east));
+      params.set('north', String(args.bbox.north));
+    }
+    if (args?.limit !== undefined) params.set('limit', String(args.limit));
+    const qs = params.toString();
+    return fetchJson<TrafficCamerasResponse>(`/v1/civic/traffic-cameras${qs ? `?${qs}` : ''}`);
+  },
+
+  getTrafficCameraSnapshotUrl: (cameraId: string, cacheBust?: number) =>
+    `/v1/civic/traffic-cameras/${encodeURIComponent(cameraId)}/snapshot.jpg${cacheBust ? `?t=${cacheBust}` : ''}`,
+
+  getLiveTtc: (args?: { routeId?: string; bbox?: MapBbox | null; forceRefresh?: boolean }) => {
+    const params = new URLSearchParams();
+    if (args?.routeId) params.set('route_id', args.routeId);
+    if (args?.bbox) {
+      params.set('west', String(args.bbox.west));
+      params.set('south', String(args.bbox.south));
+      params.set('east', String(args.bbox.east));
+      params.set('north', String(args.bbox.north));
+    }
+    if (args?.forceRefresh) params.set('force_refresh', 'true');
+    const qs = params.toString();
+    return fetchJson<LiveTtcFeedResponse>(`/v1/civic/ttc/live${qs ? `?${qs}` : ''}`);
+  },
 
   getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
 

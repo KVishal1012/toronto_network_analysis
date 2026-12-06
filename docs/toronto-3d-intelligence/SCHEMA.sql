@@ -427,3 +427,30 @@ CREATE TABLE IF NOT EXISTS civic_project_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_civic_project_items_proj ON civic_project_items (project_id, created_at DESC);
+
+-- 10. Live Toronto RESCU Traffic Cameras & Open Data Sync Log (Sprint F)
+CREATE TABLE IF NOT EXISTS traffic_cameras (
+    camera_id TEXT PRIMARY KEY,
+    number TEXT NOT NULL,
+    name TEXT NOT NULL,
+    main_road TEXT,
+    cross_road TEXT,
+    district TEXT,
+    image_url TEXT NOT NULL,
+    direction_views JSONB NOT NULL DEFAULT '{}'::jsonb,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_traffic_cameras_geom ON traffic_cameras USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS open_data_sync_runs (
+    run_id TEXT PRIMARY KEY,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finished_at TIMESTAMPTZ,
+    mode TEXT NOT NULL,
+    datasets_updated JSONB NOT NULL DEFAULT '[]'::jsonb,
+    summary_json JSONB NOT NULL DEFAULT '{}'::jsonb
+);
