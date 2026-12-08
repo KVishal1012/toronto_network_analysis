@@ -13,6 +13,7 @@ interface QuickStartBarProps {
   onExploreNeighbourhoods: () => void;
   onCompareSites: () => void;
   onOpenProjects: () => void;
+  onOpenCopilot: () => void;
   onOpenFreshness: () => void;
   onOpenDossier: () => void;
 }
@@ -26,6 +27,7 @@ export function QuickStartBar({
   onExploreNeighbourhoods,
   onCompareSites,
   onOpenProjects,
+  onOpenCopilot,
   onOpenFreshness,
   onOpenDossier,
 }: QuickStartBarProps) {
@@ -34,6 +36,9 @@ export function QuickStartBar({
   return (
     <div className="quickstart-bar" role="region" aria-label="Civic Twin Quick Actions">
       <div className="quickstart-actions">
+        <button type="button" className="quickstart-pill quickstart-pill-accent" onClick={onOpenCopilot}>
+          Ask Civic Twin
+        </button>
         <button type="button" className="quickstart-pill" onClick={onFocusSearch}>
           Look up an address
         </button>

@@ -454,3 +454,23 @@ CREATE TABLE IF NOT EXISTS open_data_sync_runs (
     datasets_updated JSONB NOT NULL DEFAULT '[]'::jsonb,
     summary_json JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+
+-- 11. Workspace User Accounts, Sessions & Team/Private Project Scoping (Sprint G)
+CREATE TABLE IF NOT EXISTS civic_users (
+    user_id TEXT PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    display_name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'planner',
+    password_hash TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS civic_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES civic_users(user_id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS owner_email TEXT;
+ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'team';

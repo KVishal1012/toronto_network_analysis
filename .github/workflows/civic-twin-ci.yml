@@ -1,0 +1,53 @@
+name: ASTER Civic Twin CI
+
+on:
+  push:
+    branches: [toronto-3d-intelligence]
+  pull_request:
+    branches: [toronto-3d-intelligence]
+  workflow_dispatch:
+
+jobs:
+  frontend-build-and-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install JS dependencies
+        run: npm ci
+      - name: TypeScript check & Vite production build
+        run: npm run build:world
+      - name: Run pure-TS Civic Twin unit tests
+        run: node --experimental-strip-types --test tests/world_engine/*.test.mjs
+
+  backend-syntax-and-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Civic Twin Python runtime & test tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install "duckdb>=1.4,<2" "fastapi>=0.115,<1" "httpx>=0.28,<1" \
+            "networkx>=3.4,<4" "numpy>=2.0,<3" "openpyxl>=3.1,<4" \
+            "psycopg[binary]>=3.2,<4" "pydantic>=2.10,<3" "pyproj>=3.7,<4" \
+            "pyshp>=2.3,<3" "python-dotenv>=1.0,<2" "pyyaml>=6.0,<7" \
+            "shapely>=2.0,<3" "uvicorn[standard]>=0.32,<1" "pytest>=8,<9"
+      - name: Compile-check all world_engine Python modules
+        run: |
+          python -m compileall -q world_engine tests/world_engine
+      - name: Run DB-free GTFS-RT decoder & password hashing unit checks
+        run: |
+          pytest tests/world_engine/test_sprint_f_live_mobility.py -k "decoder" -v
+          python - <<'PY'
+          from world_engine.core.workspace_auth import _hash_password, _verify_password
+          stored = _hash_password("TorontoCivicTwin!2026")
+          assert _verify_password("TorontoCivicTwin!2026", stored)
+          assert not _verify_password("wrong-password", stored)
+          print("Workspace auth PBKDF2 hashing verified")
+          PY

@@ -40,6 +40,8 @@ from world_engine.core.byon_upload import (
     list_available_tenants,
 )
 from world_engine.core.cascade_physics import CascadeSimulationResult, run_cascade_simulation
+from world_engine.core.civic_copilot import ask_civic_copilot
+from world_engine.core.civic_digest import get_civic_change_digest, get_project_change_digest
 from world_engine.core.civic_workbench import (
     compare_citywide_sites,
     get_civic_summary,
@@ -64,6 +66,12 @@ from world_engine.core.project_watchlist import (
     render_civic_project_markdown,
 )
 from world_engine.core.traffic_cameras import fetch_camera_snapshot_bytes, query_traffic_cameras
+from world_engine.core.workspace_auth import (
+    get_user_by_token,
+    login_user,
+    logout_session,
+    register_user,
+)
 from world_engine.ingest.refresh_open_data import apply_live_open_data_sync
 from world_engine.core.scenario_history import delete_saved_scenario, list_saved_scenarios
 from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
@@ -223,6 +231,35 @@ class CivicProjectCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     description: str = Field("", max_length=600)
     ward_focus: str | None = Field(None, max_length=120)
+    visibility: str = Field("team", pattern="^(team|private)$")
+
+
+class CivicAskRequest(BaseModel):
+    question: str = Field(..., min_length=3, max_length=500)
+
+
+class AuthRegisterRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=8, max_length=128)
+    display_name: str = Field(..., min_length=2, max_length=120)
+    role: str = Field("planner", pattern="^(planner|developer|resident|admin)$")
+
+
+class AuthLoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+def _extract_session_token(request: Request) -> str | None:
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip() or None
+    cookie_tok = request.cookies.get("aster_session")
+    return cookie_tok.strip() if cookie_tok and cookie_tok.strip() else None
+
+
+def _resolve_current_user(request: Request) -> dict[str, Any] | None:
+    return get_user_by_token(_extract_session_token(request))
 
 
 class CivicProjectItemCreateRequest(BaseModel):
@@ -1123,29 +1160,34 @@ def civic_freshness() -> dict[str, Any]:
 
 
 @app.get("/v1/civic/projects")
-def civic_projects_list() -> list[dict[str, Any]]:
-    """List saved PostGIS civic projects & planner watchlists."""
-    return list_civic_projects()
+def civic_projects_list(request: Request) -> list[dict[str, Any]]:
+    """List team-shared and user-private PostGIS civic projects & planner watchlists."""
+    user = _resolve_current_user(request)
+    return list_civic_projects(current_user_email=user["email"] if user else None)
 
 
 @app.post("/v1/civic/projects")
-def civic_projects_create(req: CivicProjectCreateRequest) -> dict[str, Any]:
-    """Create a named civic watchlist project in PostGIS."""
+def civic_projects_create(req: CivicProjectCreateRequest, request: Request) -> dict[str, Any]:
+    """Create a named team or private civic watchlist project in PostGIS."""
+    user = _resolve_current_user(request)
     try:
         return create_civic_project(
             name=req.name,
             description=req.description,
             ward_focus=req.ward_focus,
+            owner_email=user["email"] if user else None,
+            visibility=req.visibility,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/v1/civic/projects/{project_id}")
-def civic_project_get(project_id: str) -> dict[str, Any]:
+def civic_project_get(project_id: str, request: Request) -> dict[str, Any]:
     """Get a single civic project and all pinned items."""
+    user = _resolve_current_user(request)
     try:
-        return get_civic_project(project_id)
+        return get_civic_project(project_id, current_user_email=user["email"] if user else None)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1189,10 +1231,11 @@ def civic_project_remove_item(project_id: str, item_id: str) -> dict[str, Any]:
 
 
 @app.get("/v1/civic/projects/{project_id}/brief.md")
-def civic_project_brief_markdown(project_id: str) -> Response:
+def civic_project_brief_markdown(project_id: str, request: Request) -> Response:
     """Download a shareable Markdown Civic Project Brief."""
+    user = _resolve_current_user(request)
     try:
-        md = render_civic_project_markdown(project_id)
+        md = render_civic_project_markdown(project_id, current_user_email=user["email"] if user else None)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(
@@ -1200,6 +1243,99 @@ def civic_project_brief_markdown(project_id: str) -> Response:
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="civic-project-{project_id}.md"'},
     )
+
+
+@app.get("/v1/civic/projects/{project_id}/digest")
+def civic_project_digest_endpoint(
+    project_id: str,
+    request: Request,
+    days: int = Query(90, ge=1, le=365),
+) -> dict[str, Any]:
+    """Return newest planning filings and permits near items in a civic project."""
+    user = _resolve_current_user(request)
+    try:
+        return get_project_change_digest(
+            project_id,
+            days=days,
+            current_user_email=user["email"] if user else None,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/v1/civic/ask")
+def civic_copilot_ask(req: CivicAskRequest) -> dict[str, Any]:
+    """Answer natural-language planning, mobility, permit & parcel queries strictly from PostGIS."""
+    try:
+        return ask_civic_copilot(req.question)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/v1/civic/digest")
+def civic_citywide_digest(
+    days: int = Query(30, ge=1, le=365),
+    ward: str | None = Query(None),
+) -> dict[str, Any]:
+    """Return rolling civic change feed (newest AIC filings, building permits & high-impact closures)."""
+    return get_civic_change_digest(days=days, ward=ward)
+
+
+@app.post("/v1/auth/register")
+def auth_register(req: AuthRegisterRequest, response: Response) -> dict[str, Any]:
+    """Create a workspace user account and set an HttpOnly session cookie."""
+    try:
+        user, token = register_user(
+            email=req.email,
+            password=req.password,
+            display_name=req.display_name,
+            role=req.role,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    response.set_cookie(
+        key="aster_session",
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=14 * 86400,
+        path="/",
+    )
+    return {"user": user, "token": token}
+
+
+@app.post("/v1/auth/login")
+def auth_login(req: AuthLoginRequest, response: Response) -> dict[str, Any]:
+    """Sign in to workspace account and set an HttpOnly session cookie."""
+    try:
+        user, token = login_user(email=req.email, password=req.password)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    response.set_cookie(
+        key="aster_session",
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=14 * 86400,
+        path="/",
+    )
+    return {"user": user, "token": token}
+
+
+@app.post("/v1/auth/logout")
+def auth_logout(request: Request, response: Response) -> dict[str, Any]:
+    """Revoke active session token and clear session cookie."""
+    tok = _extract_session_token(request)
+    logout_session(tok)
+    response.delete_cookie("aster_session", path="/")
+    return {"logged_out": True}
+
+
+@app.get("/v1/auth/me")
+def auth_me(request: Request) -> dict[str, Any]:
+    """Return current authenticated workspace user or anonymous indicator."""
+    user = _resolve_current_user(request)
+    return {"authenticated": user is not None, "user": user}
 
 
 @app.get("/v1/civic/ttc/live")

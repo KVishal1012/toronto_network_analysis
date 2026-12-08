@@ -52,7 +52,7 @@ try {
   assert.ok(overflow1280 <= 2, `Expected no horizontal overflow at 1280x800, got ${overflow1280}px`);
 
   // Open Site Dossier via QuickStartBar -> verify single-drawer rule closed left rail at 1280x800
-  await page.click('.quickstart-pill-accent');
+  await page.click('.quickstart-bar button:has-text("Inspect")');
   await page.waitForSelector('[data-testid="feasibility-verdict"]', { timeout: 10000 });
   const leftCountWhenDossierOpen = await page.locator('.left-workbench-rail').count();
   assert.equal(leftCountWhenDossierOpen, 0, 'Left rail should auto-close on 1280px when Site Dossier opens');
@@ -83,7 +83,7 @@ try {
   await page.click('.brief-modal button:has-text("Close")');
 
   // Pin active site via QuickStartBar -> Site Dossier
-  await page.click('.quickstart-pill-accent');
+  await page.click('.quickstart-bar button:has-text("Inspect")');
   await page.waitForSelector('button:has-text("+ Save to Project")', { timeout: 5000 });
   await page.click('button:has-text("+ Save to Project")');
   await page.fill('.save-to-project-popover input[placeholder*="Planner note"]', 'Playwright verified pin');
@@ -98,6 +98,20 @@ try {
     projectName,
     { timeout: 10000 }
   );
+  await page.click('.brief-modal button:has-text("Close")');
+
+  // Sprint G: Grounded Civic Copilot ("Ask Civic Twin") & Workspace Account UI check
+  await page.click('button:has-text("Ask Civic Twin")');
+  await page.waitForSelector('h2:has-text("Ask Toronto Civic Twin")', { timeout: 8000 });
+  await page.click('button:has-text("Which neighbourhoods lead in construction value?")');
+  await page.waitForSelector('[data-testid="copilot-result"]', { timeout: 15000 });
+  const copilotText = await page.locator('[data-testid="copilot-result"]').innerText();
+  assert.ok(copilotText.toLowerCase().includes('verified civic answer'), 'Expected grounded copilot answer banner');
+  await page.click('.brief-modal button:has-text("Close")');
+
+  await page.click('header button:has-text("Sign In")');
+  await page.waitForSelector('h2:has-text("Workspace Account")', { timeout: 8000 });
+  await page.waitForSelector('button:has-text("Create Account")', { timeout: 5000 });
   await page.click('.brief-modal button:has-text("Close")');
 
   // 2. Tablet 1024x768 check

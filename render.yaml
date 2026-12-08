@@ -1,0 +1,28 @@
+# Render Blueprint — ASTER Civic Twin (Single-Container UI + FastAPI + PostGIS)
+# Deploy via Render Dashboard -> Blueprints -> Connect Repo (branch: toronto-3d-intelligence)
+
+services:
+  - type: web
+    name: aster-civic-twin
+    runtime: docker
+    dockerfilePath: ./Dockerfile.world
+    dockerContext: .
+    branch: toronto-3d-intelligence
+    plan: starter
+    region: ohio
+    healthCheckPath: /v1/health
+    envVars:
+      - key: WORLD_SERVE_STATIC
+        value: "1"
+      - key: WORLD_DATABASE_URL
+        fromDatabase:
+          name: aster-civic-postgis
+          property: connectionString
+      - key: WORLD_CORS_ORIGINS
+        value: "https://aster-civic-twin.onrender.com"
+
+databases:
+  - name: aster-civic-postgis
+    plan: basic-256mb
+    region: ohio
+    postgresMajorVersion: "16"

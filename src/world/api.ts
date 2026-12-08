@@ -5,11 +5,14 @@
 import type {
   AccessibilityMode,
   AccessibilityResult,
+  AuthMeResponse,
   BuildingProfile360,
   BuildingsCollection,
   ByonUploadResult,
   CascadeSimulationResult,
   CivicApplicationsResponse,
+  CivicChangeDigestResponse,
+  CivicCopilotResponse,
   CivicEnergyResponse,
   CivicNeighbourhoodsResponse,
   CivicPermitsResponse,
@@ -31,6 +34,7 @@ import type {
   PermitsCollection,
   PipelinesPayload,
   PlanningAppsCollection,
+  ProjectChangeDigestResponse,
   ProposedMassingResult,
   RewindDiffResponse,
   RoadClosureRippleResult,
@@ -46,11 +50,12 @@ import type {
   TerrainElevationResult,
   TrafficCamerasResponse,
   UnifiedSearchItem,
+  WorkspaceUser,
   ZoningCollection,
 } from './types';
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { credentials: 'same-origin', ...init });
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`API ${res.status}: ${text}`);
@@ -364,7 +369,12 @@ export const worldApi = {
   getProject: (projectId: string) =>
     fetchJson<CivicProject>(`/v1/civic/projects/${encodeURIComponent(projectId)}`),
 
-  createProject: (payload: { name: string; description?: string; ward_focus?: string | null }) =>
+  createProject: (payload: {
+    name: string;
+    description?: string;
+    ward_focus?: string | null;
+    visibility?: 'team' | 'private';
+  }) =>
     fetchJson<CivicProject>('/v1/civic/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -435,6 +445,42 @@ export const worldApi = {
     const qs = params.toString();
     return fetchJson<LiveTtcFeedResponse>(`/v1/civic/ttc/live${qs ? `?${qs}` : ''}`);
   },
+
+  askCopilot: (question: string) =>
+    fetchJson<CivicCopilotResponse>('/v1/civic/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question }),
+    }),
+
+  getCivicDigest: (days = 30, ward?: string) => {
+    const params = new URLSearchParams({ days: String(days) });
+    if (ward) params.set('ward', ward);
+    return fetchJson<CivicChangeDigestResponse>(`/v1/civic/digest?${params.toString()}`);
+  },
+
+  getProjectDigest: (projectId: string, days = 90) =>
+    fetchJson<ProjectChangeDigestResponse>(
+      `/v1/civic/projects/${encodeURIComponent(projectId)}/digest?days=${days}`
+    ),
+
+  getAuthMe: () => fetchJson<AuthMeResponse>('/v1/auth/me'),
+
+  register: (payload: { email: string; password: string; display_name: string; role?: string }) =>
+    fetchJson<{ user: WorkspaceUser; token: string }>('/v1/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  login: (payload: { email: string; password: string }) =>
+    fetchJson<{ user: WorkspaceUser; token: string }>('/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  logout: () => fetchJson<{ logged_out: boolean }>('/v1/auth/logout', { method: 'POST' }),
 
   getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
 

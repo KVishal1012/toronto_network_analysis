@@ -927,6 +927,8 @@ export interface CivicProject {
   name: string;
   description: string;
   ward_focus: string | null;
+  owner_email?: string | null;
+  visibility?: 'team' | 'private';
   created_at: string | null;
   updated_at: string | null;
   item_count: number;
@@ -935,6 +937,91 @@ export interface CivicProject {
     active_permits_nearby: number;
   };
   items: CivicProjectItem[];
+}
+
+export interface CivicCopilotCitation {
+  label: string;
+  value: string;
+  source: string;
+}
+
+export interface CivicCopilotRecord {
+  kind: string;
+  label: string;
+  subtitle: string;
+  lon: number;
+  lat: number;
+  ref_id: string | null;
+}
+
+export interface CivicCopilotResponse {
+  question: string;
+  intent: string;
+  answer_summary: string;
+  citations: CivicCopilotCitation[];
+  records: CivicCopilotRecord[];
+  map_action: Record<string, unknown> | null;
+  suggested_followups: string[];
+}
+
+export interface CivicChangeDigestResponse {
+  days: number;
+  ward: string | null;
+  apps_window: { from: string | null; to: string | null };
+  permits_window: { from: string | null; to: string | null };
+  apps_count: number;
+  top_applications: CivicApplicationRow[];
+  permits_count: number;
+  permits_est_cost_m: number;
+  permits_units_created: number;
+  top_permits: CitywidePermitRow[];
+  high_impact_roads_count: number;
+  top_high_impact_roads: CivicRoadRestrictionRow[];
+}
+
+export interface ProjectChangeDigestResponse {
+  project_id: string;
+  project_name: string;
+  days: number;
+  apps_count: number;
+  permits_count: number;
+  nearby_recent_applications: Array<{
+    application_num: string;
+    application_type: string | null;
+    status: string | null;
+    address: string | null;
+    date_submitted: string | null;
+    distance_m: number;
+    near_item: string;
+    lon: number;
+    lat: number;
+  }>;
+  nearby_recent_permits: Array<{
+    permit_num: string;
+    permit_type: string;
+    status: string;
+    issued_date: string | null;
+    address: string | null;
+    est_const_cost: number | null;
+    dwelling_units_created: number;
+    distance_m: number;
+    near_item: string;
+    lon: number;
+    lat: number;
+  }>;
+}
+
+export interface WorkspaceUser {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: string;
+  created_at: string | null;
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  user: WorkspaceUser | null;
 }
 
 export interface CivicApplicationRow extends PlanningAppProperties {

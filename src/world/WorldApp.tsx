@@ -5,12 +5,14 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { worldApi } from './api';
 import { AreasTab } from './components/AreasTab';
+import { CivicCopilotModal } from './components/CivicCopilotModal';
 import { DataFreshnessModal } from './components/DataFreshnessModal';
 import { EnergyTab } from './components/EnergyTab';
 import { ProjectWatchlistModal } from './components/ProjectWatchlistModal';
 import { QuickStartBar } from './components/QuickStartBar';
 import { RoadsTab, type RoadsSubTab } from './components/RoadsTab';
 import { SiteDossierDrawer } from './components/SiteDossierDrawer';
+import { WorkspaceAuthModal } from './components/WorkspaceAuthModal';
 import { downloadTextFile, exportRowsToCsv } from './csvExport';
 import { evaluateBylawCompliance } from './feasibility';
 import {
@@ -67,11 +69,13 @@ import type {
   SiteComparisonResponse,
   SiteDossier,
   SolarDatePreset,
+  CivicCopilotRecord,
   TenantSummaryItem,
   TrafficCameraRow,
   TrafficCamerasResponse,
   UnifiedSearchItem,
   WorkbenchTab,
+  WorkspaceUser,
   ZoningCollection,
 } from './types';
 import { WorldMap2D } from './WorldMap2D';
@@ -248,6 +252,9 @@ export function WorldApp() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(initialUrl.project ?? null);
   const [projectsModalOpen, setProjectsModalOpen] = useState<boolean>(Boolean(initialUrl.project));
   const [freshnessModalOpen, setFreshnessModalOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState<WorkspaceUser | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
 
   // Saved Watchlist
   const [watchlist, setWatchlist] = useState<SavedSiteItem[]>(() => {
@@ -346,6 +353,20 @@ export function WorldApp() {
       // Ignore
     }
   }
+
+  // Resolve optional workspace user session on startup
+  useEffect(() => {
+    let cancelled = false;
+    worldApi
+      .getAuthMe()
+      .then((res) => {
+        if (!cancelled) setCurrentUser(res.user);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Initial load: summary, road graph, tenants, and PostGIS project watchlists
   useEffect(() => {
@@ -769,7 +790,12 @@ export function WorldApp() {
     }
   }
 
-  async function handleCreateProject(payload: { name: string; description: string; ward_focus: string | null }) {
+  async function handleCreateProject(payload: {
+    name: string;
+    description: string;
+    ward_focus: string | null;
+    visibility?: 'team' | 'private';
+  }) {
     setBusyAction(`Creating project "${payload.name}"…`);
     try {
       const created = await worldApi.createProject(payload);
@@ -897,6 +923,68 @@ export function WorldApp() {
       setCopiedShareLink(true);
       window.setTimeout(() => setCopiedShareLink(false), 2000);
     }).catch(() => {});
+  }
+
+  function handleAuthChanged(user: WorkspaceUser | null) {
+    setCurrentUser(user);
+    void refreshProjects();
+  }
+
+  function handleApplyCopilotAction(action: Record<string, unknown>) {
+    const type = String(action.type || '');
+    if (type === 'compare' && Array.isArray(action.sites)) {
+      const sites = action.sites as Array<{ lon: number; lat: number; label?: string }>;
+      setBusyAction(`Comparing ${sites.length} Toronto sites…`);
+      worldApi
+        .compareCivicSites(sites)
+        .then(setComparisonData)
+        .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Unable to compare sites'))
+        .finally(() => setBusyAction(null));
+    } else if (type === 'choropleth') {
+      setActiveTab('neighbourhoods');
+      setChoroplethMetric((action.metric as ChoroplethMetric) || 'under_review_apps');
+      setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
+    } else if (type === 'open_tab') {
+      const sub = (action.roadsSubTab as RoadsSubTab) || 'closures';
+      setActiveTab('roads');
+      setRoadsSubTab(sub);
+      if (sub === 'cameras') setShowTrafficCameras(true);
+      if (sub === 'ttc') setShowLiveTtc(true);
+      setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
+    } else if (type === 'open_permits') {
+      setActiveTab('applications');
+      setPipelineView('permits');
+      setShowCitywidePermits(true);
+      if (typeof action.groundDisturbanceOnly === 'boolean') {
+        setPermitGroundOnly(action.groundDisturbanceOnly);
+      }
+      setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
+    } else if (type === 'filter_apps') {
+      setActiveTab('applications');
+      setPipelineView('apps');
+      setShowPlanningApps(true);
+      if (typeof action.ward === 'string') setAppWard(action.ward);
+      if (typeof action.status === 'string') setAppStatus(action.status);
+      if (typeof action.appType === 'string') setAppType(action.appType);
+      setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
+    } else if (type === 'inspect_site' && typeof action.lon === 'number' && typeof action.lat === 'number') {
+      setFlyToTarget({
+        lon: action.lon,
+        lat: action.lat,
+        label: String(action.label || 'Selected Site'),
+        nonce: Date.now(),
+      });
+      void inspectSiteAt(action.lon, action.lat, null);
+    }
+  }
+
+  function handleInspectCopilotRecord(rec: CivicCopilotRecord) {
+    setFlyToTarget({ lon: rec.lon, lat: rec.lat, label: rec.label, nonce: Date.now() });
+    if (rec.kind === 'neighbourhood' && rec.ref_id) {
+      void handleOpenNeighbourhoodBrief(rec.ref_id);
+    } else {
+      void inspectSiteAt(rec.lon, rec.lat, rec.ref_id ?? null);
+    }
   }
 
   function handleSelectDistrict(id: string) {
@@ -1422,6 +1510,15 @@ export function WorldApp() {
             title="Open saved PostGIS civic projects and watchlists"
           >
             Projects ({projects.length})
+          </button>
+
+          <button
+            type="button"
+            className={authModalOpen || currentUser ? 'civic-btn active' : 'civic-btn'}
+            onClick={() => setAuthModalOpen(true)}
+            title="Manage workspace account for private watchlists"
+          >
+            {currentUser ? currentUser.display_name : 'Sign In'}
           </button>
 
           <button
@@ -2588,6 +2685,7 @@ export function WorldApp() {
               setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
             }}
             onOpenProjects={() => setProjectsModalOpen(true)}
+            onOpenCopilot={() => setCopilotOpen(true)}
             onOpenFreshness={() => setFreshnessModalOpen(true)}
             onOpenDossier={() => setDrawerState((prev) => resolveDrawerState('open-dossier', prev, isCompactViewport))}
           />
@@ -2778,14 +2876,41 @@ export function WorldApp() {
         <ProjectWatchlistModal
           projects={projects}
           activeProjectId={activeProjectId}
+          currentUser={currentUser}
           wards={civicSummary?.facets.wards ?? []}
           onSelectProject={setActiveProjectId}
           onCreateProject={handleCreateProject}
           onDeleteProject={handleDeleteProject}
           onDeleteItem={handleDeleteProjectItem}
           onInspectItem={handleInspectProjectItem}
+          onInspectCoords={(lon, lat, label) => {
+            setFlyToTarget({ lon, lat, label, nonce: Date.now() });
+            void inspectSiteAt(lon, lat, null);
+          }}
           onCopyProjectShareLink={handleCopyProjectShareLink}
+          onOpenAuth={() => {
+            setProjectsModalOpen(false);
+            setAuthModalOpen(true);
+          }}
           onClose={() => setProjectsModalOpen(false)}
+        />
+      )}
+
+      {/* GROUNDED CIVIC COPILOT ("ASK TORONTO CIVIC TWIN") */}
+      {copilotOpen && (
+        <CivicCopilotModal
+          onApplyMapAction={handleApplyCopilotAction}
+          onInspectRecord={handleInspectCopilotRecord}
+          onClose={() => setCopilotOpen(false)}
+        />
+      )}
+
+      {/* LIGHTWEIGHT WORKSPACE ACCOUNT MODAL */}
+      {authModalOpen && (
+        <WorkspaceAuthModal
+          currentUser={currentUser}
+          onAuthChanged={handleAuthChanged}
+          onClose={() => setAuthModalOpen(false)}
         />
       )}
 

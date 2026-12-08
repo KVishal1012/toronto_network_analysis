@@ -1850,3 +1850,34 @@ body,
   background: #fffbeb;
   font-size: 12.5px;
 }
+
+/* Copilot ("Ask Toronto Civic Twin") modal styles */
+.copilot-form-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.copilot-form-row .civic-input {
+  flex: 1;
+}
+
+.copilot-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.copilot-result-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.copilot-citations-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}

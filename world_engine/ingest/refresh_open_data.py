@@ -117,6 +117,52 @@ def sync_road_restrictions_live(*, timeout_s: float = 15.0) -> dict[str, Any]:
     }
 
 
+def _sync_ckan_package_metadata(package_id: str, dataset_id: str, title: str, dsn: str | None = None) -> dict[str, Any]:
+    """Query Toronto Open Data CKAN package metadata and update dataset provenance timestamps."""
+    url = f"https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id={package_id}"
+    resp = httpx.get(url, timeout=12.0, follow_redirects=True)
+    resp.raise_for_status()
+    pkg = resp.json().get("result") or {}
+    modified = pkg.get("metadata_modified")
+    last_refreshed = pkg.get("last_refreshed")
+    resources = pkg.get("resources") or []
+    primary_url = str(resources[0].get("url")) if resources and resources[0].get("url") else url
+
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO datasets (
+                    dataset_id, provider, title, source_url, license,
+                    content_sha256, source_crs, retrieved_at, quality_notes
+                )
+                VALUES (
+                    %s, 'City of Toronto Open Data', %s, %s, 'Open Government Licence - Toronto',
+                    %s, 'EPSG:4326', NOW(), %s
+                )
+                ON CONFLICT (dataset_id) DO UPDATE SET
+                    source_url = EXCLUDED.source_url,
+                    retrieved_at = NOW(),
+                    quality_notes = EXCLUDED.quality_notes
+                """,
+                (
+                    dataset_id,
+                    title,
+                    primary_url,
+                    hashlib.sha256(primary_url.encode("utf-8")).hexdigest(),
+                    f"CKAN metadata_modified={modified}, last_refreshed={last_refreshed}",
+                ),
+            )
+        conn.commit()
+
+    return {
+        "dataset": dataset_id,
+        "metadata_modified": modified,
+        "last_refreshed": last_refreshed,
+        "primary_url": primary_url,
+    }
+
+
 def apply_live_open_data_sync(datasets: list[str] | None = None, dsn: str | None = None) -> dict[str, Any]:
     """Run idempotent live sync for selected City of Toronto Open Data datasets and record receipt."""
     selected = [d.strip().lower() for d in (datasets or ["roads", "cameras"]) if d.strip()]
@@ -138,6 +184,30 @@ def apply_live_open_data_sync(datasets: list[str] | None = None, dsn: str | None
             updated.append("roads")
         except Exception as exc:  # noqa: BLE001
             errors["roads"] = str(exc)
+
+    if "applications" in selected:
+        try:
+            results["applications"] = _sync_ckan_package_metadata(
+                "development-applications",
+                "toronto-aic-applications",
+                "Development Applications (AIC)",
+                dsn=dsn,
+            )
+            updated.append("applications")
+        except Exception as exc:  # noqa: BLE001
+            errors["applications"] = str(exc)
+
+    if "permits" in selected:
+        try:
+            results["permits"] = _sync_ckan_package_metadata(
+                "building-permits-active-permits",
+                "toronto-building-permits-active",
+                "Active Building Permits",
+                dsn=dsn,
+            )
+            updated.append("permits")
+        except Exception as exc:  # noqa: BLE001
+            errors["permits"] = str(exc)
 
     if "metadata" in selected:
         results["metadata"] = run_freshness_audit(check_ckan=True)["upstream_ckan"]
