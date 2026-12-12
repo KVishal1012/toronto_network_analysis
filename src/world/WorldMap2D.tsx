@@ -14,7 +14,7 @@ import {
   type StyleSpecification,
   type VectorTileSource,
 } from 'maplibre-gl';
-import type { FeatureCollection } from 'geojson';
+import type { FeatureCollection, Geometry } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   formatArea,
@@ -75,6 +75,10 @@ interface WorldMap2DProps {
   selectedSitePoint?: { lon: number; lat: number } | null;
   disabledEdgeIds: number[];
   showBuildings?: boolean;
+  showParcels?: boolean;
+  showPlanningOverlays?: boolean;
+  showCoaDecisions?: boolean;
+  selectedParcelGeometry?: Geometry | null;
   showPermits: boolean;
   showRoadRestrictions: boolean;
   showZoning: boolean;
@@ -155,6 +159,10 @@ export function WorldMap2D({
   selectedSitePoint,
   disabledEdgeIds,
   showBuildings = true,
+  showParcels = true,
+  showPlanningOverlays = false,
+  showCoaDecisions = false,
+  selectedParcelGeometry = null,
   showPermits,
   showRoadRestrictions,
   showZoning,
@@ -261,6 +269,24 @@ export function WorldMap2D({
         minzoom: 13,
         maxzoom: 18,
       });
+      map.addSource('property-parcels-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/property_parcels/{z}/{x}/{y}.pbf`],
+        minzoom: 15,
+        maxzoom: 19,
+      });
+      map.addSource('planning-overlays-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/planning_overlays/{z}/{x}/{y}.pbf`],
+        minzoom: 11,
+        maxzoom: 17,
+      });
+      map.addSource('coa-decisions-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/coa_decisions/{z}/{x}/{y}.pbf`],
+        minzoom: 12,
+        maxzoom: 18,
+      });
       map.addSource('permits-vt', {
         type: 'vector',
         tiles: [`${origin}/v1/tiles/permits/{z}/{x}/{y}.pbf${permQs}`],
@@ -307,6 +333,7 @@ export function WorldMap2D({
       map.addSource('live-transit-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('traffic-cameras-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-ttc-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('selected-parcel-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('selected-site-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('measure-src', { type: 'geojson', data: EMPTY_FC });
 
@@ -334,6 +361,74 @@ export function WorldMap2D({
         },
       });
 
+      map.addLayer({
+        id: 'planning-overlays-fill',
+        type: 'fill',
+        source: 'planning-overlays-vt',
+        'source-layer': 'planning_overlays',
+        layout: { visibility: 'none' },
+        paint: {
+          'fill-color': [
+            'match',
+            ['get', 'overlay_type'],
+            'mtsa',
+            '#7c3aed',
+            'ravine',
+            '#059669',
+            'hcd',
+            '#d97706',
+            'secondary_plan',
+            '#2563eb',
+            'esa',
+            '#0d9488',
+            'sasp',
+            '#db2777',
+            '#64748b',
+          ],
+          'fill-opacity': 0.14,
+        },
+      });
+      map.addLayer({
+        id: 'planning-overlays-line',
+        type: 'line',
+        source: 'planning-overlays-vt',
+        'source-layer': 'planning_overlays',
+        layout: { visibility: 'none' },
+        paint: {
+          'line-color': [
+            'match',
+            ['get', 'overlay_type'],
+            'mtsa',
+            '#7c3aed',
+            'ravine',
+            '#059669',
+            'hcd',
+            '#d97706',
+            'secondary_plan',
+            '#2563eb',
+            'esa',
+            '#0d9488',
+            'sasp',
+            '#db2777',
+            '#64748b',
+          ],
+          'line-width': 1.4,
+          'line-opacity': 0.75,
+        },
+      });
+      map.addLayer({
+        id: 'property-parcels-line',
+        type: 'line',
+        source: 'property-parcels-vt',
+        'source-layer': 'property_parcels',
+        minzoom: 15,
+        layout: { visibility: 'visible' },
+        paint: {
+          'line-color': '#64748b',
+          'line-width': 0.85,
+          'line-opacity': 0.45,
+        },
+      });
       map.addLayer({
         id: 'zoning-vt-fill',
         type: 'fill',
@@ -701,6 +796,29 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'coa-decisions-pt',
+        type: 'circle',
+        source: 'coa-decisions-vt',
+        'source-layer': 'coa_decisions',
+        layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 3.5, 16, 6.0],
+          'circle-color': [
+            'match',
+            ['get', 'outcome_bucket'],
+            'approved',
+            '#10b981',
+            'refused',
+            '#ef4444',
+            '#f59e0b',
+          ],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.1,
+          'circle-opacity': 0.9,
+        },
+      });
+
+      map.addLayer({
         id: 'pipelines-2d',
         type: 'line',
         source: 'pipelines-src',
@@ -807,6 +925,24 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'selected-parcel-fill',
+        type: 'fill',
+        source: 'selected-parcel-src',
+        paint: {
+          'fill-color': '#2563eb',
+          'fill-opacity': 0.14,
+        },
+      });
+      map.addLayer({
+        id: 'selected-parcel-line',
+        type: 'line',
+        source: 'selected-parcel-src',
+        paint: {
+          'line-color': '#1d4ed8',
+          'line-width': 2.5,
+        },
+      });
+      map.addLayer({
         id: 'selected-site-pt',
         type: 'circle',
         source: 'selected-site-src',
@@ -851,6 +987,7 @@ export function WorldMap2D({
         'live-ttc-pt',
         'planning-apps-vt-pt',
         'planning-apps-2d',
+        'coa-decisions-pt',
         'permits-vt-pt',
         'energy-fac-vt-pt',
         'energy-fac-2d',
@@ -938,7 +1075,7 @@ export function WorldMap2D({
             });
             inspectCoord?.(pLon, pLat, null);
           }
-        } else if (top.layer.id === 'permits-vt-pt') {
+        } else if (top.layer.id === 'permits-vt-pt' || top.layer.id === 'coa-decisions-pt') {
           const pLon = Number(top.properties?.lon ?? lng);
           const pLat = Number(top.properties?.lat ?? lat);
           inspectCoord?.(pLon, pLat, null);
@@ -1037,6 +1174,10 @@ export function WorldMap2D({
           badge = String(p.status || 'Development Filing');
           title = String(p.address || p.application_num || 'Development Application');
           detail = `${describeAppType(p.application_type ? String(p.application_type) : null)} · Click to inspect`;
+        } else if (top.layer.id === 'coa-decisions-pt') {
+          badge = `CoA Variance · ${String(p.decision || 'Recorded')}`;
+          title = String(p.address || p.reference_num || 'Committee of Adjustment');
+          detail = `${String(p.reference_num || '')} · ${String(p.hearing_date || 'Recent')} · Click to inspect parcel`;
         } else if (top.layer.id === 'permits-vt-pt' || top.layer.id === 'permits-2d') {
           badge = p.ground_disturbance_flag ? 'Excavation / New Build Permit' : 'Building Permit';
           title = String(p.address || p.permit_num || 'Building Permit');
@@ -1191,10 +1332,20 @@ export function WorldMap2D({
 
     map.setLayoutProperty('zoning-vt-fill', 'visibility', showZoning ? 'visible' : 'none');
     map.setLayoutProperty('zoning-vt-line', 'visibility', showZoning ? 'visible' : 'none');
+    map.setLayoutProperty('property-parcels-line', 'visibility', showParcels ? 'visible' : 'none');
+    map.setLayoutProperty('planning-overlays-fill', 'visibility', showPlanningOverlays ? 'visible' : 'none');
+    map.setLayoutProperty('planning-overlays-line', 'visibility', showPlanningOverlays ? 'visible' : 'none');
+    map.setLayoutProperty('coa-decisions-pt', 'visibility', showCoaDecisions ? 'visible' : 'none');
     map.setLayoutProperty('buildings-vt-fill', 'visibility', showBuildings && !showSubsurface ? 'visible' : 'none');
     map.setLayoutProperty('planning-apps-vt-pt', 'visibility', showPlanningApps ? 'visible' : 'none');
     map.setLayoutProperty('permits-vt-pt', 'visibility', showCitywidePermits ? 'visible' : 'none');
     map.setLayoutProperty('energy-fac-vt-pt', 'visibility', showEnergyFacilities ? 'visible' : 'none');
+
+    (map.getSource('selected-parcel-src') as GeoJSONSource | undefined)?.setData(
+      selectedParcelGeometry
+        ? { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: selectedParcelGeometry, properties: {} }] }
+        : EMPTY_FC
+    );
 
     if (buildings && showBuildings && showSubsurface) {
       (map.getSource('buildings-src') as GeoJSONSource | undefined)?.setData(buildings);
@@ -1478,6 +1629,10 @@ export function WorldMap2D({
     selectedSitePoint,
     disabledEdgeIds,
     showBuildings,
+    showParcels,
+    showPlanningOverlays,
+    showCoaDecisions,
+    selectedParcelGeometry,
     showPermits,
     showRoadRestrictions,
     zoning,

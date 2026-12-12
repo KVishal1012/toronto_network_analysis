@@ -35,6 +35,7 @@ from world_engine.core.traffic_cameras import (
 )
 from world_engine.db import get_connection
 from world_engine.ingest.load_planning_overlays import sync_planning_overlays_from_ckan
+from world_engine.ingest.load_property_boundaries import sync_property_boundaries_from_ckan
 
 CKAN_PACKAGES: dict[str, str] = {
     "development_applications": "https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=development-applications",
@@ -437,6 +438,13 @@ def apply_live_open_data_sync(
         except Exception as exc:  # noqa: BLE001
             errors["overlays"] = str(exc)
 
+    if "parcels" in selected:
+        try:
+            results["parcels"] = sync_property_boundaries_from_ckan(dsn=dsn)
+            updated.append("parcels")
+        except Exception as exc:  # noqa: BLE001
+            errors["parcels"] = str(exc)
+
     if "metadata" in selected:
         results["metadata"] = run_freshness_audit(check_ckan=True)["upstream_ckan"]
         updated.append("metadata")
@@ -512,15 +520,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--datasets",
         default="roads,cameras",
-        help="Comma-separated datasets for --apply (roads,cameras,applications,permits,overlays,metadata).",
+        help="Comma-separated datasets for --apply (roads,cameras,applications,permits,overlays,parcels,metadata).",
     )
     parser.add_argument("--full-upsert", action="store_true", help="Perform incremental row-level upserts for applications/permits.")
+    parser.add_argument("--include-parcels", action="store_true", help="Include 498k Property Boundaries shapefile sync during --apply.")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output.")
     args = parser.parse_args(argv)
 
     if args.apply:
+        ds_list = [s.strip() for s in str(args.datasets).split(",") if s.strip()]
+        if args.include_parcels and "parcels" not in ds_list:
+            ds_list.append("parcels")
         report = apply_live_open_data_sync(
-            [s.strip() for s in str(args.datasets).split(",") if s.strip()],
+            ds_list,
             full_upsert=bool(args.full_upsert),
         )
         if args.json:

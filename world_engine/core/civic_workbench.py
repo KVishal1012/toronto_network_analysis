@@ -321,6 +321,20 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
             zone_cnt = int(cur.fetchone()["cnt"])
             cur.execute("SELECT COUNT(*)::int AS cnt, MAX(updated_at)::text AS latest FROM traffic_cameras")
             cam_stats = cur.fetchone()
+            cur.execute("SELECT to_regclass('public.property_parcels') AS p_tbl, to_regclass('public.planning_overlays') AS ov_tbl, to_regclass('public.coa_decisions') AS coa_tbl")
+            spr_tbls = cur.fetchone() or {}
+            parcel_cnt = 0
+            overlay_cnt = 0
+            coa_cnt = 0
+            if spr_tbls.get("p_tbl"):
+                cur.execute("SELECT COUNT(*)::int AS cnt FROM property_parcels")
+                parcel_cnt = int(cur.fetchone()["cnt"])
+            if spr_tbls.get("ov_tbl"):
+                cur.execute("SELECT COUNT(*)::int AS cnt FROM planning_overlays")
+                overlay_cnt = int(cur.fetchone()["cnt"])
+            if spr_tbls.get("coa_tbl"):
+                cur.execute("SELECT COUNT(*)::int AS cnt FROM coa_decisions")
+                coa_cnt = int(cur.fetchone()["cnt"])
             cur.execute(
                 """
                 SELECT run_id, started_at::text AS started_at, finished_at::text AS finished_at, mode, datasets_updated
@@ -358,8 +372,8 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
             "provider": "City of Toronto Open Data",
             "provenance_tier": "official_open_data",
             "record_count": int(app_stats["cnt"]),
-            "as_of": app_stats["latest"] or _retrieved_for("toronto_planning_applications", "toronto_aic"),
-            "notes": "Latest submitted application date across all 25 wards.",
+            "as_of": _retrieved_for("toronto-aic-applications", "toronto-dev-applications-2026", "toronto_planning_applications", "toronto_aic") or app_stats["latest"],
+            "notes": f"Latest application submitted {app_stats['latest'] or 'verified'} across all 25 wards.",
         },
         {
             "key": "citywide_building_permits",
@@ -367,8 +381,8 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
             "provider": "City of Toronto Open Data",
             "provenance_tier": "official_open_data",
             "record_count": int(perm_stats["cnt"]),
-            "as_of": perm_stats["latest"] or _retrieved_for("toronto_active_building_permits", "sprint_d_permits"),
-            "notes": "Latest issued permit date; joined to City of Toronto Address Points.",
+            "as_of": _retrieved_for("toronto-building-permits-active", "toronto_active_building_permits", "sprint_d_permits") or perm_stats["latest"],
+            "notes": f"Latest issued permit {perm_stats['latest'] or 'verified'}; joined to City of Toronto Address Points.",
         },
         {
             "key": "toronto_neighbourhoods",
@@ -376,8 +390,35 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
             "provider": "City of Toronto Social Development",
             "provenance_tier": "official_open_data",
             "record_count": nbhd_cnt,
-            "as_of": _retrieved_for("toronto_neighbourhoods", "sprint_d_neighbourhoods") or "2026-12-03",
+            "as_of": _retrieved_for("toronto-neighbourhoods", "toronto_neighbourhoods", "sprint_d_neighbourhoods") or "2026-12-03",
             "notes": "158 boundary polygons with pre-aggregated PostGIS activity metrics.",
+        },
+        {
+            "key": "property_parcels",
+            "title": "Property Boundaries (Cadastral Parcels)",
+            "provider": "City of Toronto Open Data",
+            "provenance_tier": "official_open_data",
+            "record_count": parcel_cnt,
+            "as_of": _retrieved_for("toronto-property-boundaries") or "Official Cadastral",
+            "notes": "Citywide parcel polygons with PostGIS metric lot area, perimeter, frontage & depth.",
+        },
+        {
+            "key": "planning_overlays",
+            "title": "Regulatory Overlays (Heritage, HCD, MTSA, SP, SASP, Ravine, ESA)",
+            "provider": "City of Toronto City Planning",
+            "provenance_tier": "official_open_data",
+            "record_count": overlay_cnt,
+            "as_of": _retrieved_for("toronto-heritage-register", "toronto-mtsa-overlays", "toronto-secondary-plans", "toronto-ravine-protection") or "Official Overlays",
+            "notes": "9 spatial overlay categories including Heritage Register, HCD, MTSA, Secondary Plans, SASP, Ravine RNFP, ESA & Lot Coverage.",
+        },
+        {
+            "key": "coa_decisions",
+            "title": "Committee of Adjustment Minor Variance Decisions",
+            "provider": "City of Toronto City Planning",
+            "provenance_tier": "official_open_data",
+            "record_count": coa_cnt,
+            "as_of": _retrieved_for("toronto-coa-applications") or "Official CoA Decisions",
+            "notes": "Active and closed Committee of Adjustment decisions since 2017 for 500 m precedent rate calculation.",
         },
         {
             "key": "road_restrictions",
@@ -403,7 +444,7 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
             "provider": "City of Toronto City Planning",
             "provenance_tier": "official_open_data",
             "record_count": zone_cnt,
-            "as_of": _retrieved_for("toronto_zoning", "toronto_zoning_569_2013") or "Official By-law 569-2013",
+            "as_of": _retrieved_for("toronto-zoning-bylaw-569-2013", "toronto_zoning", "toronto_zoning_569_2013") or "Official By-law 569-2013",
             "notes": "Parcel zoning codes, FSI, density, and height overlay limits.",
         },
         {
@@ -412,7 +453,7 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
             "provider": "City of Toronto Open Data",
             "provenance_tier": "official_open_data",
             "record_count": bldg_count,
-            "as_of": "2023 LiDAR / Massing",
+            "as_of": _retrieved_for("toronto-3d-massing-2025") or "2023 LiDAR / Massing",
             "notes": "Citywide 3D building footprints and CGVD2013 ground elevation.",
         },
         {
@@ -421,7 +462,7 @@ def get_dataset_freshness(dsn: str | None = None) -> dict[str, Any]:
             "provider": "City of Toronto & Ontario Ministry of Energy",
             "provenance_tier": "official_open_data",
             "record_count": energy_cnt,
-            "as_of": _retrieved_for("toronto_energy_facilities", "ontario_ewrb_2024") or "2024 EWRB Reporting Year",
+            "as_of": _retrieved_for("toronto-municipal-energy-2024", "ontario-ewrb-2024", "toronto_energy_facilities", "ontario_ewrb_2024") or "2024 EWRB Reporting Year",
             "notes": "Reported energy, gas, water, and GHG benchmarks.",
         },
     ]
@@ -1054,13 +1095,66 @@ def get_citywide_site_dossier(
                 )
                 ec_row = cur.fetchone()
 
-            # 6b. Regulatory Overlays (Heritage Register & MTSA) + Committee of Adjustment Precedents
+            # 6b. Cadastral Property Parcel Lookup + Regulatory Overlays (9 types) + CoA Precedents
+            parcel_info: dict[str, Any] | None = None
             heritage_records: list[dict[str, Any]] = []
+            hcd_records: list[dict[str, Any]] = []
             mtsa_records: list[dict[str, Any]] = []
+            secondary_plan_records: list[dict[str, Any]] = []
+            sasp_records: list[dict[str, Any]] = []
+            ravine_records: list[dict[str, Any]] = []
+            esa_records: list[dict[str, Any]] = []
+            overlay_coverage_pct: float | None = None
+            overlay_policy_area: str | None = None
             nearby_coa: list[dict[str, Any]] = []
+            coa_precedent_stats: dict[str, Any] | None = None
 
-            cur.execute("SELECT to_regclass('public.planning_overlays') AS ov_tbl, to_regclass('public.coa_decisions') AS coa_tbl")
+            cur.execute(
+                """
+                SELECT to_regclass('public.property_parcels') AS parcel_tbl,
+                       to_regclass('public.planning_overlays') AS ov_tbl,
+                       to_regclass('public.coa_decisions') AS coa_tbl
+                """
+            )
             reg_tbls = cur.fetchone()
+            if reg_tbls and reg_tbls["parcel_tbl"]:
+                try:
+                    cur.execute(
+                        """
+                        SELECT parcel_id, feature_type, stated_area_raw,
+                               area_m2::float AS area_m2,
+                               perimeter_m::float AS perimeter_m,
+                               est_frontage_m::float AS est_frontage_m,
+                               est_depth_m::float AS est_depth_m,
+                               ST_AsGeoJSON(ST_Transform(geom_2952, 4326), 6) AS geometry_json
+                        FROM property_parcels
+                        WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 15.0)
+                        ORDER BY
+                            (ST_Contains(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952))
+                             AND COALESCE(feature_type, '') NOT IN ('ROAD', 'RESERVE')
+                             AND area_m2 >= 80) DESC,
+                            ST_Contains(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)) DESC,
+                            (COALESCE(feature_type, '') NOT IN ('ROAD', 'RESERVE') AND area_m2 >= 120) DESC,
+                            ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)) ASC
+                        LIMIT 1
+                        """,
+                        (x_m, y_m, x_m, y_m, x_m, y_m, x_m, y_m),
+                    )
+                    pr = cur.fetchone()
+                    if pr and pr["area_m2"] is not None:
+                        parcel_info = {
+                            "parcel_id": str(pr["parcel_id"]),
+                            "feature_type": pr["feature_type"],
+                            "lot_area_m2": float(pr["area_m2"]),
+                            "perimeter_m": float(pr["perimeter_m"]) if pr["perimeter_m"] is not None else None,
+                            "est_frontage_m": float(pr["est_frontage_m"]) if pr["est_frontage_m"] is not None else None,
+                            "est_depth_m": float(pr["est_depth_m"]) if pr["est_depth_m"] is not None else None,
+                            "stated_area_raw": pr["stated_area_raw"],
+                            "geometry_4326": json.loads(pr["geometry_json"]) if pr.get("geometry_json") else None,
+                        }
+                except Exception:  # noqa: BLE001
+                    parcel_info = None
+
             if reg_tbls and reg_tbls["ov_tbl"]:
                 cur.execute(
                     """
@@ -1068,13 +1162,14 @@ def get_citywide_site_dossier(
                            ROUND(ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952))::numeric, 0)::float AS distance_m
                     FROM planning_overlays
                     WHERE (overlay_type = 'heritage' AND ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 30.0))
-                       OR (overlay_type = 'mtsa' AND ST_Intersects(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)))
+                       OR (overlay_type <> 'heritage' AND ST_Intersects(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)))
                     ORDER BY overlay_type ASC, distance_m ASC
-                    LIMIT 10
+                    LIMIT 25
                     """,
                     (x_m, y_m, x_m, y_m, x_m, y_m),
                 )
                 for r in cur.fetchall():
+                    otype = str(r["overlay_type"])
                     item = {
                         "overlay_id": str(r["overlay_id"]),
                         "name": str(r["name"]),
@@ -1082,21 +1177,65 @@ def get_citywide_site_dossier(
                         "reference_code": r["reference_code"],
                         "distance_m": float(r["distance_m"]),
                     }
-                    if r["overlay_type"] == "heritage":
+                    if otype == "heritage":
                         heritage_records.append(item)
-                    elif r["overlay_type"] == "mtsa":
+                    elif otype == "hcd":
+                        hcd_records.append(item)
+                    elif otype == "mtsa":
                         mtsa_records.append(item)
+                    elif otype == "secondary_plan":
+                        secondary_plan_records.append(item)
+                    elif otype == "sasp":
+                        sasp_records.append(item)
+                    elif otype == "ravine":
+                        ravine_records.append(item)
+                    elif otype == "esa":
+                        esa_records.append(item)
+                    elif otype == "lot_coverage" and overlay_coverage_pct is None and r["reference_code"]:
+                        try:
+                            overlay_coverage_pct = float(r["reference_code"])
+                        except ValueError:
+                            pass
+                    elif otype == "policy_area" and overlay_policy_area is None and r["reference_code"]:
+                        overlay_policy_area = str(r["reference_code"]).strip()
 
             if reg_tbls and reg_tbls["coa_tbl"]:
+                cur.execute(
+                    """
+                    SELECT
+                        COUNT(*)::int AS total_500m,
+                        COUNT(*) FILTER (WHERE decision ILIKE '%%approv%%' OR decision ILIKE '%%accept%%')::int AS approved_500m,
+                        COUNT(*) FILTER (WHERE decision ILIKE '%%refus%%')::int AS refused_500m,
+                        COUNT(*) FILTER (WHERE hearing_date >= CURRENT_DATE - INTERVAL '24 months')::int AS recent_24m_count
+                    FROM coa_decisions
+                    WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 500.0)
+                    """,
+                    (x_m, y_m),
+                )
+                cstat = cur.fetchone()
+                if cstat:
+                    total_500m = int(cstat["total_500m"])
+                    approved_500m = int(cstat["approved_500m"])
+                    refused_500m = int(cstat["refused_500m"])
+                    decided = approved_500m + refused_500m
+                    coa_precedent_stats = {
+                        "radius_m": 500,
+                        "total_500m": total_500m,
+                        "approved_500m": approved_500m,
+                        "refused_500m": refused_500m,
+                        "other_500m": max(0, total_500m - decided),
+                        "approval_rate_pct": round((100.0 * approved_500m) / decided, 1) if decided > 0 else None,
+                        "recent_24m_count": int(cstat["recent_24m_count"]),
+                    }
                 cur.execute(
                     """
                     SELECT coa_id, reference_num, address, hearing_date, decision, application_type, description,
                            lon::float, lat::float,
                            ROUND(ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952))::numeric, 0)::float AS distance_m
                     FROM coa_decisions
-                    WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 250.0)
-                    ORDER BY ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)) ASC,
-                             hearing_date DESC NULLS LAST
+                    WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 500.0)
+                    ORDER BY hearing_date DESC NULLS LAST,
+                             ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)) ASC
                     LIMIT 8
                     """,
                     (x_m, y_m, x_m, y_m, x_m, y_m),
@@ -1166,6 +1305,41 @@ def get_citywide_site_dossier(
         if lidar.elevation_cgvd2013_m is not None
         else "- **2023 Bare-Earth LiDAR Ground:** Outside TIN",
     ]
+    if parcel_info:
+        dims = (
+            f" · Est. `{parcel_info['est_frontage_m']}m × {parcel_info['est_depth_m']}m`"
+            if parcel_info.get("est_frontage_m") and parcel_info.get("est_depth_m")
+            else ""
+        )
+        md_lines.append(
+            f"- **Cadastral Property Parcel (`{parcel_info['parcel_id']}`):** Lot Area `{parcel_info['lot_area_m2']:,.1f} m²`{dims}"
+        )
+    active_ov_notes: list[str] = []
+    if heritage_records:
+        active_ov_notes.append(f"Heritage Register ({len(heritage_records)})")
+    if hcd_records:
+        active_ov_notes.append(f"HCD ({', '.join(h['name'] for h in hcd_records)})")
+    if mtsa_records:
+        active_ov_notes.append(f"MTSA ({', '.join(m['name'] for m in mtsa_records)})")
+    if secondary_plan_records:
+        active_ov_notes.append(f"Secondary Plan ({', '.join(s['name'] for s in secondary_plan_records)})")
+    if sasp_records:
+        active_ov_notes.append(f"SASP ({', '.join(s['reference_code'] or s['name'] for s in sasp_records[:3])})")
+    if ravine_records:
+        active_ov_notes.append("Ravine RNFP (Ch. 658)")
+    if esa_records:
+        active_ov_notes.append(f"ESA ({', '.join(e['name'] for e in esa_records)})")
+    if active_ov_notes:
+        md_lines.append(f"- **Regulatory Overlays:** {' · '.join(active_ov_notes)}")
+    if coa_precedent_stats and coa_precedent_stats["total_500m"] > 0:
+        rate = (
+            f"{coa_precedent_stats['approval_rate_pct']}% approved"
+            if coa_precedent_stats["approval_rate_pct"] is not None
+            else "recorded"
+        )
+        md_lines.append(
+            f"- **Committee of Adjustment (500 m):** `{coa_precedent_stats['total_500m']}` precedents ({rate}; `{coa_precedent_stats['approved_500m']}` approved, `{coa_precedent_stats['refused_500m']}` refused)"
+        )
     if bldg:
         md_lines.append(
             f"- **Existing Building Massing:** Height `{bldg['max_height_m']} m` (~{bldg['estimated_storeys']} floors) · Footprint `{bldg['footprint_area_m2']} m²` (`{bldg['building_source']}`)"
@@ -1208,7 +1382,7 @@ def get_citywide_site_dossier(
     holding_id_raw = z_attrs.get("HOLDING_ID")
     holding_id = str(holding_id_raw).strip() if holding_id_raw not in (None, "", -1) else None
     cov_raw = z_attrs.get("COVERAGE")
-    coverage_pct = float(cov_raw) if cov_raw is not None and float(cov_raw) > 0 else None
+    coverage_pct = float(cov_raw) if cov_raw is not None and float(cov_raw) > 0 else overlay_coverage_pct
     prcnt_res_raw = z_attrs.get("PRCNT_RES")
     prcnt_res = float(prcnt_res_raw) if prcnt_res_raw is not None and float(prcnt_res_raw) > 0 else None
     prcnt_comm_raw = z_attrs.get("PRCNT_COMM")
@@ -1226,6 +1400,7 @@ def get_citywide_site_dossier(
         "ward_name": ward_name,
         "neighbourhood_name": neighbourhood_name,
         "neighbourhood_code": neighbourhood_code,
+        "parcel": parcel_info,
         "zoning": {
             "zn_zone": z_row["zn_zone"] if z_row else None,
             "zn_holding": z_row["zn_holding"] if z_row else None,
@@ -1243,6 +1418,7 @@ def get_citywide_site_dossier(
             "bylaw_exception_ref": bylaw_exc_ref,
             "holding_id": holding_id,
             "coverage_pct": coverage_pct,
+            "policy_area": overlay_policy_area,
             "prcnt_res": prcnt_res,
             "prcnt_comm": prcnt_comm,
             "bylaw_url": bylaw_url,
@@ -1250,10 +1426,25 @@ def get_citywide_site_dossier(
         "regulatory_overlays": {
             "is_heritage": len(heritage_records) > 0,
             "heritage_records": heritage_records,
+            "in_hcd": len(hcd_records) > 0,
+            "hcd_names": [h["name"] for h in hcd_records],
+            "hcd_records": hcd_records,
             "in_mtsa": len(mtsa_records) > 0,
             "mtsa_names": [m["name"] for m in mtsa_records],
             "mtsa_records": mtsa_records,
+            "in_secondary_plan": len(secondary_plan_records) > 0,
+            "secondary_plan_names": [s["name"] for s in secondary_plan_records],
+            "secondary_plan_records": secondary_plan_records,
+            "in_sasp": len(sasp_records) > 0,
+            "sasp_codes": [s["reference_code"] or s["name"] for s in sasp_records],
+            "sasp_records": sasp_records,
+            "in_ravine": len(ravine_records) > 0,
+            "ravine_records": ravine_records,
+            "in_esa": len(esa_records) > 0,
+            "esa_names": [e["name"] for e in esa_records],
+            "esa_records": esa_records,
         },
+        "coa_precedent_stats": coa_precedent_stats,
         "nearby_coa_decisions": nearby_coa,
         "building": bldg,
         "lidar_elevation": lidar.model_dump(),

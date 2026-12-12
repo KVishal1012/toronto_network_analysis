@@ -236,10 +236,12 @@ export function printSiteDossierReport(dossier: SiteDossier, branding?: ReportBr
     <section class="kpi-row">
       <div class="kpi-card">
         <div class="k">Zoning By-law 569-2013</div>
-        <div class="v">${escapeHtml(dossier.zoning.zn_zone || '—')}</div>
+        <div class="v">${escapeHtml(dossier.zoning.zn_zone || 'Outside 569-2013')}</div>
         <div class="s">${
           dossier.zoning.height_cap_m !== null ? `Height Cap ${dossier.zoning.height_cap_m} m` : 'No height overlay'
-        }${dossier.zoning.fsi_total !== null ? ` · FSI ${dossier.zoning.fsi_total}` : ''}</div>
+        }${dossier.zoning.fsi_total !== null ? ` · FSI ${dossier.zoning.fsi_total}` : ''}${
+          dossier.parcel ? ` · Parcel ${dossier.parcel.lot_area_m2.toLocaleString()} m²` : ''
+        }</div>
       </div>
       <div class="kpi-card">
         <div class="k">Existing Massing</div>
@@ -517,9 +519,17 @@ export function printPreAppScreeningMemo(
         }</div>
       </div>
       <div class="kpi-card">
-        <div class="k">Site Context</div>
-        <div class="v">${dossier.nearby_applications.length} Nearby Filings</div>
-        <div class="s">${dossier.nearby_permits?.length ?? 0} active permits within 150 m</div>
+        <div class="k">Site Context &amp; CoA (500 m)</div>
+        <div class="v">${
+          dossier.coa_precedent_stats && dossier.coa_precedent_stats.approval_rate_pct !== null
+            ? `${dossier.coa_precedent_stats.approval_rate_pct}% CoA Approval`
+            : `${dossier.nearby_applications.length} Nearby Filings`
+        }</div>
+        <div class="s">${
+          dossier.coa_precedent_stats && dossier.coa_precedent_stats.total_500m > 0
+            ? `${dossier.coa_precedent_stats.approved_500m} approved / ${dossier.coa_precedent_stats.refused_500m} refused · `
+            : ''
+        }${dossier.nearby_applications.length} AIC · ${dossier.nearby_permits?.length ?? 0} permits</div>
       </div>
     </section>
 

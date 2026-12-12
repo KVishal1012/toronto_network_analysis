@@ -31,8 +31,11 @@ ALLOWED_TILE_LAYERS: dict[str, int] = {
     "neighbourhoods": 9,
     "planning_applications": 10,
     "zoning_areas": 11,
+    "planning_overlays": 11,
     "permits": 12,
+    "coa_decisions": 12,
     "buildings": 13,
+    "property_parcels": 15,
 }
 
 
@@ -221,6 +224,93 @@ def render_vector_tile(
                             ) AS geom
                         FROM zoning_areas
                         WHERE geom_2952 && ST_Transform(ST_TileEnvelope(%s, %s, %s), 2952)
+                    ) AS q
+                    WHERE q.geom IS NOT NULL
+                    """,
+                    (z, x, y, z, x, y),
+                )
+            elif layer == "property_parcels":
+                cur.execute(
+                    """
+                    SELECT ST_AsMVT(q, 'property_parcels', 4096, 'geom') AS mvt
+                    FROM (
+                        SELECT
+                            parcel_id,
+                            feature_type,
+                            area_m2::float AS area_m2,
+                            est_frontage_m::float AS est_frontage_m,
+                            est_depth_m::float AS est_depth_m,
+                            ST_AsMVTGeom(
+                                ST_Transform(geom_2952, 3857),
+                                ST_TileEnvelope(%s, %s, %s),
+                                4096,
+                                128,
+                                true
+                            ) AS geom
+                        FROM property_parcels
+                        WHERE geom_2952 && ST_Transform(ST_TileEnvelope(%s, %s, %s), 2952)
+                        LIMIT 3000
+                    ) AS q
+                    WHERE q.geom IS NOT NULL
+                    """,
+                    (z, x, y, z, x, y),
+                )
+            elif layer == "planning_overlays":
+                cur.execute(
+                    """
+                    SELECT ST_AsMVT(q, 'planning_overlays', 4096, 'geom') AS mvt
+                    FROM (
+                        SELECT
+                            overlay_id,
+                            overlay_type,
+                            name,
+                            designation,
+                            reference_code,
+                            ST_AsMVTGeom(
+                                ST_Transform(geom_2952, 3857),
+                                ST_TileEnvelope(%s, %s, %s),
+                                4096,
+                                128,
+                                true
+                            ) AS geom
+                        FROM planning_overlays
+                        WHERE overlay_type IN ('mtsa', 'hcd', 'secondary_plan', 'sasp', 'ravine', 'esa')
+                          AND geom_2952 && ST_Transform(ST_TileEnvelope(%s, %s, %s), 2952)
+                    ) AS q
+                    WHERE q.geom IS NOT NULL
+                    """,
+                    (z, x, y, z, x, y),
+                )
+            elif layer == "coa_decisions":
+                cur.execute(
+                    """
+                    SELECT ST_AsMVT(q, 'coa_decisions', 4096, 'geom') AS mvt
+                    FROM (
+                        SELECT
+                            coa_id,
+                            reference_num,
+                            address,
+                            decision,
+                            application_type,
+                            hearing_date::text AS hearing_date,
+                            lon::float AS lon,
+                            lat::float AS lat,
+                            CASE
+                                WHEN decision ILIKE '%%approv%%' OR decision ILIKE '%%accept%%' THEN 'approved'
+                                WHEN decision ILIKE '%%refus%%' THEN 'refused'
+                                ELSE 'other'
+                            END AS outcome_bucket,
+                            ST_AsMVTGeom(
+                                ST_Transform(geom_2952, 3857),
+                                ST_TileEnvelope(%s, %s, %s),
+                                4096,
+                                128,
+                                true
+                            ) AS geom
+                        FROM coa_decisions
+                        WHERE geom_2952 && ST_Transform(ST_TileEnvelope(%s, %s, %s), 2952)
+                        ORDER BY hearing_date DESC NULLS LAST
+                        LIMIT 2500
                     ) AS q
                     WHERE q.geom IS NOT NULL
                     """,

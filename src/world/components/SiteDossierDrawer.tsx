@@ -73,11 +73,13 @@ export function SiteDossierDrawer({
     const defaultHeight =
       siteDossier.zoning.height_cap_m ??
       (siteDossier.building?.max_height_m ? Math.round(siteDossier.building.max_height_m + 12) : 36);
-    const defaultLot = siteDossier.building?.footprint_area_m2
-      ? Math.max(400, Math.round(siteDossier.building.footprint_area_m2 * 1.45))
-      : 1200;
+    const defaultLot =
+      siteDossier.parcel?.lot_area_m2 ??
+      (siteDossier.building?.footprint_area_m2
+        ? Math.max(400, Math.round(siteDossier.building.footprint_area_m2 * 1.45))
+        : 1200);
     setProposedHeightM(defaultHeight);
-    setProposedLotAreaM2(defaultLot);
+    setProposedLotAreaM2(Math.round(defaultLot));
     setCamError(false);
     setCamCacheBust(Date.now());
   }, [siteDossier]);
@@ -91,11 +93,22 @@ export function SiteDossierDrawer({
       fsiCap: siteDossier.zoning.fsi_total,
       proposedHeightM,
       proposedLotAreaM2,
+      lotAreaSource: siteDossier.parcel ? 'parcel' : 'custom',
+      coverageCapPct: siteDossier.zoning.coverage_pct ?? null,
+      policyArea: siteDossier.zoning.policy_area ?? null,
       shadedOpenSpaceM2: shadowHousing?.shaded_open_space_m2_sweep,
       znString: siteDossier.zoning.zn_string,
       exceptionNumber: siteDossier.zoning.exception_number,
       isHeritage: siteDossier.regulatory_overlays?.is_heritage,
+      inHcd: siteDossier.regulatory_overlays?.in_hcd,
+      hcdNames: siteDossier.regulatory_overlays?.hcd_names,
       inMtsa: siteDossier.regulatory_overlays?.in_mtsa,
+      inSecondaryPlan: siteDossier.regulatory_overlays?.in_secondary_plan,
+      secondaryPlanNames: siteDossier.regulatory_overlays?.secondary_plan_names,
+      inSasp: siteDossier.regulatory_overlays?.in_sasp,
+      saspCodes: siteDossier.regulatory_overlays?.sasp_codes,
+      inRavine: siteDossier.regulatory_overlays?.in_ravine,
+      inEsa: siteDossier.regulatory_overlays?.in_esa,
     });
   }, [siteDossier, proposedHeightM, proposedLotAreaM2, shadowHousing]);
 
@@ -391,7 +404,7 @@ export function SiteDossierDrawer({
                 <strong className="kpi-value">
                   {siteDossier.zoning.zn_zone
                     ? `${siteDossier.zoning.zn_zone} · ${describeZoningCode(siteDossier.zoning.zn_zone).label}`
-                    : 'Outside Zoning Layer'}
+                    : 'Outside 569-2013'}
                 </strong>
                 <span className="kpi-sub">
                   {siteDossier.zoning.height_cap_m !== null
@@ -412,6 +425,41 @@ export function SiteDossierDrawer({
                 <span className="kpi-sub">Above sea level (2023 LiDAR)</span>
               </div>
             </div>
+            {(siteDossier.parcel || siteDossier.zoning.coverage_pct || siteDossier.zoning.policy_area) && (
+              <div className="site-verdict-box" data-testid="site-parcel-card" style={{ marginBottom: 10 }}>
+                <div className="wb-header-row">
+                  <strong>
+                    Cadastral Parcel{' '}
+                    {siteDossier.parcel ? `(${siteDossier.parcel.parcel_id})` : '(Zoning Overlay)'}
+                  </strong>
+                  {siteDossier.parcel &&
+                    Math.round(proposedLotAreaM2) !== Math.round(siteDossier.parcel.lot_area_m2) && (
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => setProposedLotAreaM2(Math.round(siteDossier.parcel!.lot_area_m2))}
+                      >
+                        Reset to Parcel Area
+                      </button>
+                    )}
+                </div>
+                <div className="record-meta" style={{ marginTop: 4 }}>
+                  {siteDossier.parcel && (
+                    <span>
+                      <strong>{siteDossier.parcel.lot_area_m2.toLocaleString()} m²</strong> (
+                      {Math.round(siteDossier.parcel.lot_area_m2 * 10.7639).toLocaleString()} sq ft)
+                      {siteDossier.parcel.est_frontage_m && siteDossier.parcel.est_depth_m
+                        ? ` · Est. ${siteDossier.parcel.est_frontage_m}m × ${siteDossier.parcel.est_depth_m}m`
+                        : ''}
+                    </span>
+                  )}
+                  {siteDossier.zoning.coverage_pct !== null && siteDossier.zoning.coverage_pct !== undefined && (
+                    <span> · Coverage Cap {siteDossier.zoning.coverage_pct}%</span>
+                  )}
+                  {siteDossier.zoning.policy_area && <span> · Policy Area {siteDossier.zoning.policy_area}</span>}
+                </div>
+              </div>
+            )}
             {siteDossier.building && (
               <dl className="inspector-dl">
                 {siteDossier.zoning.zn_string && (
@@ -451,25 +499,69 @@ export function SiteDossierDrawer({
           </section>
 
           <section className="dossier-section" data-testid="regulatory-overlays-section">
-            <h3>Heritage, MTSA &amp; Committee of Adjustment (250 m)</h3>
-            <div className="inline-actions" style={{ marginBottom: 8 }}>
+            <h3>Official Plan Overlays &amp; CoA Precedents (500 m)</h3>
+            <div className="inline-actions" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
               <span
                 className={
                   siteDossier.regulatory_overlays?.is_heritage ? 'pill pill-amber' : 'pill pill-slate'
                 }
               >
                 {siteDossier.regulatory_overlays?.is_heritage
-                  ? `Heritage Listed/Designated (${siteDossier.regulatory_overlays.heritage_records.length})`
-                  : 'No Heritage Listing ≤30m'}
+                  ? `Heritage Register (${siteDossier.regulatory_overlays.heritage_records.length})`
+                  : 'No Heritage ≤30m'}
               </span>
+              {siteDossier.regulatory_overlays?.in_hcd && (
+                <span className="pill pill-amber">
+                  HCD: {siteDossier.regulatory_overlays.hcd_names?.join(', ') || 'Designated'}
+                </span>
+              )}
               <span
                 className={siteDossier.regulatory_overlays?.in_mtsa ? 'pill pill-emerald' : 'pill pill-slate'}
               >
                 {siteDossier.regulatory_overlays?.in_mtsa
                   ? `MTSA: ${siteDossier.regulatory_overlays.mtsa_names.join(', ')}`
-                  : 'Outside MTSA Boundary'}
+                  : 'Outside MTSA'}
               </span>
+              {siteDossier.regulatory_overlays?.in_secondary_plan && (
+                <span className="pill pill-emerald">
+                  Secondary Plan: {siteDossier.regulatory_overlays.secondary_plan_names?.join(', ')}
+                </span>
+              )}
+              {siteDossier.regulatory_overlays?.in_sasp && (
+                <span className="pill pill-amber">
+                  {siteDossier.regulatory_overlays.sasp_codes?.slice(0, 2).join(', ') || 'SASP Applies'}
+                </span>
+              )}
+              {siteDossier.regulatory_overlays?.in_ravine && (
+                <span className="pill pill-red">Ravine RNFP (Ch. 658)</span>
+              )}
+              {siteDossier.regulatory_overlays?.in_esa && (
+                <span className="pill pill-red">
+                  ESA: {siteDossier.regulatory_overlays.esa_names?.join(', ') || 'Natural Area'}
+                </span>
+              )}
             </div>
+            {siteDossier.coa_precedent_stats && (
+              <div className="site-verdict-box" data-testid="coa-precedents-card" style={{ marginBottom: 8 }}>
+                <strong>Committee of Adjustment Precedent Rate (500 m)</strong>
+                <div className="record-meta" style={{ marginTop: 3 }}>
+                  {siteDossier.coa_precedent_stats.total_500m === 0 ? (
+                    <span>No CoA variance records within 500 m.</span>
+                  ) : (
+                    <span>
+                      <strong>
+                        {siteDossier.coa_precedent_stats.approval_rate_pct !== null
+                          ? `${siteDossier.coa_precedent_stats.approval_rate_pct}% Approved`
+                          : `${siteDossier.coa_precedent_stats.total_500m} Filings`}
+                      </strong>{' '}
+                      ({siteDossier.coa_precedent_stats.approved_500m} approved ·{' '}
+                      {siteDossier.coa_precedent_stats.refused_500m} refused ·{' '}
+                      {siteDossier.coa_precedent_stats.recent_24m_count} in last 24m)
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
             {siteDossier.regulatory_overlays?.heritage_records &&
               siteDossier.regulatory_overlays.heritage_records.length > 0 && (
                 <ul className="mini-list" style={{ marginBottom: 8 }}>

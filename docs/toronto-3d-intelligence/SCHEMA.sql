@@ -522,7 +522,9 @@ CREATE INDEX IF NOT EXISTS idx_usage_actor_day ON civic_usage_events (actor_key,
 CREATE TABLE IF NOT EXISTS planning_overlays (
     overlay_id TEXT PRIMARY KEY,
     dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
-    overlay_type TEXT NOT NULL CHECK (overlay_type IN ('heritage', 'mtsa', 'secondary_plan')),
+    overlay_type TEXT NOT NULL CHECK (overlay_type IN (
+        'heritage', 'mtsa', 'secondary_plan', 'sasp', 'ravine', 'hcd', 'esa', 'lot_coverage', 'policy_area'
+    )),
     name TEXT NOT NULL,
     designation TEXT,
     reference_code TEXT,
@@ -547,3 +549,25 @@ CREATE TABLE IF NOT EXISTS coa_decisions (
 );
 CREATE INDEX IF NOT EXISTS idx_coa_decisions_geom ON coa_decisions USING GIST (geom_2952);
 CREATE INDEX IF NOT EXISTS idx_coa_decisions_date ON coa_decisions (hearing_date DESC NULLS LAST);
+
+-- 13. Sprint I: Property Boundaries, Expanded Overlays & CoA Precedent Indexes
+ALTER TABLE planning_overlays DROP CONSTRAINT IF EXISTS planning_overlays_overlay_type_check;
+ALTER TABLE planning_overlays ADD CONSTRAINT planning_overlays_overlay_type_check CHECK (
+    overlay_type IN (
+        'heritage', 'mtsa', 'secondary_plan', 'sasp', 'ravine', 'hcd', 'esa', 'lot_coverage', 'policy_area'
+    )
+);
+
+CREATE TABLE IF NOT EXISTS property_parcels (
+    parcel_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    feature_type TEXT,
+    stated_area_raw TEXT,
+    area_m2 NUMERIC(14,2),
+    perimeter_m NUMERIC(12,2),
+    est_frontage_m NUMERIC(10,2),
+    est_depth_m NUMERIC(10,2),
+    geom_2952 GEOMETRY(MultiPolygon, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_property_parcels_geom ON property_parcels USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_coa_decisions_decision ON coa_decisions (decision);

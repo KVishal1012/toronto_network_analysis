@@ -165,3 +165,95 @@ test('evaluateBylawCompliance and Markdown memo support exceptions, Heritage/MTS
   assert.ok(md.includes('Alex Chen'));
   assert.ok(md.includes('Does not constitute legal advice or a Registered Professional Planner'));
 });
+
+test('evaluateBylawCompliance detects coverage exceedance, HCD/Ravine/SASP/SecondaryPlan overlays & CoA precedents', () => {
+  const res = evaluateBylawCompliance({
+    zoningCode: 'CR',
+    znHolding: null,
+    heightCapM: 25,
+    fsiCap: 5.0,
+    proposedHeightM: 20,
+    proposedLotAreaM2: 6311.25,
+    floorplateCoverageRatio: 0.55,
+    coverageCapPct: 45,
+    policyArea: 'PA2',
+    inHcd: true,
+    hcdNames: ['Midtown West HCD'],
+    inSecondaryPlan: true,
+    secondaryPlanNames: ['Yonge-Eglinton'],
+    inSasp: true,
+    saspCodes: ['SASP 723'],
+    inRavine: true,
+    inEsa: false,
+  });
+  assert.equal(res.pathway, 'minor_variance');
+  assert.equal(res.proposedCoveragePct, 55);
+  assert.equal(res.coverageDeltaPct, 10);
+  assert.ok(res.flags.some((f) => f.includes('lot coverage cap')));
+  assert.ok(res.flags.some((f) => f.includes('Heritage Conservation District')));
+  assert.ok(res.flags.some((f) => f.includes('Secondary Plan')));
+  assert.ok(res.flags.some((f) => f.includes('Ravine')));
+  assert.ok(res.flags.some((f) => f.includes('Policy Area PA2')));
+
+  const md = buildScreeningMemoMarkdown(
+    {
+      lon: -79.3984,
+      lat: 43.7068,
+      matched_address: '2180 Yonge St',
+      ward_name: 'Toronto-St. Pauls',
+      parcel: {
+        parcel_id: 'pb-10578853',
+        feature_type: 'COMMON',
+        lot_area_m2: 6311.25,
+        perimeter_m: 340,
+        est_frontage_m: 62.1,
+        est_depth_m: 101.6,
+        stated_area_raw: null,
+        geometry_4326: null,
+      },
+      zoning: {
+        zn_zone: 'CR',
+        zn_holding: null,
+        fsi_total: 5.0,
+        density: null,
+        units: null,
+        height_cap_m: 25,
+        height_cap_stories: 8,
+        height_label: 'HT 25',
+        coverage_pct: 45,
+        policy_area: 'PA2',
+      },
+      coa_precedent_stats: {
+        radius_m: 500,
+        total_500m: 90,
+        approved_500m: 64,
+        refused_500m: 10,
+        other_500m: 16,
+        approval_rate_pct: 86.5,
+        recent_24m_count: 14,
+      },
+      building: null,
+      lidar_elevation: {
+        lon: -79.3984,
+        lat: 43.7068,
+        elevation_cgvd2013_m: 160.7,
+        source: '2023 LiDAR',
+        within_pilot_bounds: true,
+        tool_version: '0.1.0',
+      },
+      building_permits_within_50m: 0,
+      nearby_applications: [],
+      nearby_road_restrictions: [],
+      nearby_civic_facilities: [],
+      energy_benchmark: null,
+      dossier_sha256: 'cafe1234567890ab',
+      markdown: '',
+    },
+    res,
+    { heightM: 20, storeys: 6, lotAreaM2: 6311.25, gfaM2: 20827 }
+  );
+  assert.ok(md.includes('Cadastral Property Parcel (`pb-10578853`)'));
+  assert.ok(md.includes('Lot Coverage | 55% | 45% | +10%'));
+  assert.ok(md.includes('Committee of Adjustment Local Precedents (within 500 m)'));
+  assert.ok(md.includes('86.5%'));
+});

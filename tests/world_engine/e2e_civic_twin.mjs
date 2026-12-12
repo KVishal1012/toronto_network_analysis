@@ -65,10 +65,12 @@ try {
   });
   assert.equal(toolsOverlap, false, 'Expected Tools accordions not to overlap vertically');
 
-  // Open Site Dossier via QuickStartBar -> verify single-drawer rule & Heritage/MTSA/CoA section
+  // Open Site Dossier via QuickStartBar -> verify single-drawer rule, Cadastral Parcel, Overlays & CoA Precedents
   await page.click('.quickstart-bar button:has-text("Inspect")');
   await page.waitForSelector('[data-testid="feasibility-verdict"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="site-parcel-card"]', { timeout: 10000 });
   await page.waitForSelector('[data-testid="regulatory-overlays-section"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="coa-precedents-card"]', { timeout: 10000 });
   const leftCountWhenDossierOpen = await page.locator('.left-workbench-rail').count();
   assert.equal(leftCountWhenDossierOpen, 0, 'Left rail should auto-close on 1280px when Site Dossier opens');
 

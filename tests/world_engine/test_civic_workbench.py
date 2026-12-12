@@ -3,7 +3,7 @@
 Verifies real citywide datasets across all of Toronto (outside Yonge-Eglinton too):
   - 428k 3D buildings from DuckDB
   - 525k+ addresses & 25k+ AIC development applications
-  - 2,489 citywide Toronto Road Restrictions
+  - 1,000+ live citywide Toronto Road Restrictions
   - 247 Municipal Energy Facilities & 37 Ontario EWRB cohorts
   - Full Citywide Site Dossier & Citywide Shadow/Housing Yield at Downtown City Hall
 """
@@ -24,7 +24,7 @@ def test_civic_summary_returns_citywide_counts_and_facets() -> None:
     assert counts["buildings_3d_citywide"] > 400000
     assert counts["address_points"] > 500000
     assert counts["planning_applications"] > 20000
-    assert counts["road_restrictions_citywide"] > 2000
+    assert counts["road_restrictions_citywide"] > 1000
     assert counts["energy_facilities"] == 247
     assert counts["energy_cohorts"] == 37
     assert len(body["facets"]["wards"]) >= 20

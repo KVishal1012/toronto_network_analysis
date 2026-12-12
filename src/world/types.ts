@@ -1098,6 +1098,35 @@ export interface CivicEnergyResponse {
   cohorts: EnergyCohortRow[];
 }
 
+export interface OverlayRecord {
+  overlay_id: string;
+  name: string;
+  designation: string | null;
+  reference_code: string | null;
+  distance_m: number;
+}
+
+export interface SiteParcelInfo {
+  parcel_id: string;
+  feature_type: string | null;
+  lot_area_m2: number;
+  perimeter_m: number | null;
+  est_frontage_m: number | null;
+  est_depth_m: number | null;
+  stated_area_raw: string | null;
+  geometry_4326: Geometry | null;
+}
+
+export interface CoaPrecedentStats {
+  radius_m: number;
+  total_500m: number;
+  approved_500m: number;
+  refused_500m: number;
+  other_500m: number;
+  approval_rate_pct: number | null;
+  recent_24m_count: number;
+}
+
 export interface SiteDossier {
   lon: number;
   lat: number;
@@ -1105,6 +1134,7 @@ export interface SiteDossier {
   ward_name: string | null;
   neighbourhood_name?: string | null;
   neighbourhood_code?: string | null;
+  parcel?: SiteParcelInfo | null;
   zoning: {
     zn_zone: string | null;
     zn_holding: string | null;
@@ -1122,29 +1152,33 @@ export interface SiteDossier {
     bylaw_exception_ref?: string | null;
     holding_id?: string | null;
     coverage_pct?: number | null;
+    policy_area?: string | null;
     prcnt_res?: number | null;
     prcnt_comm?: number | null;
     bylaw_url?: string | null;
   };
   regulatory_overlays?: {
     is_heritage: boolean;
-    heritage_records: Array<{
-      overlay_id: string;
-      name: string;
-      designation: string | null;
-      reference_code: string | null;
-      distance_m: number;
-    }>;
+    heritage_records: OverlayRecord[];
+    in_hcd?: boolean;
+    hcd_names?: string[];
+    hcd_records?: OverlayRecord[];
     in_mtsa: boolean;
     mtsa_names: string[];
-    mtsa_records: Array<{
-      overlay_id: string;
-      name: string;
-      designation: string | null;
-      reference_code: string | null;
-      distance_m: number;
-    }>;
+    mtsa_records: OverlayRecord[];
+    in_secondary_plan?: boolean;
+    secondary_plan_names?: string[];
+    secondary_plan_records?: OverlayRecord[];
+    in_sasp?: boolean;
+    sasp_codes?: string[];
+    sasp_records?: OverlayRecord[];
+    in_ravine?: boolean;
+    ravine_records?: OverlayRecord[];
+    in_esa?: boolean;
+    esa_names?: string[];
+    esa_records?: OverlayRecord[];
   };
+  coa_precedent_stats?: CoaPrecedentStats | null;
   nearby_coa_decisions?: Array<{
     coa_id: string;
     reference_num: string;

@@ -168,6 +168,9 @@ export function WorldApp() {
 
   // Layer toggles
   const [showBuildings, setShowBuildings] = useState(true);
+  const [showParcels, setShowParcels] = useState(true);
+  const [showPlanningOverlays, setShowPlanningOverlays] = useState(false);
+  const [showCoaDecisions, setShowCoaDecisions] = useState(false);
   const [showZoning, setShowZoning] = useState(false);
   const [showPlanningApps, setShowPlanningApps] = useState(true);
   const [showCitywidePermits, setShowCitywidePermits] = useState(false);
@@ -1402,6 +1405,9 @@ export function WorldApp() {
 
   const activeLayerCount =
     (showBuildings ? 1 : 0) +
+    (showParcels ? 1 : 0) +
+    (showPlanningOverlays ? 1 : 0) +
+    (showCoaDecisions ? 1 : 0) +
     (showZoning ? 1 : 0) +
     (showPlanningApps ? 1 : 0) +
     (showCitywidePermits ? 1 : 0) +
@@ -1584,6 +1590,35 @@ export function WorldApp() {
                   </div>
                 </label>
                 <label className="layer-check-item">
+                  <input type="checkbox" checked={showParcels} onChange={(e) => setShowParcels(e.target.checked)} />
+                  <div>
+                    <span>Property Boundaries (498k)</span>
+                    <small>Cadastral parcel lots &amp; frontages (zoom ≥15)</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showPlanningOverlays}
+                    onChange={(e) => setShowPlanningOverlays(e.target.checked)}
+                  />
+                  <div>
+                    <span>Planning Overlays (MTSA / Ravine / HCD)</span>
+                    <small>Official Plan Secondary Plans, SASP, MTSA &amp; Ravines</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showCoaDecisions}
+                    onChange={(e) => setShowCoaDecisions(e.target.checked)}
+                  />
+                  <div>
+                    <span>CoA Variance Precedents (35k)</span>
+                    <small>Approved (green) &amp; refused (red) decisions since 2017</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
                   <input type="checkbox" checked={showZoning} onChange={(e) => setShowZoning(e.target.checked)} />
                   <div>
                     <span>Zoning Rules (By-law 569-2013)</span>
@@ -1630,7 +1665,7 @@ export function WorldApp() {
                     onChange={(e) => setShowRoadRestrictions(e.target.checked)}
                   />
                   <div>
-                    <span>Road Closures (2,489)</span>
+                    <span>Road Closures ({(civicSummary?.counts.road_restrictions_citywide ?? roadsData?.total_matching ?? 1858).toLocaleString()})</span>
                     <small>Active lane closures &amp; construction detours</small>
                   </div>
                 </label>
@@ -2801,6 +2836,10 @@ export function WorldApp() {
                 selectedSitePoint={selectedSitePoint}
                 disabledEdgeIds={disabledEdgeIds}
                 showBuildings={showBuildings}
+                showParcels={showParcels}
+                showPlanningOverlays={showPlanningOverlays}
+                showCoaDecisions={showCoaDecisions}
+                selectedParcelGeometry={siteDossier?.parcel?.geometry_4326 ?? null}
                 showPermits={showPermits}
                 showRoadRestrictions={showRoadRestrictions}
                 showZoning={showZoning}

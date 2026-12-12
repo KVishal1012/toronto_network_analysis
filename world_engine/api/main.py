@@ -87,6 +87,7 @@ from world_engine.core.workspace_auth import (
     request_password_reset,
     update_org_branding,
 )
+from world_engine.ingest.audit_data_health import run_data_health_audit
 from world_engine.ingest.refresh_open_data import apply_live_open_data_sync
 from world_engine.core.scenario_history import delete_saved_scenario, list_saved_scenarios
 from world_engine.core.evidence_brief import EvidenceBriefResponse, generate_evidence_brief
@@ -1215,6 +1216,12 @@ def delete_scenario_endpoint(scenario_id: str) -> dict[str, Any]:
 def civic_freshness() -> dict[str, Any]:
     """Return per-dataset provenance, retrieval timestamps, and official vs. synthetic tags."""
     return get_dataset_freshness()
+
+
+@app.get("/v1/civic/data-health")
+def civic_data_health() -> dict[str, Any]:
+    """Run automated table completeness, geometry validity, SHA-256 receipt, and benchmark dossier audit."""
+    return run_data_health_audit()
 
 
 @app.get("/v1/civic/projects")
