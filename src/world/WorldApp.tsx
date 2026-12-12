@@ -1415,15 +1415,12 @@ export function WorldApp() {
         <div className="brand-block">
           <div className="brand-title-row">
             <h1>Toronto Civic Twin</h1>
-            <span className={showSubsurface && tenantId !== 'public_demo' ? 'safety-badge badge-enterprise' : 'crs-badge'}>
-              {showSubsurface ? (tenantId === 'public_demo' ? 'PIPELINE MODE' : `TENANT: ${tenantId}`) : 'CITY OF TORONTO'}
-            </span>
+            {showSubsurface && (
+              <span className={tenantId !== 'public_demo' ? 'safety-badge badge-enterprise' : 'safety-badge'}>
+                {tenantId === 'public_demo' ? 'PIPELINE DEMO' : `TENANT: ${tenantId}`}
+              </span>
+            )}
           </div>
-          <p className="brand-subtitle">
-            {civicSummary
-              ? `${civicSummary.counts.buildings_3d_citywide.toLocaleString()} Buildings · ${civicSummary.counts.planning_applications.toLocaleString()} Dev Applications · ${civicSummary.counts.citywide_building_permits.toLocaleString()} Permits`
-              : 'Connecting to City of Toronto Spatial DB…'}
-          </p>
         </div>
 
         <div className="omnibox-wrap">
@@ -1431,8 +1428,8 @@ export function WorldApp() {
             ref={searchInputRef}
             type="search"
             className="omnibox-input"
-            aria-label="Search Toronto addresses, development applications, or facilities"
-            placeholder="Search any Toronto address, street, or project (e.g. 100 Queen St W)…"
+            aria-label="Search Toronto addresses, zoning proposals, or facilities"
+            placeholder="Search any Toronto address, street, or proposal…"
             value={searchQuery}
             onFocus={() => searchResults.length > 0 && setSearchOpen(true)}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -1465,34 +1462,20 @@ export function WorldApp() {
         </div>
 
         <div className="topbar-controls">
-          <select
-            aria-label="Jump to Toronto district"
-            className="civic-select"
-            style={{ width: 195 }}
-            value={districtId}
-            onChange={(e) => handleSelectDistrict(e.target.value)}
-          >
-            {TORONTO_DISTRICTS.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-
           <div className="segmented-group" role="group" aria-label="Viewport layout">
             <button
               type="button"
               className={layout === '2d' ? 'seg-btn active' : 'seg-btn'}
               onClick={() => setLayout('2d')}
             >
-              2D Map
+              2D
             </button>
             <button
               type="button"
               className={layout === '3d' ? 'seg-btn active' : 'seg-btn'}
               onClick={() => setLayout('3d')}
             >
-              3D View
+              3D
             </button>
             <button
               type="button"
@@ -1521,50 +1504,63 @@ export function WorldApp() {
             {currentUser ? currentUser.display_name : 'Sign In'}
           </button>
 
-          <button
-            type="button"
-            className={dockBoth ? 'civic-btn active' : 'civic-btn'}
-            onClick={() => setDrawerState((prev) => resolveDrawerState('toggle-dock-both', prev, isCompactViewport))}
-            title="Show left panel and right Site Dossier together"
-          >
-            Dock Both
-          </button>
-
-          <button
-            type="button"
-            className={copiedShareLink ? 'civic-btn active' : 'civic-btn'}
-            onClick={handleCopyShareLink}
-            title="Copy deep link to current map view, filters, and selected site"
-          >
-            {copiedShareLink ? 'Copied!' : 'Share Link'}
-          </button>
-
-          {layout === 'split' && (
-            <button
-              type="button"
-              className={syncSplitCamera ? 'civic-btn active' : 'civic-btn'}
-              onClick={() => setSyncSplitCamera((v) => !v)}
-              title="Synchronize 3D camera when panning the 2D map"
-            >
-              Sync 2D&rarr;3D
-            </button>
-          )}
-
           <div className="layers-menu-wrap">
             <button
               type="button"
               className={layersMenuOpen ? 'civic-btn active' : 'civic-btn'}
               onClick={() => setLayersMenuOpen((v) => !v)}
             >
-              Map Layers ({activeLayerCount})
+              Layers ({activeLayerCount})
             </button>
             {layersMenuOpen && (
-              <div className="layers-popover" role="dialog" aria-label="Map layers">
+              <div className="layers-popover" role="dialog" aria-label="Map layers and view tools">
                 <div className="layers-popover-header">
-                  <strong>Choose What Appears on Map</strong>
+                  <strong>View &amp; Map Layers</strong>
                   <button type="button" className="mini-btn" onClick={() => setLayersMenuOpen(false)}>
                     Done
                   </button>
+                </div>
+                <div className="layers-popover-tools">
+                  <select
+                    aria-label="Jump to Toronto district"
+                    className="civic-select"
+                    value={districtId}
+                    onChange={(e) => handleSelectDistrict(e.target.value)}
+                  >
+                    {TORONTO_DISTRICTS.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className={dockBoth ? 'mini-btn active' : 'mini-btn'}
+                      onClick={() => setDrawerState((prev) => resolveDrawerState('toggle-dock-both', prev, isCompactViewport))}
+                      title="Show left panel and right Site Dossier together"
+                    >
+                      Dock Both
+                    </button>
+                    <button
+                      type="button"
+                      className={copiedShareLink ? 'mini-btn active' : 'mini-btn'}
+                      onClick={handleCopyShareLink}
+                      title="Copy deep link to current map view, filters, and selected site"
+                    >
+                      {copiedShareLink ? 'Copied!' : 'Share Link'}
+                    </button>
+                    {layout === 'split' && (
+                      <button
+                        type="button"
+                        className={syncSplitCamera ? 'mini-btn active' : 'mini-btn'}
+                        onClick={() => setSyncSplitCamera((v) => !v)}
+                        title="Synchronize 3D camera when panning the 2D map"
+                      >
+                        Sync 2D&rarr;3D
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <label className="layer-check-item">
                   <input type="checkbox" checked={showBuildings} onChange={(e) => setShowBuildings(e.target.checked)} />
@@ -1587,8 +1583,8 @@ export function WorldApp() {
                     onChange={(e) => setShowPlanningApps(e.target.checked)}
                   />
                   <div>
-                    <span>Development Applications (25.7k)</span>
-                    <small>Rezoning, site plan &amp; official plan filings</small>
+                    <span>Zoning &amp; Site Proposals (25.7k)</span>
+                    <small>Rezoning, Official Plan, condo &amp; site plan filings</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -1702,7 +1698,7 @@ export function WorldApp() {
                 className={activeTab === 'applications' ? 'wb-tab active' : 'wb-tab'}
                 onClick={() => setActiveTab('applications')}
               >
-                Development
+                Planning
               </button>
               <button
                 type="button"
@@ -1746,8 +1742,8 @@ export function WorldApp() {
             {activeTab === 'applications' && (
               <>
                 <div className="tab-intro-banner">
-                  Browse Toronto planning filings and active construction permits. Click any project to inspect it on
-                  the map.
+                  Browse City of Toronto zoning &amp; site plan proposals (rezoning, Official Plan, condo &amp; site plan
+                  filings) and active building permits. Click any record to inspect it on the map.
                 </div>
                 <div className="wb-filter-bar">
                   <div className="segmented-group full-width-seg">
@@ -1756,7 +1752,7 @@ export function WorldApp() {
                       className={pipelineView === 'apps' ? 'seg-btn active' : 'seg-btn'}
                       onClick={() => setPipelineView('apps')}
                     >
-                      Dev Applications ({civicSummary?.counts.planning_applications.toLocaleString() ?? '25,760'})
+                      Zoning &amp; Site Proposals ({civicSummary?.counts.planning_applications.toLocaleString() ?? '25,760'})
                     </button>
                     <button
                       type="button"
@@ -2080,7 +2076,7 @@ export function WorldApp() {
                   Compare saved parcels side-by-side, replay past studies, or run shadow, housing &amp; 15-minute access
                   analysis on any Toronto site.
                 </div>
-                <details className="tool-accordion" open>
+                <details className="tool-accordion">
                   <summary>
                     <span>Saved Sites Watchlist ({watchlist.length})</span>
                     {watchlist.length > 0 && (
@@ -2130,7 +2126,7 @@ export function WorldApp() {
                         parcels here, or load benchmarks above.
                       </p>
                     ) : (
-                      <ul className="mini-list">
+                      <ul className="mini-list scenario-history-list">
                         {watchlist.map((w) => (
                           <li key={w.id}>
                             <div className="wb-header-row">
@@ -2173,7 +2169,7 @@ export function WorldApp() {
                   </div>
                 </details>
 
-                <details className="tool-accordion" open>
+                <details className="tool-accordion">
                   <summary>
                     <span>Saved Scenarios History ({savedScenarios.length})</span>
                     <button
@@ -2200,7 +2196,7 @@ export function WorldApp() {
                     {savedScenarios.length === 0 ? (
                       <p className="record-desc">Run a Shadow/Yield or 15-Min Access study below to record it here.</p>
                     ) : (
-                      <ul className="mini-list">
+                      <ul className="mini-list scenario-history-list">
                         {savedScenarios.slice(0, 12).map((sc) => (
                           <li key={sc.scenario_id}>
                             <div className="wb-header-row">
@@ -2448,6 +2444,11 @@ export function WorldApp() {
                     <span className="pill pill-emerald">Citywide</span>
                   </summary>
                   <div className="tool-accordion-body">
+                    <p className="record-desc">
+                      Computes real street-network catchment areas from your origin along Toronto Centreline roads
+                      (walk 4.8 km/h, cycle 15 km/h, or EMS speed), factoring in active road closures and TTC stops
+                      within 5 min.
+                    </p>
                     <div className="segmented-group full-width-seg">
                       <button
                         type="button"
@@ -2556,12 +2557,26 @@ export function WorldApp() {
                             </span>
                           </div>
                           <div className="kpi-box">
-                            <span className="kpi-label">{accessibilityResult.target_benchmark_min}m Coverage</span>
+                            <span className="kpi-label">{accessibilityResult.target_benchmark_min}m Reach (Pedshed)</span>
                             <strong className="kpi-value">
                               {accessibilityResult.target_coverage_pct_scenario.toFixed(1)}%
                             </strong>
                             <span className="kpi-sub">
-                              {accessibilityResult.transit_stops_within_5min_scenario} TTC stops &le;5m
+                              {accessibilityResult.mode === 'ems_drive'
+                                ? `${(
+                                    accessibilityResult.bands.find(
+                                      (b) => b.minutes === accessibilityResult.target_benchmark_min
+                                    )?.scenario_buildings_reached ?? 0
+                                  ).toLocaleString()} bldgs · ${(
+                                    accessibilityResult.bands.find(
+                                      (b) => b.minutes === accessibilityResult.target_benchmark_min
+                                    )?.scenario_area_km2 ?? 0
+                                  ).toFixed(1)} km²`
+                                : `${accessibilityResult.transit_stops_within_5min_scenario} TTC stops ≤5m · ${(
+                                    accessibilityResult.bands.find(
+                                      (b) => b.minutes === accessibilityResult.target_benchmark_min
+                                    )?.scenario_buildings_reached ?? 0
+                                  ).toLocaleString()} bldgs`}
                             </span>
                           </div>
                         </div>

@@ -36,7 +36,7 @@ CENTRELINE_GEOJSON_PATH = (
 )
 TTC_GTFS_ZIP_PATH = DATA_DIR / "transport-source" / "merged.zip"
 CITYWIDE_NETWORK_DB_PATH = WORLD_SOURCE_DIR / "toronto-centreline-graph.sqlite"
-NETWORK_SCHEMA_VERSION = "v1"
+NETWORK_SCHEMA_VERSION = "v2"
 
 TO_METRIC = Transformer.from_crs(
     f"EPSG:{DISPLAY_SRID}", f"EPSG:{METRIC_SRID}", always_xy=True
@@ -102,7 +102,7 @@ def ensure_citywide_network_cache(force_rebuild: bool = False) -> Path:
         fdesc = str(
             props.get("FEATURE_CODE_DESC") or props.get("FCODE_DESC") or ""
         ).upper()
-        if any(sub in fdesc for sub in EXCLUDED_ROAD_SUBSTRINGS):
+        if any(sub in fdesc for sub in EXCLUDED_ROAD_SUBSTRINGS) or "PENDING" in fdesc or "GEOSTATISTICAL" in fdesc:
             continue
 
         g4326 = shape(geom_raw)
@@ -119,7 +119,8 @@ def ensure_citywide_network_cache(force_rebuild: bool = False) -> Path:
         street_name = str(
             props.get("LINEAR_NAME_FULL") or props.get("LF_NAME") or "Unnamed"
         )
-        veh_allowed = 0 if ("WALKWAY" in fdesc or "TRAIL" in fdesc) else 1
+        ped_allowed = 0 if ("EXPRESSWAY" in fdesc or "RAMP" in fdesc or "BUSWAY" in fdesc) else 1
+        veh_allowed = 0 if ("WALKWAY" in fdesc or "TRAIL" in fdesc or "LANEWAY" in fdesc) else 1
 
         for line in lines:
             if not isinstance(line, LineString) or line.length < 0.5 or not line.is_valid:
@@ -140,7 +141,7 @@ def ensure_citywide_network_cache(force_rebuild: bool = False) -> Path:
                     u,
                     v,
                     float(line.length),
-                    1,
+                    ped_allowed,
                     veh_allowed,
                     float(min_x),
                     float(min_y),

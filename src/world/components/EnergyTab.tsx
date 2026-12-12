@@ -42,7 +42,11 @@ export function EnergyTab({
   return (
     <>
       <div className="tab-intro-banner">
-        Toronto&apos;s 247 municipal reporting facilities and 2024 Ontario building energy &amp; carbon benchmarks.
+        <div style={{ marginBottom: 4 }}>
+          <span className="pill pill-amber">Annual 2024 Ontario EWRB · Not Real-Time</span>
+        </div>
+        Benchmarks building energy &amp; carbon efficiency across 247 City of Toronto municipal facilities and 2024
+        Ontario large-building cohorts (annual utility filings, not live smart-meter telemetry).
       </div>
       <div className="wb-filter-bar">
         <div className="segmented-group full-width-seg">

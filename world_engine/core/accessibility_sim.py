@@ -58,22 +58,28 @@ MODE_CONFIGS: dict[str, dict[str, Any]] = {
         "cutoffs": (5, 10, 15),
         "target_benchmark_min": 15,
         "base_speed_mps": 4.8 / 3.6,
-        "restriction_slowdown": 0.15,
+        "restriction_slowdown": 0.08,
     },
     "cycle": {
         "mode_label": "10-Minute Cycling Catchment",
         "cutoffs": (3, 6, 10),
         "target_benchmark_min": 10,
         "base_speed_mps": 15.0 / 3.6,
-        "restriction_slowdown": 0.55,
+        "restriction_slowdown": 0.40,
     },
     "ems_drive": {
         "mode_label": "EMS / Fire Apparatus Response",
         "cutoffs": (2, 4, 6),
         "target_benchmark_min": 4,
         "base_speed_mps": None,
-        "restriction_slowdown": 3.2,  # multiplied by diurnal mobility_factor(minute_of_day)
+        "restriction_slowdown": 1.4,  # multiplied by diurnal mobility_factor(minute_of_day)
     },
+}
+
+_THEORETICAL_MAX_KM2: dict[str, float] = {
+    "walk": math.pi * (1.2**2),        # 15 min @ 4.8 km/h -> 1.2 km radius (~4.524 km2)
+    "cycle": math.pi * (2.5**2),       # 10 min @ 15.0 km/h -> 2.5 km radius (~19.635 km2)
+    "ems_drive": math.pi * (2.533**2), # 4 min @ 38 km/h urban avg -> 2.533 km (~20.16 km2)
 }
 
 
@@ -139,7 +145,11 @@ class AccessibilityResult(BaseModel):
 
 def _ems_speed_mps(road_class: str) -> float:
     rc = (road_class or "").upper()
-    if "MAJOR ARTERIAL" in rc or "EXPRESSWAY" in rc:
+    if "EXPRESSWAY RAMP" in rc:
+        return 35.0 / 3.6
+    if "EXPRESSWAY" in rc:
+        return 65.0 / 3.6
+    if "MAJOR ARTERIAL" in rc:
         return 45.0 / 3.6
     if "MINOR ARTERIAL" in rc:
         return 38.0 / 3.6
@@ -161,13 +171,47 @@ def _edge_allowed_for_mode(mode: AccessibilityMode, pedestrian_allowed: bool, ve
 def _categorize_civic_facility(name: str, property_type: str | None) -> CivicCategory | None:
     nm = (name or "").lower()
     pt = (property_type or "").lower()
-    if "parking" in pt or "carpark" in nm or "yard" in nm or "comm tower" in nm or nm.startswith("2200 yonge"):
+    if (
+        any(
+            skip in nm or skip in pt
+            for skip in (
+                "parking",
+                "carpark",
+                "yard",
+                "comm tower",
+                "substation",
+                "garage",
+                "depot",
+                "pumping",
+                "maintenance",
+            )
+        )
+        or nm.startswith("2200 yonge")
+    ):
         return None
     if "fire station" in nm or "fire station" in pt or "police" in nm or "police" in pt:
         return "emergency"
-    if "library" in nm or "library" in pt or "school" in nm or "community centre" in nm or "community center" in pt:
+    if (
+        "library" in nm
+        or "library" in pt
+        or "school" in nm
+        or "community centre" in nm
+        or "community center" in nm
+        or "civic centre" in nm
+        or "civic center" in nm
+        or "city hall" in nm
+    ):
         return "library_community"
-    if "park" in nm or "parkette" in nm or "square" in nm or "recreation" in nm or "recreation" in pt or "lawn bowling" in nm:
+    if (
+        "park" in nm
+        or "parkette" in nm
+        or "square" in nm
+        or "recreation" in nm
+        or "recreation" in pt
+        or "lawn bowling" in nm
+        or "pool" in nm
+        or "arena" in nm
+    ):
         return "park_recreation"
     if "subway" in nm or "station" in nm or "terminal" in pt:
         return "transit_hub"
@@ -230,27 +274,31 @@ def _compute_civic_score_for_state(
     destinations: list[CivicDestinationAccess],
     transit_5min_count: int,
     *,
+    mode: AccessibilityMode,
+    efficiency_pct: float,
+    area_retention_ratio: float,
     scenario: bool,
 ) -> float:
-    score = 0.0
-    for cat in ("emergency", "library_community", "park_recreation"):
-        cat_items = [d for d in destinations if d.category == cat]
-        if cat_items:
+    if mode == "ems_drive":
+        eff_ratio = min(1.0, max(0.0, efficiency_pct) / 60.0)
+        if destinations:
             hits = sum(
-                1 for d in cat_items if (d.within_target_scenario if scenario else d.within_target_baseline)
+                1 for d in destinations if (d.within_target_scenario if scenario else d.within_target_baseline)
             )
-            score += 25.0 * (hits / len(cat_items))
-    hub_items = [d for d in destinations if d.category == "transit_hub"]
-    if hub_items:
-        hub_hits = sum(
-            1 for d in hub_items if (d.within_target_scenario if scenario else d.within_target_baseline)
+            dest_ratio = hits / len(destinations)
+        else:
+            dest_ratio = max(0.0, min(1.0, area_retention_ratio))
+        return round(70.0 * eff_ratio + 30.0 * dest_ratio, 1)
+
+    eff_ratio = min(1.0, max(0.0, efficiency_pct) / 65.0)
+    stop_ratio = min(1.0, max(0, transit_5min_count) / 12.0)
+    if destinations:
+        hits = sum(
+            1 for d in destinations if (d.within_target_scenario if scenario else d.within_target_baseline)
         )
-        hub_ratio = hub_hits / len(hub_items)
-    else:
-        hub_ratio = 1.0
-    stop_ratio = min(1.0, transit_5min_count / 12.0)
-    score += 25.0 * (0.5 * hub_ratio + 0.5 * stop_ratio)
-    return round(score, 1)
+        dest_ratio = hits / len(destinations)
+        return round(40.0 * eff_ratio + 30.0 * stop_ratio + 30.0 * dest_ratio, 1)
+    return round(55.0 * eff_ratio + 45.0 * stop_ratio, 1)
 
 
 CITYWIDE_MODE_RADIUS_M: dict[str, float] = {
@@ -265,12 +313,21 @@ def _match_citywide_road_penalties(
     oy: float,
     radius_m: float,
     edges: list[dict[str, Any]],
+    *,
+    mode: AccessibilityMode = "walk",
 ) -> tuple[dict[int, float], int]:
-    """Map citywide Toronto Road Restrictions inside the window to adjacent graph edges."""
+    """Map currently active citywide Toronto Road Restrictions inside the window to adjacent graph edges."""
     rr_bundle = load_citywide_road_restrictions_cached()
     window_rr: list[tuple[float, float, float]] = []
     for item in rr_bundle["items"]:
         rp = item["row"]
+        curr_imp = str(rp.get("curr_impact") or rp.get("max_impact") or "").strip().lower()
+        if curr_imp not in ("high", "medium"):
+            continue
+        if mode == "walk":
+            text = f"{rp.get('description') or ''} {rp.get('work_event_type') or ''}".lower()
+            if curr_imp != "high" or not any(tok in text for tok in ("sidewalk", "pedestrian", "full", "closed")):
+                continue
         rx, ry = TO_METRIC(rp["lon"], rp["lat"])
         if abs(rx - ox) <= radius_m and abs(ry - oy) <= radius_m:
             window_rr.append((rx, ry, float(rp["capacity_penalty"])))
@@ -282,8 +339,8 @@ def _match_citywide_road_penalties(
     for e in edges:
         ex0, ey0, ex1, ey1 = e["bounds"]
         for rx, ry, pen in window_rr:
-            if ex0 - 45.0 <= rx <= ex1 + 45.0 and ey0 - 45.0 <= ry <= ey1 + 45.0:
-                if e["geom_2952"].distance(Point(rx, ry)) <= 45.0:
+            if ex0 - 25.0 <= rx <= ex1 + 25.0 and ey0 - 25.0 <= ry <= ey1 + 25.0:
+                if e["geom_2952"].distance(Point(rx, ry)) <= 25.0:
                     eid = e["edge_id"]
                     if pen > penalties.get(eid, 0.0):
                         penalties[eid] = pen
@@ -336,7 +393,9 @@ def simulate_accessibility(
     if not in_toronto_bounds(lon, lat):
         raise ValueError("Accessibility origin must lie within City of Toronto bounds.")
 
-    in_pilot = (
+    disabled_set = sorted(set(extra_disabled_edge_ids or []))
+    disabled_lookup = set(disabled_set)
+    in_pilot = bool(disabled_set) and (
         YONGE_EGLINTON_PILOT.west - 0.005 <= lon <= YONGE_EGLINTON_PILOT.east + 0.005
         and YONGE_EGLINTON_PILOT.south - 0.005 <= lat <= YONGE_EGLINTON_PILOT.north + 0.005
     )
@@ -347,8 +406,6 @@ def simulate_accessibility(
     cfg = MODE_CONFIGS[mode]
     cutoffs: tuple[int, ...] = cfg["cutoffs"]
     target_min: int = int(cfg["target_benchmark_min"])
-    disabled_set = sorted(set(extra_disabled_edge_ids or []))
-    disabled_lookup = set(disabled_set)
 
     slowdown_coeff = float(cfg["restriction_slowdown"])
     if mode == "ems_drive":
@@ -453,7 +510,7 @@ def simulate_accessibility(
         window_ttc_stops = net_win["ttc_stops_2952"]
         if include_road_restrictions:
             edge_penalties, restrictions_applied = _match_citywide_road_penalties(
-                ox, oy, window_radius_m, parsed_edges
+                ox, oy, window_radius_m, parsed_edges, mode=mode
             )
         citywide_bldg_pts = _load_duckdb_window_building_points_2952(ox, oy, window_radius_m)
         total_pilot_buildings = len(citywide_bldg_pts)
@@ -473,7 +530,7 @@ def simulate_accessibility(
                     FROM energy_facilities
                     WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), %s)
                     ORDER BY geom_2952 <-> ST_SetSRID(ST_MakePoint(%s, %s), 2952)
-                    LIMIT 25
+                    LIMIT 40
                     """,
                     (ox, oy, window_radius_m, ox, oy),
                 )
@@ -690,36 +747,52 @@ def simulate_accessibility(
             )
         )
 
-    # TTC transit stops within 5 minutes
+    # TTC transit stops within 5 minutes (meaningful only for active modes walk/cycle)
     stops_base_5m = 0
     stops_scen_5m = 0
-    seen_stop_nodes: set[int] = set()
-    for sx, sy in window_ttc_stops:
-        if math.hypot(sx - ox, sy - oy) > 1200.0:
-            continue
-        snid, sdist = _nearest_node(sx, sy, active_nodes_xy)
-        if sdist > 150.0 or snid in seen_stop_nodes:
-            continue
-        seen_stop_nodes.add(snid)
-        if snid in base_dist and (base_dist[snid] + sdist / 1.333) <= 300.0:
-            stops_base_5m += 1
-        if snid in scen_dist and (scen_dist[snid] + sdist / 1.333) <= 300.0:
-            stops_scen_5m += 1
+    if mode != "ems_drive":
+        seen_stop_cells: set[tuple[int, int]] = set()
+        for sx, sy in window_ttc_stops:
+            if math.hypot(sx - ox, sy - oy) > 1200.0:
+                continue
+            cell = (int(round(sx / 25.0)), int(round(sy / 25.0)))
+            if cell in seen_stop_cells:
+                continue
+            snid, sdist = _nearest_node(sx, sy, active_nodes_xy)
+            if sdist > 150.0:
+                continue
+            seen_stop_cells.add(cell)
+            if snid in base_dist and (base_dist[snid] + sdist / 1.333) <= 300.0:
+                stops_base_5m += 1
+            if snid in scen_dist and (scen_dist[snid] + sdist / 1.333) <= 300.0:
+                stops_scen_5m += 1
 
     target_band = next((b for b in bands if b.minutes == target_min), bands[-1])
-    cov_base = (
-        round((target_band.baseline_buildings_reached / total_pilot_buildings) * 100.0, 1)
-        if total_pilot_buildings > 0
-        else 0.0
-    )
-    cov_scen = (
-        round((target_band.scenario_buildings_reached / total_pilot_buildings) * 100.0, 1)
-        if total_pilot_buildings > 0
-        else 0.0
+    max_area_km2 = _THEORETICAL_MAX_KM2[mode]
+    cov_base = round(min(100.0, (target_band.baseline_area_km2 / max_area_km2) * 100.0), 1) if max_area_km2 > 0 else 0.0
+    cov_scen = round(min(100.0, (target_band.scenario_area_km2 / max_area_km2) * 100.0), 1) if max_area_km2 > 0 else 0.0
+    retention_ratio = (
+        min(1.0, target_band.scenario_area_km2 / target_band.baseline_area_km2)
+        if target_band.baseline_area_km2 > 0
+        else 1.0
     )
 
-    score_base = _compute_civic_score_for_state(civic_destinations, stops_base_5m, scenario=False)
-    score_scen = _compute_civic_score_for_state(civic_destinations, stops_scen_5m, scenario=True)
+    score_base = _compute_civic_score_for_state(
+        civic_destinations,
+        stops_base_5m,
+        mode=mode,
+        efficiency_pct=cov_base,
+        area_retention_ratio=1.0,
+        scenario=False,
+    )
+    score_scen = _compute_civic_score_for_state(
+        civic_destinations,
+        stops_scen_5m,
+        mode=mode,
+        efficiency_pct=cov_scen,
+        area_retention_ratio=retention_ratio,
+        scenario=True,
+    )
 
     input_hash = hashlib.sha256(
         json.dumps(
@@ -799,6 +872,17 @@ def simulate_accessibility(
                 )
             conn.commit()
 
+    extra_disclosures: list[str] = [
+        "Citywide network excludes unbuilt/boundary lines (PENDING/GEOSTATISTICAL), blocks pedestrians on expressways/ramps, and blocks fire apparatus on laneways.",
+        "Reach % measures Network Reachability Efficiency (pedshed ratio: isochrone area / theoretical crow-fly travel circle) for citywide comparability.",
+        "Road restriction slowdown applies currently active High/Medium restrictions only (Walk mode responds only to active High-impact sidewalk/full closures).",
+        "EMS/Fire 4-minute target reflects NFPA 1710 travel-time benchmark (excludes turnout/dispatch time and intersection signal preemption).",
+    ]
+    if not civic_destinations:
+        extra_disclosures.append(
+            "0 municipal EWRB civic facilities fall within this analysis window; Civic Access Score reflects network reachability & transit access."
+        )
+
     return AccessibilityResult(
         scenario_id=scenario_id,
         snapshot_id=snapshot_id,
@@ -832,11 +916,10 @@ def simulate_accessibility(
         disclosures=[
             "Deterministic shortest-time Dijkstra paths in EPSG:2952 on Toronto Centreline v2"
             + (
-                " (citywide 64,394-feature road index + DuckDB 3D Massing + TTC GTFS stops)."
+                " (citywide road graph + DuckDB 3D Massing + TTC GTFS stops)."
                 if coverage_scope == "toronto_citywide"
                 else " (PostGIS pilot corridor graph)."
             ),
-            "Road restriction slowdown scales edge impedance by City Road Restrictions severity; disabled street closures sever the graph edge.",
-            "EMS/Fire 4-minute target reflects NFPA 1710 travel-time benchmark (excludes turnout/dispatch time and intersection signal preemption).",
+            *extra_disclosures,
         ],
     )

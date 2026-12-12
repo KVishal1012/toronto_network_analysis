@@ -138,3 +138,64 @@ def test_civic_compare_sites_api_and_validation() -> None:
         json={"sites": [*payload["sites"], payload["sites"][0], payload["sites"][1]]},
     )
     assert too_many.status_code == 422
+
+
+def test_accessibility_calibration_guards() -> None:
+    import sqlite3
+    from world_engine.core.citywide_network import ensure_citywide_network_cache
+
+    db_path = ensure_citywide_network_cache()
+    con = sqlite3.connect(str(db_path))
+    try:
+        bad_ped = con.execute(
+            "SELECT COUNT(*) FROM edges WHERE pedestrian_allowed = 1 AND (road_class LIKE '%EXPRESSWAY%' OR road_class LIKE '%RAMP%')"
+        ).fetchone()[0]
+        bad_lane = con.execute(
+            "SELECT COUNT(*) FROM edges WHERE vehicle_allowed = 1 AND road_class LIKE '%LANEWAY%'"
+        ).fetchone()[0]
+        bad_class = con.execute(
+            "SELECT COUNT(*) FROM edges WHERE road_class LIKE '%PENDING%' OR road_class LIKE '%GEOSTATISTICAL%'"
+        ).fetchone()[0]
+    finally:
+        con.close()
+
+    assert bad_ped == 0, f"Found {bad_ped} expressway/ramp edges allowing pedestrians"
+    assert bad_lane == 0, f"Found {bad_lane} laneway edges allowing EMS/fire vehicles"
+    assert bad_class == 0, f"Found {bad_class} unbuilt/geostatistical edges in network graph"
+
+    # Fire Station 134 EMS should expand well past 4m to 6m (not clipped by pilot box) & zero transit_stops_5m
+    fs_ems = client.post(
+        "/v1/scenarios/accessibility",
+        json={
+            "lon": -79.39977,
+            "lat": 43.70966,
+            "origin_label": "Fire Station 134",
+            "mode": "ems_drive",
+            "include_road_restrictions": True,
+            "minute_of_day": 495,
+            "persist": False,
+        },
+    ).json()
+    assert fs_ems["coverage_scope"] == "toronto_citywide"
+    assert fs_ems["transit_stops_within_5min_scenario"] == 0
+    assert fs_ems["bands"][2]["scenario_area_km2"] > fs_ems["bands"][1]["scenario_area_km2"] * 1.5
+
+    # City Hall walk should see >= 8 nearby TTC stop points & higher score than suburban Scarborough site
+    ch_walk = client.post(
+        "/v1/scenarios/accessibility",
+        json={"lon": -79.3839, "lat": 43.6534, "origin_label": "City Hall", "mode": "walk", "persist": False},
+    ).json()
+    sc_walk = client.post(
+        "/v1/scenarios/accessibility",
+        json={"lon": -79.30573, "lat": 43.77098, "origin_label": "Scarborough Site", "mode": "walk", "persist": False},
+    ).json()
+    assert ch_walk["transit_stops_within_5min_baseline"] >= 8
+    assert ch_walk["civic_access_score_scenario"] > sc_walk["civic_access_score_scenario"]
+
+    # Substations/garages should never be misclassified as transit_hub
+    ye_walk = client.post(
+        "/v1/scenarios/accessibility",
+        json={"lon": -79.3984, "lat": 43.7068, "origin_label": "Yonge & Eglinton", "mode": "walk", "persist": False},
+    ).json()
+    hub_names = [d["name"] for d in ye_walk["civic_destinations"] if d["category"] == "transit_hub"]
+    assert all("Substation" not in name and "Garage" not in name for name in hub_names)

@@ -51,6 +51,20 @@ try {
   const overflow1280 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(overflow1280 <= 2, `Expected no horizontal overflow at 1280x800, got ${overflow1280}px`);
 
+  // Open Tools tab -> verify Shadow & Housing Study and Saved Scenarios History never clip/overlap
+  await page.click('[role="tab"]:has-text("Tools")');
+  await page.waitForSelector('summary:has-text("Shadow, Sun-Access")', { timeout: 5000 });
+  const toolsOverlap = await page.evaluate(() => {
+    const accordions = Array.from(document.querySelectorAll('.left-workbench-rail .tool-accordion')).map((el) =>
+      el.getBoundingClientRect()
+    );
+    for (let i = 1; i < accordions.length; i += 1) {
+      if (accordions[i].top < accordions[i - 1].bottom - 1) return true;
+    }
+    return false;
+  });
+  assert.equal(toolsOverlap, false, 'Expected Tools accordions not to overlap vertically');
+
   // Open Site Dossier via QuickStartBar -> verify single-drawer rule closed left rail at 1280x800
   await page.click('.quickstart-bar button:has-text("Inspect")');
   await page.waitForSelector('[data-testid="feasibility-verdict"]', { timeout: 10000 });
