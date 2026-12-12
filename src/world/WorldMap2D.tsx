@@ -1706,7 +1706,7 @@ export function WorldMap2D({
           {measureReadout ||
             (placementMode
               ? pickModeLabel || 'Click any site on the map'
-              : 'Hover or click any building, pin, or street to inspect')}
+              : 'Click any site to inspect')}
         </span>
         <div className="overlay-btn-row">
           <div className="segmented-group" role="group" aria-label="Metric measurement tool">
@@ -1728,7 +1728,7 @@ export function WorldMap2D({
                 setMeasurePts([]);
               }}
             >
-              Measure Distance
+              Distance
             </button>
             <button
               type="button"
@@ -1738,7 +1738,7 @@ export function WorldMap2D({
                 setMeasurePts([]);
               }}
             >
-              Measure Area
+              Area
             </button>
           </div>
           {measureMode !== 'off' && measurePts.length > 0 && (

@@ -41,28 +41,24 @@ export function EnergyTab({
 }: EnergyTabProps) {
   return (
     <>
-      <div className="tab-intro-banner">
-        <div style={{ marginBottom: 4 }}>
-          <span className="pill pill-amber">Annual 2024 Ontario EWRB · Not Real-Time</span>
-        </div>
-        Benchmarks building energy &amp; carbon efficiency across 247 City of Toronto municipal facilities and 2024
-        Ontario large-building cohorts (annual utility filings, not live smart-meter telemetry).
-      </div>
       <div className="wb-filter-bar">
+        <div className="wb-header-row">
+          <span className="pill pill-amber">2024 Annual Ontario EWRB (Non-Real-Time)</span>
+        </div>
         <div className="segmented-group full-width-seg">
           <button
             type="button"
             className={energySubTab === 'facilities' ? 'seg-btn active' : 'seg-btn'}
             onClick={() => onChangeSubTab('facilities')}
           >
-            Municipal Sites ({energyData?.returned ?? 247})
+            Sites ({energyData?.returned ?? 247})
           </button>
           <button
             type="button"
             className={energySubTab === 'ewrb' ? 'seg-btn active' : 'seg-btn'}
             onClick={() => onChangeSubTab('ewrb')}
           >
-            EWRB 2024 Benchmarks ({energyData?.cohorts.length ?? 37})
+            Benchmarks ({energyData?.cohorts.length ?? 37})
           </button>
         </div>
 

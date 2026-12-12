@@ -47,13 +47,57 @@ try {
   await page.waitForSelector('.freshness-pill', { timeout: 15000 });
   await page.waitForSelector('button:has-text("Inspect")', { timeout: 15000 });
 
-  // Assert zero horizontal overflow at 1280x800
+  // Assert zero horizontal overflow & zero segmented-control overlap on Planning tab
   const overflow1280 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(overflow1280 <= 2, `Expected no horizontal overflow at 1280x800, got ${overflow1280}px`);
 
-  // Open Tools tab -> verify Shadow & Housing Study and Saved Scenarios History never clip/overlap
+  async function assertNoSegmentedOverlap(tabLabel) {
+    const issue = await page.evaluate(() => {
+      const groups = Array.from(document.querySelectorAll('.left-workbench-rail .segmented-group'));
+      for (const grp of groups) {
+        const grpRect = grp.getBoundingClientRect();
+        if (grpRect.width === 0 || grpRect.height === 0) continue;
+        const btns = Array.from(grp.querySelectorAll('.seg-btn'));
+        const rects = btns.map((b) => ({
+          text: (b.textContent || '').trim(),
+          rect: b.getBoundingClientRect(),
+          scrollW: b.scrollWidth,
+          clientW: b.clientWidth,
+        }));
+        for (const r of rects) {
+          if (r.scrollW > r.clientW + 1) {
+            return `Text clipped inside '${r.text}': scrollWidth=${r.scrollW} > clientWidth=${r.clientW}`;
+          }
+          if (r.rect.right > grpRect.right + 1 || r.rect.left < grpRect.left - 1) {
+            return `Button '${r.text}' overflows parent bounds`;
+          }
+        }
+        for (let i = 1; i < rects.length; i += 1) {
+          if (rects[i].rect.left < rects[i - 1].rect.right - 1) {
+            return `Overlap between '${rects[i - 1].text}' and '${rects[i].text}'`;
+          }
+        }
+      }
+      return null;
+    });
+    assert.equal(issue, null, `Segmented control issue on ${tabLabel}: ${issue}`);
+  }
+
+  await assertNoSegmentedOverlap('Planning');
+
+  await page.click('[role="tab"]:has-text("Energy")');
+  await page.waitForSelector('span:has-text("EWRB")', { timeout: 5000 });
+  await assertNoSegmentedOverlap('Energy');
+
+  await page.click('[role="tab"]:has-text("Roads")');
+  await page.waitForSelector('button:has-text("Traffic Cams")', { timeout: 5000 });
+  await assertNoSegmentedOverlap('Roads');
+
+  // Open Tools tab -> verify Shadow & Housing Study and 15-Min Access accordions & segmented controls never clip/overlap
   await page.click('[role="tab"]:has-text("Tools")');
   await page.waitForSelector('summary:has-text("Shadow, Sun-Access")', { timeout: 5000 });
+  await page.click('summary:has-text("Shadow, Sun-Access")');
+  await page.click('summary:has-text("15-Min Walk")');
   const toolsOverlap = await page.evaluate(() => {
     const accordions = Array.from(document.querySelectorAll('.left-workbench-rail .tool-accordion')).map((el) =>
       el.getBoundingClientRect()
@@ -64,6 +108,8 @@ try {
     return false;
   });
   assert.equal(toolsOverlap, false, 'Expected Tools accordions not to overlap vertically');
+
+  await assertNoSegmentedOverlap('Tools');
 
   // Open Site Dossier via QuickStartBar -> verify single-drawer rule, Cadastral Parcel, Overlays & CoA Precedents
   await page.click('.quickstart-bar button:has-text("Inspect")');

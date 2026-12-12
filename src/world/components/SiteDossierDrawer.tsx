@@ -260,14 +260,14 @@ export function SiteDossierDrawer({
       {siteDossier && (
         <div className="dossier-body">
           <div className="site-verdict-box">
-            <strong>Plain-English Site Summary</strong>
+            <strong>Site Summary</strong>
             {buildSiteVerdict(siteDossier)}
           </div>
 
           {feasibility && (
-            <section className="feasibility-card" aria-label="By-law 569-2013 Feasibility Screening">
+            <section className="feasibility-card" aria-label="By-law 569-2013 Screening">
               <div className="wb-header-row">
-                <strong>By-law 569-2013 Feasibility Check</strong>
+                <strong>By-law 569-2013 Screening</strong>
                 <span className={pathwayPillClass(feasibility.pathway)} data-testid="feasibility-verdict">
                   {feasibility.pathwayLabel}
                 </span>
@@ -397,7 +397,7 @@ export function SiteDossierDrawer({
           )}
 
           <section className="dossier-section">
-            <h3>Zoning Rules, Building Size &amp; Ground Level</h3>
+            <h3>Zoning &amp; Parcel</h3>
             <div className="kpi-grid" style={{ marginBottom: 8 }}>
               <div className="kpi-box">
                 <span className="kpi-label">Official Zoning</span>
@@ -499,7 +499,7 @@ export function SiteDossierDrawer({
           </section>
 
           <section className="dossier-section" data-testid="regulatory-overlays-section">
-            <h3>Official Plan Overlays &amp; CoA Precedents (500 m)</h3>
+            <h3>Overlays &amp; CoA (500 m)</h3>
             <div className="inline-actions" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
               <span
                 className={
@@ -543,7 +543,7 @@ export function SiteDossierDrawer({
             </div>
             {siteDossier.coa_precedent_stats && (
               <div className="site-verdict-box" data-testid="coa-precedents-card" style={{ marginBottom: 8 }}>
-                <strong>Committee of Adjustment Precedent Rate (500 m)</strong>
+                <strong>CoA Approval Rate (500 m)</strong>
                 <div className="record-meta" style={{ marginTop: 3 }}>
                   {siteDossier.coa_precedent_stats.total_500m === 0 ? (
                     <span>No CoA variance records within 500 m.</span>
@@ -599,7 +599,7 @@ export function SiteDossierDrawer({
           </section>
 
           <section className="dossier-section">
-            <h3>Nearby Development Filings (within 350 m)</h3>
+            <h3>Nearby Proposals (350 m)</h3>
             {siteDossier.nearby_applications.length === 0 ? (
               <p className="record-desc">No development filings recorded within 350 m.</p>
             ) : (
@@ -628,7 +628,7 @@ export function SiteDossierDrawer({
           </section>
 
           <section className="dossier-section">
-            <h3>Active Construction Permits (within 150 m)</h3>
+            <h3>Building Permits (150 m)</h3>
             {!siteDossier.nearby_permits || siteDossier.nearby_permits.length === 0 ? (
               <p className="record-desc">No active building permits recorded within 150 m.</p>
             ) : (
@@ -657,7 +657,7 @@ export function SiteDossierDrawer({
           </section>
 
           <section className="dossier-section">
-            <h3>Nearby Road Restrictions (within 350m)</h3>
+            <h3>Road Closures (350 m)</h3>
             {siteDossier.nearby_road_restrictions.length === 0 ? (
               <p className="record-desc">No active restrictions within 350 m.</p>
             ) : (
@@ -681,7 +681,7 @@ export function SiteDossierDrawer({
           </section>
 
           <section className="dossier-section">
-            <h3>Civic Amenities (within 1 km)</h3>
+            <h3>Civic Facilities (1 km)</h3>
             {siteDossier.nearby_civic_facilities.length === 0 ? (
               <p className="record-desc">No municipal reporting facilities within 1 km.</p>
             ) : (
@@ -701,7 +701,7 @@ export function SiteDossierDrawer({
 
           {siteDossier.energy_benchmark && (
             <section className="dossier-section">
-              <h3>2024 Ontario Building Energy Benchmark</h3>
+              <h3>2024 Energy Benchmark</h3>
               <dl className="inspector-dl">
                 <dt>Typical Peer</dt>
                 <dd>

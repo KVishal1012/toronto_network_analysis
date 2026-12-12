@@ -83,11 +83,6 @@ export function RoadsTab({
 
   return (
     <>
-      <div className="tab-intro-banner">
-        Track active street closures, official Toronto RESCU intersection cameras, and live TTC buses &amp; service
-        alerts.
-      </div>
-
       <div className="wb-filter-bar">
         <div className="segmented-group subtab-seg-3 full-width-seg" role="tablist" aria-label="Mobility views">
           <button
@@ -95,21 +90,21 @@ export function RoadsTab({
             className={roadsSubTab === 'closures' ? 'seg-btn active' : 'seg-btn'}
             onClick={() => onChangeSubTab('closures')}
           >
-            Closures ({roadsData?.total_matching ?? civicSummary?.counts.road_restrictions_citywide ?? 2489})
+            Closures
           </button>
           <button
             type="button"
             className={roadsSubTab === 'cameras' ? 'seg-btn active' : 'seg-btn'}
             onClick={() => onChangeSubTab('cameras')}
           >
-            Traffic Cams ({trafficCamerasData?.total ?? civicSummary?.counts.traffic_cameras ?? 15})
+            Traffic Cams
           </button>
           <button
             type="button"
             className={roadsSubTab === 'ttc' ? 'seg-btn active' : 'seg-btn'}
             onClick={() => onChangeSubTab('ttc')}
           >
-            Live TTC ({liveTtcData?.total_vehicles ?? 0})
+            Live TTC
           </button>
         </div>
 

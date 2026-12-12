@@ -40,13 +40,13 @@ export function QuickStartBar({
           Ask Civic Twin
         </button>
         <button type="button" className="quickstart-pill" onClick={onFocusSearch}>
-          Look up an address
+          Search Address
         </button>
         <button type="button" className="quickstart-pill" onClick={onExploreNeighbourhoods}>
-          Explore a neighbourhood
+          Neighbourhoods
         </button>
         <button type="button" className="quickstart-pill" onClick={onCompareSites}>
-          Compare sites
+          Compare
         </button>
         <button type="button" className="quickstart-pill" onClick={onOpenProjects}>
           Projects ({projectsCount})
@@ -56,7 +56,7 @@ export function QuickStartBar({
             type="button"
             className="quickstart-pill quickstart-pill-accent"
             onClick={onOpenDossier}
-            title="Open the preloaded Site Dossier panel"
+            title="Open Site Dossier"
           >
             Inspect {siteLabel}
           </button>
@@ -67,10 +67,10 @@ export function QuickStartBar({
         type="button"
         className="freshness-pill"
         onClick={onOpenFreshness}
-        title="Inspect dataset provenance, update dates, and synthetic vs official labels"
+        title="Dataset provenance & freshness audit"
       >
         <span className="freshness-dot" aria-hidden="true" />
-        <span>Toronto Open Data · As of {summaryAsOf}</span>
+        <span>Data: {summaryAsOf}</span>
       </button>
     </div>
   );

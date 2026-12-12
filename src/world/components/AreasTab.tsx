@@ -35,9 +35,6 @@ export function AreasTab({
 }: AreasTabProps) {
   return (
     <>
-      <div className="tab-intro-banner">
-        Compare all 158 Toronto neighbourhoods by active development, construction value, and road closures.
-      </div>
       <div className="wb-filter-bar">
         <div className="wb-header-row">
           <span className="wb-count-copy">
@@ -72,7 +69,7 @@ export function AreasTab({
         <input
           type="search"
           className="civic-input"
-          placeholder="Filter 158 neighbourhoods (e.g. Annex, Scarborough)…"
+          placeholder="Filter neighbourhoods…"
           value={nbhdQuery}
           onChange={(e) => onChangeQuery(e.target.value)}
         />

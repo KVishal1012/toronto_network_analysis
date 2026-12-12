@@ -101,10 +101,10 @@ const TORONTO_DISTRICTS: { id: string; label: string; lon: number; lat: number }
 ];
 
 const SOLAR_DATE_CONFIG: Record<SolarDatePreset, { iso: string; offset: number; shortLabel: string }> = {
-  spring_equinox: { iso: '2026-03-21', offset: -4, shortLabel: 'Mar 21 Eqx' },
-  summer_solstice: { iso: '2026-06-21', offset: -4, shortLabel: 'Jun 21 Sum' },
-  autumn_equinox: { iso: '2026-09-21', offset: -4, shortLabel: 'Sep 21 Eqx' },
-  winter_solstice: { iso: '2026-12-21', offset: -5, shortLabel: 'Dec 21 Win' },
+  spring_equinox: { iso: '2026-03-21', offset: -4, shortLabel: 'Mar 21' },
+  summer_solstice: { iso: '2026-06-21', offset: -4, shortLabel: 'Jun 21' },
+  autumn_equinox: { iso: '2026-09-21', offset: -4, shortLabel: 'Sep 21' },
+  winter_solstice: { iso: '2026-12-21', offset: -5, shortLabel: 'Dec 21' },
 };
 
 const SAMPLE_ENTERPRISE_GEOJSON = {
@@ -1632,7 +1632,7 @@ export function WorldApp() {
                     onChange={(e) => setShowPlanningApps(e.target.checked)}
                   />
                   <div>
-                    <span>Zoning &amp; Site Proposals (25.7k)</span>
+                    <span>Proposals ({civicSummary?.counts.planning_applications ? `${(civicSummary.counts.planning_applications / 1000).toFixed(1)}k` : '25.8k'})</span>
                     <small>Rezoning, Official Plan, condo &amp; site plan filings</small>
                   </div>
                 </label>
@@ -1643,7 +1643,7 @@ export function WorldApp() {
                     onChange={(e) => setShowCitywidePermits(e.target.checked)}
                   />
                   <div>
-                    <span>Active Building Permits (192k)</span>
+                    <span>Building Permits ({civicSummary?.counts.citywide_building_permits ? `${(civicSummary.counts.citywide_building_permits / 1000).toFixed(1)}k` : '193.7k'})</span>
                     <small>Active construction, renovations &amp; excavation</small>
                   </div>
                 </label>
@@ -1789,31 +1789,29 @@ export function WorldApp() {
               </button>
             </div>
 
-            {/* TAB 1: DEVELOPMENT APPLICATIONS & ACTIVE BUILDING PERMITS */}
+            {/* TAB 1: DEVELOPMENT PROPOSALS & BUILDING PERMITS */}
             {activeTab === 'applications' && (
               <>
-                <div className="tab-intro-banner">
-                  Browse City of Toronto zoning &amp; site plan proposals (rezoning, Official Plan, condo &amp; site plan
-                  filings) and active building permits. Click any record to inspect it on the map.
-                </div>
                 <div className="wb-filter-bar">
                   <div className="segmented-group full-width-seg">
                     <button
                       type="button"
                       className={pipelineView === 'apps' ? 'seg-btn active' : 'seg-btn'}
+                      title={`Planning & Rezoning Proposals (${civicSummary?.counts.planning_applications.toLocaleString() ?? '25,760'})`}
                       onClick={() => setPipelineView('apps')}
                     >
-                      Zoning &amp; Site Proposals ({civicSummary?.counts.planning_applications.toLocaleString() ?? '25,760'})
+                      Proposals ({civicSummary?.counts.planning_applications.toLocaleString() ?? '25,760'})
                     </button>
                     <button
                       type="button"
                       className={pipelineView === 'permits' ? 'seg-btn active' : 'seg-btn'}
+                      title={`Building Permits (${civicSummary?.counts.citywide_building_permits.toLocaleString() ?? '193,735'})`}
                       onClick={() => {
                         setPipelineView('permits');
                         setShowCitywidePermits(true);
                       }}
                     >
-                      Building Permits ({civicSummary?.counts.citywide_building_permits.toLocaleString() ?? '192,048'})
+                      Permits ({civicSummary?.counts.citywide_building_permits.toLocaleString() ?? '193,735'})
                     </button>
                   </div>
                 </div>
@@ -1823,7 +1821,7 @@ export function WorldApp() {
                     <div className="wb-filter-bar">
                       <div className="wb-header-row">
                         <span className="wb-count-copy">
-                          <strong>{appsData?.total_matching.toLocaleString() ?? '—'}</strong> matching AIC records
+                          <strong>{appsData?.total_matching.toLocaleString() ?? '—'}</strong> proposals
                         </span>
                         <button
                           type="button"
@@ -2123,13 +2121,9 @@ export function WorldApp() {
             {/* TAB 5: SAVED WATCHLIST & ON-DEMAND SIMULATORS */}
             {activeTab === 'tools' && (
               <div className="wb-scroll-list">
-                <div className="tab-intro-banner" style={{ borderRadius: 7, border: '1px solid var(--border-subtle)' }}>
-                  Compare saved parcels side-by-side, replay past studies, or run shadow, housing &amp; 15-minute access
-                  analysis on any Toronto site.
-                </div>
                 <details className="tool-accordion">
                   <summary>
-                    <span>Saved Sites Watchlist ({watchlist.length})</span>
+                    <span>Saved Sites ({watchlist.length})</span>
                     {watchlist.length > 0 && (
                       <button
                         type="button"
@@ -2222,7 +2216,7 @@ export function WorldApp() {
 
                 <details className="tool-accordion">
                   <summary>
-                    <span>Saved Scenarios History ({savedScenarios.length})</span>
+                    <span>Scenario History ({savedScenarios.length})</span>
                     <button
                       type="button"
                       className="mini-btn"
@@ -2291,7 +2285,7 @@ export function WorldApp() {
 
                 <details className="tool-accordion">
                   <summary>
-                    <span>Shadow, Sun-Access &amp; Housing Yield (Citywide)</span>
+                    <span>Shadow, Sun-Access &amp; Yield</span>
                     <span className="pill pill-blue">Scenario</span>
                   </summary>
                   <div className="tool-accordion-body">
@@ -2491,36 +2485,31 @@ export function WorldApp() {
 
                 <details className="tool-accordion">
                   <summary>
-                    <span>15-Min City &amp; EMS Isochrones (Citywide)</span>
+                    <span>15-Min Walk &amp; EMS Access</span>
                     <span className="pill pill-emerald">Citywide</span>
                   </summary>
                   <div className="tool-accordion-body">
-                    <p className="record-desc">
-                      Computes real street-network catchment areas from your origin along Toronto Centreline roads
-                      (walk 4.8 km/h, cycle 15 km/h, or EMS speed), factoring in active road closures and TTC stops
-                      within 5 min.
-                    </p>
                     <div className="segmented-group full-width-seg">
                       <button
                         type="button"
                         className={accessMode === 'walk' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
                         onClick={() => setAccessMode('walk')}
                       >
-                        Walk 5/10/15m
+                        Walk (15m)
                       </button>
                       <button
                         type="button"
                         className={accessMode === 'cycle' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
                         onClick={() => setAccessMode('cycle')}
                       >
-                        Cycle 3/6/10m
+                        Cycle (10m)
                       </button>
                       <button
                         type="button"
                         className={accessMode === 'ems_drive' ? 'seg-btn seg-btn-emerald active' : 'seg-btn'}
                         onClick={() => setAccessMode('ems_drive')}
                       >
-                        EMS 2/4/6m
+                        EMS (6m)
                       </button>
                     </div>
                     <div className="form-row-2">
