@@ -883,7 +883,7 @@ def get_citywide_site_dossier(
             # 2. Zoning By-law 569-2013 & Height Overlay at site (or within 25 m if click was on sidewalk edge)
             cur.execute(
                 """
-                SELECT zn_zone, zn_holding, fsi_total, density, units
+                SELECT zn_zone, zn_holding, fsi_total, density, units, attributes
                 FROM zoning_areas
                 WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 20.0)
                 ORDER BY ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)) ASC
@@ -1054,6 +1054,69 @@ def get_citywide_site_dossier(
                 )
                 ec_row = cur.fetchone()
 
+            # 6b. Regulatory Overlays (Heritage Register & MTSA) + Committee of Adjustment Precedents
+            heritage_records: list[dict[str, Any]] = []
+            mtsa_records: list[dict[str, Any]] = []
+            nearby_coa: list[dict[str, Any]] = []
+
+            cur.execute("SELECT to_regclass('public.planning_overlays') AS ov_tbl, to_regclass('public.coa_decisions') AS coa_tbl")
+            reg_tbls = cur.fetchone()
+            if reg_tbls and reg_tbls["ov_tbl"]:
+                cur.execute(
+                    """
+                    SELECT overlay_id, overlay_type, name, designation, reference_code,
+                           ROUND(ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952))::numeric, 0)::float AS distance_m
+                    FROM planning_overlays
+                    WHERE (overlay_type = 'heritage' AND ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 30.0))
+                       OR (overlay_type = 'mtsa' AND ST_Intersects(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)))
+                    ORDER BY overlay_type ASC, distance_m ASC
+                    LIMIT 10
+                    """,
+                    (x_m, y_m, x_m, y_m, x_m, y_m),
+                )
+                for r in cur.fetchall():
+                    item = {
+                        "overlay_id": str(r["overlay_id"]),
+                        "name": str(r["name"]),
+                        "designation": r["designation"],
+                        "reference_code": r["reference_code"],
+                        "distance_m": float(r["distance_m"]),
+                    }
+                    if r["overlay_type"] == "heritage":
+                        heritage_records.append(item)
+                    elif r["overlay_type"] == "mtsa":
+                        mtsa_records.append(item)
+
+            if reg_tbls and reg_tbls["coa_tbl"]:
+                cur.execute(
+                    """
+                    SELECT coa_id, reference_num, address, hearing_date, decision, application_type, description,
+                           lon::float, lat::float,
+                           ROUND(ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952))::numeric, 0)::float AS distance_m
+                    FROM coa_decisions
+                    WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 250.0)
+                    ORDER BY ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)) ASC,
+                             hearing_date DESC NULLS LAST
+                    LIMIT 8
+                    """,
+                    (x_m, y_m, x_m, y_m, x_m, y_m),
+                )
+                for r in cur.fetchall():
+                    nearby_coa.append(
+                        {
+                            "coa_id": str(r["coa_id"]),
+                            "reference_num": str(r["reference_num"]),
+                            "address": r["address"],
+                            "hearing_date": r["hearing_date"].isoformat() if r["hearing_date"] else None,
+                            "decision": r["decision"],
+                            "application_type": r["application_type"],
+                            "description": r["description"],
+                            "lon": round(float(r["lon"]), 6),
+                            "lat": round(float(r["lat"]), 6),
+                            "distance_m": float(r["distance_m"]),
+                        }
+                    )
+
     # 7. Nearby Citywide Road Restrictions within 350 m
     road_bundle = load_citywide_road_restrictions_cached()
     nearby_roads: list[dict[str, Any]] = []
@@ -1134,6 +1197,28 @@ def get_citywide_site_dossier(
             )
     md_lines.extend(["", f"Dossier Receipt SHA-256: `{payload_hash}`"])
 
+    z_attrs = dict(z_row.get("attributes") or {}) if z_row else {}
+    zn_string = str(z_attrs.get("ZN_STRING") or "").strip() or None
+    has_exception = str(z_attrs.get("ZN_EXCPTN") or "").strip().upper() == "Y"
+    exc_no_raw = z_attrs.get("EXCPTN_NO")
+    exception_number = int(exc_no_raw) if exc_no_raw not in (None, "", -1, -1.0) else None
+    bylaw_chapter = str(z_attrs.get("ZBL_CHAPT") or "").strip() or None
+    bylaw_section = str(z_attrs.get("ZBL_SECTN") or "").strip() or None
+    bylaw_exc_ref = str(z_attrs.get("ZBL_EXCPTN") or "").strip() or None
+    holding_id_raw = z_attrs.get("HOLDING_ID")
+    holding_id = str(holding_id_raw).strip() if holding_id_raw not in (None, "", -1) else None
+    cov_raw = z_attrs.get("COVERAGE")
+    coverage_pct = float(cov_raw) if cov_raw is not None and float(cov_raw) > 0 else None
+    prcnt_res_raw = z_attrs.get("PRCNT_RES")
+    prcnt_res = float(prcnt_res_raw) if prcnt_res_raw is not None and float(prcnt_res_raw) > 0 else None
+    prcnt_comm_raw = z_attrs.get("PRCNT_COMM")
+    prcnt_comm = float(prcnt_comm_raw) if prcnt_comm_raw is not None and float(prcnt_comm_raw) > 0 else None
+    bylaw_url = (
+        f"https://www.toronto.ca/zoning/bylaw_amendments/ZBL_NewProvision_Chapter{bylaw_chapter}.htm"
+        if bylaw_chapter
+        else "https://www.toronto.ca/city-government/planning-development/zoning-by-law-preliminary-zoning-reviews/zoning-by-law-569-2013-2/"
+    )
+
     return {
         "lon": round(lon, 6),
         "lat": round(lat, 6),
@@ -1150,7 +1235,26 @@ def get_citywide_site_dossier(
             "height_cap_m": float(zh_row["ht_label_m"]) if zh_row and zh_row["ht_label_m"] is not None else None,
             "height_cap_stories": int(zh_row["ht_stories"]) if zh_row and zh_row["ht_stories"] is not None else None,
             "height_label": zh_row["ht_string"] if zh_row else None,
+            "zn_string": zn_string,
+            "has_exception": has_exception,
+            "exception_number": exception_number,
+            "bylaw_chapter": bylaw_chapter,
+            "bylaw_section": bylaw_section,
+            "bylaw_exception_ref": bylaw_exc_ref,
+            "holding_id": holding_id,
+            "coverage_pct": coverage_pct,
+            "prcnt_res": prcnt_res,
+            "prcnt_comm": prcnt_comm,
+            "bylaw_url": bylaw_url,
         },
+        "regulatory_overlays": {
+            "is_heritage": len(heritage_records) > 0,
+            "heritage_records": heritage_records,
+            "in_mtsa": len(mtsa_records) > 0,
+            "mtsa_names": [m["name"] for m in mtsa_records],
+            "mtsa_records": mtsa_records,
+        },
+        "nearby_coa_decisions": nearby_coa,
         "building": bldg,
         "lidar_elevation": lidar.model_dump(),
         "building_permits_within_50m": permits_50m,

@@ -1,0 +1,45 @@
+name: ASTER Civic Twin Nightly Sync & Weekly Digest
+
+on:
+  schedule:
+    # 08:00 UTC (~03:00 ET) nightly Open Data sync
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+    inputs:
+      send_digests:
+        description: "Also dispatch weekly project digest emails"
+        type: boolean
+        default: false
+
+jobs:
+  nightly-open-data-sync:
+    runs-on: ubuntu-latest
+    if: vars.WORLD_DATABASE_URL != '' || secrets.WORLD_DATABASE_URL != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "httpx>=0.28,<1" "psycopg[binary]>=3.2,<4" "pydantic>=2.10,<3" \
+            "pyproj>=3.7,<4" "pyshp>=2.3,<3" "shapely>=2.0,<3" "duckdb>=1.4,<2"
+      - name: Run incremental Toronto Open Data sync (roads, cameras, applications, permits, overlays)
+        env:
+          WORLD_DATABASE_URL: ${{ secrets.WORLD_DATABASE_URL }}
+        run: |
+          python -m world_engine.ingest.refresh_open_data --apply --datasets roads,cameras,applications,permits,overlays --full-upsert --json
+      - name: Dispatch weekly watchlist digests (Mondays or manual trigger)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.send_digests || (github.event.schedule == '0 8 * * *') }}
+        env:
+          WORLD_DATABASE_URL: ${{ secrets.WORLD_DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          python - <<'PY'
+          from datetime import datetime, timezone
+          from world_engine.core.digest_notifier import dispatch_weekly_digests
+          is_monday = datetime.now(timezone.utc).weekday() == 0
+          out = dispatch_weekly_digests(dry_run=not is_monday)
+          print(out)
+          PY

@@ -8,11 +8,13 @@ import { AreasTab } from './components/AreasTab';
 import { CivicCopilotModal } from './components/CivicCopilotModal';
 import { DataFreshnessModal } from './components/DataFreshnessModal';
 import { EnergyTab } from './components/EnergyTab';
+import { PricingUpgradeModal } from './components/PricingUpgradeModal';
 import { ProjectWatchlistModal } from './components/ProjectWatchlistModal';
 import { QuickStartBar } from './components/QuickStartBar';
 import { RoadsTab, type RoadsSubTab } from './components/RoadsTab';
 import { SiteDossierDrawer } from './components/SiteDossierDrawer';
 import { WorkspaceAuthModal } from './components/WorkspaceAuthModal';
+import { IS_ENTERPRISE_UTILITY } from './edition';
 import { downloadTextFile, exportRowsToCsv } from './csvExport';
 import { evaluateBylawCompliance } from './feasibility';
 import {
@@ -254,6 +256,7 @@ export function WorldApp() {
   const [freshnessModalOpen, setFreshnessModalOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<WorkspaceUser | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
 
   // Saved Watchlist
@@ -794,7 +797,8 @@ export function WorldApp() {
     name: string;
     description: string;
     ward_focus: string | null;
-    visibility?: 'team' | 'private';
+    visibility?: 'team' | 'org' | 'private';
+    alert_frequency?: 'none' | 'weekly' | 'daily';
   }) {
     setBusyAction(`Creating project "${payload.name}"…`);
     try {
@@ -1560,6 +1564,16 @@ export function WorldApp() {
                         Sync 2D&rarr;3D
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      onClick={() => {
+                        setLayersMenuOpen(false);
+                        setPricingModalOpen(true);
+                      }}
+                    >
+                      Plans &amp; Branding
+                    </button>
                   </div>
                 </div>
                 <label className="layer-check-item">
@@ -1660,13 +1674,15 @@ export function WorldApp() {
                     <small>Scheduled subway, LRT &amp; bus movement</small>
                   </div>
                 </label>
-                <label className="layer-check-item">
-                  <input type="checkbox" checked={showSubsurface} onChange={(e) => setShowSubsurface(e.target.checked)} />
-                  <div>
-                    <span>Underground Pipelines (Demo / Upload)</span>
-                    <small>Buried gas lines &amp; safety setback zones</small>
-                  </div>
-                </label>
+                {IS_ENTERPRISE_UTILITY && (
+                  <label className="layer-check-item">
+                    <input type="checkbox" checked={showSubsurface} onChange={(e) => setShowSubsurface(e.target.checked)} />
+                    <div>
+                      <span>Underground Pipelines (Demo / Upload)</span>
+                      <small>Buried gas lines &amp; safety setback zones</small>
+                    </div>
+                  </label>
+                )}
               </div>
             )}
           </div>
@@ -2588,85 +2604,87 @@ export function WorldApp() {
                   </div>
                 </details>
 
-                <details className="tool-accordion">
-                  <summary>
-                    <span>Subsurface Utilities &amp; BYON Pipelines</span>
-                    <span className="pill pill-amber">CSA Z662</span>
-                  </summary>
-                  <div className="tool-accordion-body">
-                    <label className="checkbox-inline">
-                      <input
-                        type="checkbox"
-                        checked={showSubsurface}
-                        onChange={(e) => setShowSubsurface(e.target.checked)}
-                      />
-                      <span>Show Subsurface Mains &amp; PIR Buffer</span>
-                    </label>
-                    <label className="checkbox-inline">
-                      <input
-                        type="checkbox"
-                        checked={subsurfaceXray}
-                        onChange={(e) => setSubsurfaceXray(e.target.checked)}
-                      />
-                      <span>3D X-Ray Building Transparency</span>
-                    </label>
-                    <div className="form-row-2">
-                      <select className="civic-select" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
-                        {tenants.map((t) => (
-                          <option key={t.tenant_id} value={t.tenant_id}>
-                            {t.tenant_id} ({t.segment_count})
-                          </option>
-                        ))}
-                      </select>
-                      <button type="button" className="mini-btn" onClick={() => setByonModalOpen(true)}>
-                        + Upload Pipes
-                      </button>
-                    </div>
-                    {audit && showSubsurface && (
-                      <div className="kpi-grid">
-                        <div className="kpi-box">
-                          <span className="kpi-label">PIR Radius</span>
-                          <strong className="kpi-value text-danger">{audit.pir_m.toFixed(1)} m</strong>
-                          <span className="kpi-sub">{audit.buildings_in_pir} buildings inside</span>
-                        </div>
-                        <div className="kpi-box">
-                          <span className="kpi-label">Recommended Class</span>
-                          <strong className="kpi-value text-amber">Class {audit.recommended_class_location}</strong>
-                          <span className="kpi-sub">{audit.four_plus_storey_proxy_in_200m} high-rises</span>
-                        </div>
+                {IS_ENTERPRISE_UTILITY && (
+                  <details className="tool-accordion">
+                    <summary>
+                      <span>Subsurface Utilities &amp; BYON Pipelines</span>
+                      <span className="pill pill-amber">CSA Z662</span>
+                    </summary>
+                    <div className="tool-accordion-body">
+                      <label className="checkbox-inline">
+                        <input
+                          type="checkbox"
+                          checked={showSubsurface}
+                          onChange={(e) => setShowSubsurface(e.target.checked)}
+                        />
+                        <span>Show Subsurface Mains &amp; PIR Buffer</span>
+                      </label>
+                      <label className="checkbox-inline">
+                        <input
+                          type="checkbox"
+                          checked={subsurfaceXray}
+                          onChange={(e) => setSubsurfaceXray(e.target.checked)}
+                        />
+                        <span>3D X-Ray Building Transparency</span>
+                      </label>
+                      <div className="form-row-2">
+                        <select className="civic-select" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+                          {tenants.map((t) => (
+                            <option key={t.tenant_id} value={t.tenant_id}>
+                              {t.tenant_id} ({t.segment_count})
+                            </option>
+                          ))}
+                        </select>
+                        <button type="button" className="mini-btn" onClick={() => setByonModalOpen(true)}>
+                          + Upload Pipes
+                        </button>
                       </div>
-                    )}
-                    <div className="form-row-2">
-                      <button
-                        type="button"
-                        className="mini-btn"
-                        disabled={!showSubsurface || !!busyAction}
-                        onClick={() => void handleRunCascade()}
-                      >
-                        30m Cascade Sim
-                      </button>
-                      <button
-                        type="button"
-                        className="mini-btn"
-                        disabled={!showSubsurface || !!busyAction}
-                        onClick={() => void handleExportBrief()}
-                      >
-                        Export SHA Brief
-                      </button>
-                    </div>
-                    {showSubsurface &&
-                      pipelines?.anomalies.slice(0, 2).map((a) => (
+                      {audit && showSubsurface && (
+                        <div className="kpi-grid">
+                          <div className="kpi-box">
+                            <span className="kpi-label">PIR Radius</span>
+                            <strong className="kpi-value text-danger">{audit.pir_m.toFixed(1)} m</strong>
+                            <span className="kpi-sub">{audit.buildings_in_pir} buildings inside</span>
+                          </div>
+                          <div className="kpi-box">
+                            <span className="kpi-label">Recommended Class</span>
+                            <strong className="kpi-value text-amber">Class {audit.recommended_class_location}</strong>
+                            <span className="kpi-sub">{audit.four_plus_storey_proxy_in_200m} high-rises</span>
+                          </div>
+                        </div>
+                      )}
+                      <div className="form-row-2">
                         <button
-                          key={a.anomaly_id}
                           type="button"
                           className="mini-btn"
-                          onClick={() => void handleRunIntegrityDig(a.anomaly_id)}
+                          disabled={!showSubsurface || !!busyAction}
+                          onClick={() => void handleRunCascade()}
                         >
-                          Dig Sim: {a.anomaly_id} ({a.depth_pct}%)
+                          30m Cascade Sim
                         </button>
-                      ))}
-                  </div>
-                </details>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          disabled={!showSubsurface || !!busyAction}
+                          onClick={() => void handleExportBrief()}
+                        >
+                          Export SHA Brief
+                        </button>
+                      </div>
+                      {showSubsurface &&
+                        pipelines?.anomalies.slice(0, 2).map((a) => (
+                          <button
+                            key={a.anomaly_id}
+                            type="button"
+                            className="mini-btn"
+                            onClick={() => void handleRunIntegrityDig(a.anomaly_id)}
+                          >
+                            Dig Sim: {a.anomaly_id} ({a.depth_pct}%)
+                          </button>
+                        ))}
+                    </div>
+                  </details>
+                )}
               </div>
             )}
           </aside>
@@ -2846,6 +2864,7 @@ export function WorldApp() {
             projects={projects}
             activeProjectId={activeProjectId}
             shadowHousing={shadowHousing}
+            currentUser={currentUser}
             onClose={() => setDrawerState((prev) => resolveDrawerState('close-dossier', prev, isCompactViewport))}
             onToggleSaveSite={toggleSaveActiveSite}
             onSaveSiteToProject={handleSaveSiteToProject}
@@ -2925,7 +2944,21 @@ export function WorldApp() {
         <WorkspaceAuthModal
           currentUser={currentUser}
           onAuthChanged={handleAuthChanged}
+          onOpenPricing={() => setPricingModalOpen(true)}
           onClose={() => setAuthModalOpen(false)}
+        />
+      )}
+
+      {/* COMMERCIAL PLANS, WHITE-LABEL BRANDING & TEAM INVITES MODAL */}
+      {pricingModalOpen && (
+        <PricingUpgradeModal
+          currentUser={currentUser}
+          onUserUpdated={(u) => setCurrentUser(u)}
+          onRequireAuth={() => {
+            setPricingModalOpen(false);
+            setAuthModalOpen(true);
+          }}
+          onClose={() => setPricingModalOpen(false)}
         />
       )}
 

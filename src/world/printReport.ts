@@ -155,7 +155,24 @@ function openPrintHtml(title: string, bodyHtml: string, fallbackFilename: string
   }, 220);
 }
 
-export function printSiteDossierReport(dossier: SiteDossier): void {
+export interface ReportBranding {
+  firmName?: string | null;
+  preparedBy?: string | null;
+}
+
+const LEGAL_DISCLAIMER =
+  'Preliminary informational screening only based on City of Toronto Open Data (OGL-Toronto). Does not constitute legal advice or a Registered Professional Planner (RPP) planning opinion; verify site-specific By-law 569-2013 exceptions and Official Plan amendments before submission.';
+
+function formatBrandKicker(defaultLabel: string, branding?: ReportBranding | null): string {
+  const firm = branding?.firmName?.trim();
+  const author = branding?.preparedBy?.trim();
+  if (firm && author) return `${escapeHtml(firm)} · Prepared by ${escapeHtml(author)} · ${escapeHtml(defaultLabel)}`;
+  if (firm) return `${escapeHtml(firm)} · ${escapeHtml(defaultLabel)}`;
+  if (author) return `Prepared by ${escapeHtml(author)} · ${escapeHtml(defaultLabel)}`;
+  return `Toronto Civic Twin · ${escapeHtml(defaultLabel)}`;
+}
+
+export function printSiteDossierReport(dossier: SiteDossier, branding?: ReportBranding | null): void {
   const siteTitle =
     dossier.matched_address ||
     dossier.building?.feature_id ||
@@ -204,7 +221,7 @@ export function printSiteDossierReport(dossier: SiteDossier): void {
   const body = `
     <header class="report-header">
       <div>
-        <div class="brand-kicker">ASTER Civic · City of Toronto Spatial Dossier</div>
+        <div class="brand-kicker">${formatBrandKicker('City of Toronto Spatial Dossier', branding)}</div>
         <h1>${escapeHtml(siteTitle)}</h1>
         <div class="subtitle">${escapeHtml(dossier.ward_name || 'City of Toronto')} · WGS84 ${dossier.lat.toFixed(
           5
@@ -277,7 +294,7 @@ export function printSiteDossierReport(dossier: SiteDossier): void {
     </table>
 
     <footer class="footer">
-      <span>Sources: City of Toronto Open Data (3D Massing, Zoning 569-2013, AIC, Road Restrictions, 2023 LiDAR) · Ontario EWRB 2024</span>
+      <span>${escapeHtml(LEGAL_DISCLAIMER)}</span>
       <span>SHA-256: <code>${escapeHtml(dossier.dossier_sha256.slice(0, 24))}…</code></span>
     </footer>
   `;
@@ -289,7 +306,10 @@ export function printSiteDossierReport(dossier: SiteDossier): void {
   );
 }
 
-export function printSiteComparisonReport(comparison: SiteComparisonResponse): void {
+export function printSiteComparisonReport(
+  comparison: SiteComparisonResponse,
+  branding?: ReportBranding | null
+): void {
   const thCells = comparison.sites.map((s) => `<th>${escapeHtml(s.display_label)}</th>`).join('');
   const makeRow = (label: string, fn: (s: SiteComparisonResponse['sites'][number]) => string) =>
     `<tr><th>${escapeHtml(label)}</th>${comparison.sites.map((s) => `<td>${fn(s)}</td>`).join('')}</tr>`;
@@ -331,7 +351,7 @@ export function printSiteComparisonReport(comparison: SiteComparisonResponse): v
   const body = `
     <header class="report-header">
       <div>
-        <div class="brand-kicker">ASTER Civic · Side-by-Side Watchlist Comparison</div>
+        <div class="brand-kicker">${formatBrandKicker('Side-by-Side Watchlist Comparison', branding)}</div>
         <h1>Toronto Site Comparison (${comparison.count} Sites)</h1>
         <div class="subtitle">Deterministic EPSG:2952 Zoning, Massing, LiDAR, AIC Pipeline &amp; Energy Benchmarks</div>
       </div>
@@ -345,7 +365,7 @@ export function printSiteComparisonReport(comparison: SiteComparisonResponse): v
       <tbody>${rowsHtml}</tbody>
     </table>
     <footer class="footer">
-      <span>Sources: City of Toronto Open Data &amp; Ontario EWRB 2024</span>
+      <span>${escapeHtml(LEGAL_DISCLAIMER)}</span>
       <span>Comparison SHA-256: <code>${escapeHtml(comparison.comparison_sha256.slice(0, 24))}…</code></span>
     </footer>
   `;
@@ -451,16 +471,20 @@ export function printPreAppScreeningMemo(
   dossier: SiteDossier,
   result: BylawFeasibilityResult,
   proposed: { heightM: number; storeys: number; lotAreaM2: number; gfaM2: number },
-  shadowHousing?: ShadowHousingResult | null
+  shadowHousing?: ShadowHousingResult | null,
+  branding?: ReportBranding | null
 ): void {
   const title = dossier.matched_address || `Toronto Site (${dossier.lat.toFixed(5)}, ${dossier.lon.toFixed(5)})`;
   const flagItems = result.flags.map((f) => `<li>${escapeHtml(f)}</li>`).join('');
   const nextStepItems = result.nextSteps.map((s) => `<li>${escapeHtml(s)}</li>`).join('');
+  const exceptionLine = dossier.zoning.zn_string
+    ? `${dossier.zoning.zn_string}${dossier.zoning.has_exception && dossier.zoning.exception_number ? ` (Exception x${dossier.zoning.exception_number})` : ''}`
+    : result.zoningLabel;
 
   const body = `
     <header class="report-header">
       <div>
-        <div class="brand-kicker">ASTER Civic · Pre-Application By-law 569-2013 Screening Memo</div>
+        <div class="brand-kicker">${formatBrandKicker('Pre-Application By-law 569-2013 Screening Memo', branding)}</div>
         <h1>${escapeHtml(title)}</h1>
         <div class="subtitle">${
           dossier.neighbourhood_name ? `${escapeHtml(dossier.neighbourhood_name)} · ` : ''
@@ -476,7 +500,7 @@ export function printPreAppScreeningMemo(
       <div class="kpi-card">
         <div class="k">Approval Pathway</div>
         <div class="v">${escapeHtml(result.pathwayLabel)}</div>
-        <div class="s">${escapeHtml(result.zoningLabel)}</div>
+        <div class="s">${escapeHtml(exceptionLine)}</div>
       </div>
       <div class="kpi-card">
         <div class="k">Proposed Height</div>
@@ -522,7 +546,7 @@ export function printPreAppScreeningMemo(
     <ol>${nextStepItems}</ol>
 
     <footer class="footer">
-      <span>Preliminary screening based on City of Toronto Open Data (By-law 569-2013 &amp; 2023 LiDAR). Not an official City Planning ruling.</span>
+      <span>${escapeHtml(LEGAL_DISCLAIMER)}</span>
       <span>SHA-256: <code>${escapeHtml(dossier.dossier_sha256.slice(0, 20))}…</code></span>
     </footer>
   `;

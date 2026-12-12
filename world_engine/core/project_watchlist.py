@@ -50,6 +50,9 @@ CREATE INDEX IF NOT EXISTS idx_civic_project_items_proj ON civic_project_items (
 
 ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS owner_email TEXT;
 ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'team';
+ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS org_id TEXT;
+ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS is_showcase BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS alert_frequency TEXT NOT NULL DEFAULT 'none';
 """
 
 
@@ -126,7 +129,9 @@ def _serialize_project(
         "description": str(row.get("description") or ""),
         "ward_focus": row.get("ward_focus"),
         "owner_email": row.get("owner_email"),
+        "org_id": row.get("org_id"),
         "visibility": str(row.get("visibility") or "team"),
+        "alert_frequency": str(row.get("alert_frequency") or "none"),
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
         "item_count": len(items),
@@ -139,31 +144,28 @@ def list_civic_projects(
     dsn: str | None = None,
     *,
     current_user_email: str | None = None,
+    current_org_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Return team projects plus private projects owned by `current_user_email`."""
+    """Return shared/showcase projects plus org-scoped & personal private projects."""
     email_norm = current_user_email.strip().lower() if current_user_email and current_user_email.strip() else None
+    org_norm = current_org_id.strip() if current_org_id and current_org_id.strip() else None
     with get_connection(dsn) as conn:
         ensure_project_tables(conn)
         with conn.cursor() as cur:
-            if email_norm:
-                cur.execute(
-                    """
-                    SELECT project_id, name, description, ward_focus, owner_email, visibility, created_at, updated_at
-                    FROM civic_projects
-                    WHERE COALESCE(visibility, 'team') <> 'private' OR owner_email = %s
-                    ORDER BY updated_at DESC, created_at DESC, project_id DESC
-                    """,
-                    (email_norm,),
+            cur.execute(
+                """
+                SELECT project_id, name, description, ward_focus, owner_email, org_id,
+                       visibility, alert_frequency, created_at, updated_at
+                FROM civic_projects
+                WHERE (
+                    COALESCE(visibility, 'team') = 'team'
+                    OR (COALESCE(visibility, 'team') = 'org' AND %s::text IS NOT NULL AND org_id = %s::text)
+                    OR (COALESCE(visibility, 'team') = 'private' AND %s::text IS NOT NULL AND LOWER(owner_email) = %s::text)
                 )
-            else:
-                cur.execute(
-                    """
-                    SELECT project_id, name, description, ward_focus, owner_email, visibility, created_at, updated_at
-                    FROM civic_projects
-                    WHERE COALESCE(visibility, 'team') <> 'private'
-                    ORDER BY updated_at DESC, created_at DESC, project_id DESC
-                    """
-                )
+                ORDER BY updated_at DESC, created_at DESC, project_id DESC
+                """,
+                (org_norm, org_norm, email_norm, email_norm),
+            )
             proj_rows = cur.fetchall()
             cur.execute(
                 """
@@ -194,15 +196,18 @@ def get_civic_project(
     dsn: str | None = None,
     *,
     current_user_email: str | None = None,
+    current_org_id: str | None = None,
 ) -> dict[str, Any]:
-    """Return a single civic project with its items, enforcing private ownership."""
+    """Return a single civic project with its items, enforcing org & private ownership."""
     email_norm = current_user_email.strip().lower() if current_user_email and current_user_email.strip() else None
+    org_norm = current_org_id.strip() if current_org_id and current_org_id.strip() else None
     with get_connection(dsn) as conn:
         ensure_project_tables(conn)
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT project_id, name, description, ward_focus, owner_email, visibility, created_at, updated_at
+                SELECT project_id, name, description, ward_focus, owner_email, org_id,
+                       visibility, alert_frequency, created_at, updated_at
                 FROM civic_projects
                 WHERE project_id = %s
                 """,
@@ -211,8 +216,12 @@ def get_civic_project(
             pr = cur.fetchone()
             if not pr:
                 raise KeyError(f"Civic project '{project_id}' not found.")
-            if str(pr.get("visibility") or "team") == "private":
+            vis = str(pr.get("visibility") or "team")
+            if vis == "private":
                 if not email_norm or str(pr.get("owner_email") or "").lower() != email_norm:
+                    raise KeyError(f"Civic project '{project_id}' not found.")
+            elif vis == "org":
+                if not org_norm or str(pr.get("org_id") or "") != org_norm:
                     raise KeyError(f"Civic project '{project_id}' not found.")
             cur.execute(
                 """
@@ -234,28 +243,38 @@ def create_civic_project(
     description: str = "",
     ward_focus: str | None = None,
     owner_email: str | None = None,
+    org_id: str | None = None,
     visibility: str = "team",
+    alert_frequency: str = "none",
     dsn: str | None = None,
 ) -> dict[str, Any]:
-    """Create a new team or private civic watchlist project."""
+    """Create a new team, org-scoped, or private civic watchlist project."""
     clean_name = name.strip()
     if not clean_name:
         raise ValueError("Project name cannot be empty.")
     project_id = f"proj_{uuid.uuid4().hex[:10]}"
     clean_ward = ward_focus.strip() if ward_focus and ward_focus.strip() else None
     clean_owner = owner_email.strip().lower() if owner_email and owner_email.strip() else None
-    clean_vis = "private" if (visibility == "private" and clean_owner) else "team"
+    clean_org = org_id.strip() if org_id and org_id.strip() else None
+    if visibility == "private" and clean_owner:
+        clean_vis = "private"
+    elif visibility == "org" and clean_org:
+        clean_vis = "org"
+    else:
+        clean_vis = "team"
+    clean_freq = alert_frequency if alert_frequency in ("none", "weekly", "daily") else "none"
 
     with get_connection(dsn) as conn:
         ensure_project_tables(conn)
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO civic_projects (project_id, name, description, ward_focus, owner_email, visibility)
-                VALUES (%s, %s, %s, %s, %s, %s)
-                RETURNING project_id, name, description, ward_focus, owner_email, visibility, created_at, updated_at
+                INSERT INTO civic_projects (project_id, name, description, ward_focus, owner_email, org_id, visibility, alert_frequency)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING project_id, name, description, ward_focus, owner_email, org_id,
+                          visibility, alert_frequency, created_at, updated_at
                 """,
-                (project_id, clean_name, description.strip(), clean_ward, clean_owner, clean_vis),
+                (project_id, clean_name, description.strip(), clean_ward, clean_owner, clean_org, clean_vis, clean_freq),
             )
             pr = cur.fetchone()
         conn.commit()
@@ -357,9 +376,15 @@ def render_civic_project_markdown(
     dsn: str | None = None,
     *,
     current_user_email: str | None = None,
+    current_org_id: str | None = None,
 ) -> str:
     """Render a shareable Markdown Civic Project Brief for stakeholder distribution."""
-    project = get_civic_project(project_id, dsn=dsn, current_user_email=current_user_email)
+    project = get_civic_project(
+        project_id,
+        dsn=dsn,
+        current_user_email=current_user_email,
+        current_org_id=current_org_id,
+    )
     counts = {"site": 0, "neighbourhood": 0, "application": 0, "permit": 0}
     for item in project["items"]:
         it = item["item_type"]

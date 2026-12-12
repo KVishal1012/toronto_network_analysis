@@ -36,8 +36,19 @@ gcloud builds submit --config cloudbuild.yaml --substitutions=_REGION=northameri
 |---|---|---|
 | `WORLD_DATABASE_URL` | `postgresql://127.0.0.1:5433/toronto_world` | PostGIS connection DSN |
 | `WORLD_SERVE_STATIC` | `0` (`1` in Docker/Cloud) | Serves built `dist-world/` assets & `world.html` directly from FastAPI |
+| `VITE_EDITION` | `planning` (`enterprise` unlocks utility demo layers) | Controls commercial planning vs utility demo UI |
+| `WORLD_ENFORCE_QUOTAS` | `0` (`1` in production SaaS) | Enforces daily Free tier quotas (10 dossiers, 5 Copilot asks) |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | unset (Founding Pilot contact mode) | Enables Stripe Checkout & webhook plan activation |
+| `RESEND_API_KEY` / `SMTP_HOST` | unset (dry-run mode) | Sends automated weekly project digest emails |
+| `WORLD_ADMIN_TOKEN` | unset | Authorizes `POST /v1/admin/orgs/{org_id}/plan` |
 | `PORT` | `8050` | HTTP bind port (set automatically by Cloud Run / Render) |
 | `WORLD_CORS_ORIGINS` | `http://127.0.0.1:5180,http://localhost:5180` | Comma-separated allowed CORS origins |
+
+### Database Migration to Cloud PostGIS
+```bash
+export WORLD_DATABASE_URL="postgresql://user:pass@host:5432/toronto_world"
+./deploy/cloud_run_migrate.sh
+```
 
 ## 4. Automated CI (`.github/workflows/civic-twin-ci.yml`)
 

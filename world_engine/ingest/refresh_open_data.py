@@ -11,11 +11,13 @@ Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
+import io
 import json
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,7 @@ from world_engine.core.traffic_cameras import (
     sync_traffic_cameras_from_ckan,
 )
 from world_engine.db import get_connection
+from world_engine.ingest.load_planning_overlays import sync_planning_overlays_from_ckan
 
 CKAN_PACKAGES: dict[str, str] = {
     "development_applications": "https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=development-applications",
@@ -163,7 +166,217 @@ def _sync_ckan_package_metadata(package_id: str, dataset_id: str, title: str, ds
     }
 
 
-def apply_live_open_data_sync(datasets: list[str] | None = None, dsn: str | None = None) -> dict[str, Any]:
+def _parse_iso_date(val: Any) -> date | None:
+    s = str(val or "").strip()
+    if not s:
+        return None
+    try:
+        return date.fromisoformat(s[:10])
+    except ValueError:
+        return None
+
+
+def sync_planning_applications_live(*, dsn: str | None = None, limit_rows: int = 2000) -> dict[str, Any]:
+    """Incrementally upsert newest Toronto AIC development applications from CKAN datastore."""
+    pkg_url = CKAN_PACKAGES["development_applications"]
+    pkg = httpx.get(pkg_url, timeout=15.0, follow_redirects=True).json().get("result") or {}
+    resources = pkg.get("resources") or []
+    ds_res = next((r for r in resources if r.get("datastore_active")), None)
+    if not ds_res:
+        return _sync_ckan_package_metadata("development-applications", "toronto-aic-applications", "Development Applications (AIC)", dsn=dsn)
+
+    rid = str(ds_res["id"])
+    ds_resp = httpx.get(
+        f"https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id={rid}&limit={limit_rows}&sort=_id%20desc",
+        timeout=25.0,
+        follow_redirects=True,
+    )
+    ds_resp.raise_for_status()
+    records = (ds_resp.json().get("result") or {}).get("records") or []
+    rows_to_upsert: list[tuple[Any, ...]] = []
+    for r in records:
+        app_num = str(r.get("APPLICATION_NUMBER") or r.get("REFERENCE_FILE#") or "").strip()
+        if not app_num:
+            continue
+        geom_raw = r.get("geometry")
+        lon = r.get("LONGITUDE") or r.get("LON")
+        lat = r.get("LATITUDE") or r.get("LAT")
+        if geom_raw and isinstance(geom_raw, dict):
+            coords = geom_raw.get("coordinates")
+            if isinstance(coords, list) and len(coords) >= 2:
+                lon, lat = coords[0], coords[1]
+        try:
+            lon_f = float(lon)
+            lat_f = float(lat)
+        except (TypeError, ValueError):
+            continue
+        app_id = str(r.get("_id") or app_num)
+        street_num = str(r.get("STREET_NUM") or "").strip()
+        street_name = str(r.get("STREET_NAME") or "").strip()
+        addr = str(r.get("ADDRESS") or f"{street_num} {street_name}".strip() or app_num)
+        rows_to_upsert.append(
+            (
+                app_id,
+                "toronto-aic-applications",
+                app_num,
+                str(r.get("APPLICATION_TYPE") or "").strip() or None,
+                str(r.get("STATUS") or "Under Review").strip(),
+                _parse_iso_date(r.get("DATE_SUBMITTED")),
+                addr,
+                str(r.get("WARD_NAME") or "").strip() or None,
+                str(r.get("DESCRIPTION") or "").strip()[:800] or None,
+                str(r.get("APPLICATION_URL") or "").strip() or None,
+                lon_f,
+                lat_f,
+                lon_f,
+                lat_f,
+            )
+        )
+
+    upserted = 0
+    if rows_to_upsert:
+        with get_connection(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO planning_applications (
+                        application_id, dataset_id, application_num, application_type, status,
+                        date_submitted, address, ward_name, description, application_url, lon, lat, geom_2952
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        ST_Transform(ST_SetSRID(ST_MakePoint(%s, %s), 4326), 2952)
+                    )
+                    ON CONFLICT (application_id) DO UPDATE SET
+                        status = EXCLUDED.status,
+                        description = COALESCE(EXCLUDED.description, planning_applications.description),
+                        application_url = COALESCE(EXCLUDED.application_url, planning_applications.application_url)
+                    """,
+                    rows_to_upsert,
+                )
+                cur.execute(
+                    """
+                    UPDATE datasets SET retrieved_at = NOW(), quality_notes = %s
+                    WHERE dataset_id = 'toronto-aic-applications'
+                    """,
+                    (f"Incremental CKAN upsert ({len(rows_to_upsert):,} rows checked)",),
+                )
+            conn.commit()
+        upserted = len(rows_to_upsert)
+
+    return {"dataset": "toronto-aic-applications", "mode": "full_upsert", "upserted": upserted}
+
+
+def sync_building_permits_live(*, dsn: str | None = None, limit_rows: int = 2000) -> dict[str, Any]:
+    """Incrementally upsert active Toronto Building Permits via CKAN CSV + address_points geocoding."""
+    pkg_url = CKAN_PACKAGES["building_permits"]
+    pkg = httpx.get(pkg_url, timeout=15.0, follow_redirects=True).json().get("result") or {}
+    resources = pkg.get("resources") or []
+    csv_res = next(
+        (r for r in resources if "CSV" in str(r.get("format") or "").upper() and r.get("url")),
+        None,
+    )
+    if not csv_res:
+        return _sync_ckan_package_metadata("building-permits-active-permits", "toronto-building-permits-active", "Active Building Permits", dsn=dsn)
+
+    resp = httpx.get(str(csv_res["url"]), timeout=35.0, follow_redirects=True)
+    resp.raise_for_status()
+    rows_to_upsert: list[tuple[Any, ...]] = []
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT address_point_id, lon::float AS lon, lat::float AS lat, full_address FROM address_points")
+            by_geo = {str(r["address_point_id"]): (float(r["lon"]), float(r["lat"]), str(r["full_address"])) for r in cur.fetchall()}
+
+        reader = csv.DictReader(io.StringIO(resp.text))
+        for rec in reader:
+            pnum = str(rec.get("PERMIT_NUM") or "").strip()
+            gid = str(rec.get("GEO_ID") or "").strip()
+            hit = by_geo.get(gid)
+            if not pnum or not hit:
+                continue
+            lon_f, lat_f, full_addr = hit
+            ptype = str(rec.get("PERMIT_TYPE") or "Building Permit").strip()
+            work = str(rec.get("WORK") or "").strip()
+            gd = any(k in f"{ptype} {work}".upper() for k in ("NEW BUILDING", "DEMOLITION", "EXCAVATION", "SHORING", "FOUNDATION"))
+            try:
+                cost = float(rec["EST_CONST_COST"]) if rec.get("EST_CONST_COST") else None
+            except ValueError:
+                cost = None
+            try:
+                units_c = int(float(rec.get("DWELLING_UNITS_CREATED") or 0))
+            except ValueError:
+                units_c = 0
+            try:
+                units_l = int(float(rec.get("DWELLING_UNITS_LOST") or 0))
+            except ValueError:
+                units_l = 0
+            rows_to_upsert.append(
+                (
+                    f"perm-{pnum}",
+                    "toronto-building-permits-active",
+                    pnum,
+                    ptype,
+                    str(rec.get("STRUCTURE_TYPE") or "").strip() or None,
+                    work or None,
+                    str(rec.get("STATUS") or "Active").strip(),
+                    _parse_iso_date(rec.get("APPLICATION_DATE")),
+                    _parse_iso_date(rec.get("ISSUED_DATE")),
+                    full_addr,
+                    str(rec.get("POSTAL") or "").strip() or None,
+                    gid,
+                    str(rec.get("DESCRIPTION") or "").strip()[:600] or None,
+                    str(rec.get("BUILDER_NAME") or "").strip() or None,
+                    units_c,
+                    units_l,
+                    cost,
+                    gd,
+                    lon_f,
+                    lat_f,
+                    lon_f,
+                    lat_f,
+                )
+            )
+            if len(rows_to_upsert) >= limit_rows:
+                break
+
+        if rows_to_upsert:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO citywide_building_permits (
+                        permit_id, dataset_id, permit_num, permit_type, structure_type, work_type, status,
+                        application_date, issued_date, address, postal, geo_id, description, builder_name,
+                        dwelling_units_created, dwelling_units_lost, est_const_cost, ground_disturbance_flag,
+                        lon, lat, geom_2952
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        ST_Transform(ST_SetSRID(ST_MakePoint(%s, %s), 4326), 2952)
+                    )
+                    ON CONFLICT (permit_id) DO UPDATE SET
+                        status = EXCLUDED.status,
+                        issued_date = COALESCE(EXCLUDED.issued_date, citywide_building_permits.issued_date),
+                        est_const_cost = COALESCE(EXCLUDED.est_const_cost, citywide_building_permits.est_const_cost)
+                    """,
+                    rows_to_upsert,
+                )
+                cur.execute(
+                    """
+                    UPDATE datasets SET retrieved_at = NOW(), quality_notes = %s
+                    WHERE dataset_id = 'toronto-building-permits-active'
+                    """,
+                    (f"Incremental CKAN CSV upsert ({len(rows_to_upsert):,} rows checked)",),
+                )
+            conn.commit()
+    return {"dataset": "toronto-building-permits-active", "mode": "full_upsert", "upserted": len(rows_to_upsert)}
+
+
+def apply_live_open_data_sync(
+    datasets: list[str] | None = None,
+    dsn: str | None = None,
+    *,
+    full_upsert: bool = False,
+) -> dict[str, Any]:
     """Run idempotent live sync for selected City of Toronto Open Data datasets and record receipt."""
     selected = [d.strip().lower() for d in (datasets or ["roads", "cameras"]) if d.strip()]
     run_id = f"sync_{uuid.uuid4().hex[:10]}"
@@ -187,11 +400,15 @@ def apply_live_open_data_sync(datasets: list[str] | None = None, dsn: str | None
 
     if "applications" in selected:
         try:
-            results["applications"] = _sync_ckan_package_metadata(
-                "development-applications",
-                "toronto-aic-applications",
-                "Development Applications (AIC)",
-                dsn=dsn,
+            results["applications"] = (
+                sync_planning_applications_live(dsn=dsn)
+                if full_upsert
+                else _sync_ckan_package_metadata(
+                    "development-applications",
+                    "toronto-aic-applications",
+                    "Development Applications (AIC)",
+                    dsn=dsn,
+                )
             )
             updated.append("applications")
         except Exception as exc:  # noqa: BLE001
@@ -199,15 +416,26 @@ def apply_live_open_data_sync(datasets: list[str] | None = None, dsn: str | None
 
     if "permits" in selected:
         try:
-            results["permits"] = _sync_ckan_package_metadata(
-                "building-permits-active-permits",
-                "toronto-building-permits-active",
-                "Active Building Permits",
-                dsn=dsn,
+            results["permits"] = (
+                sync_building_permits_live(dsn=dsn)
+                if full_upsert
+                else _sync_ckan_package_metadata(
+                    "building-permits-active-permits",
+                    "toronto-building-permits-active",
+                    "Active Building Permits",
+                    dsn=dsn,
+                )
             )
             updated.append("permits")
         except Exception as exc:  # noqa: BLE001
             errors["permits"] = str(exc)
+
+    if "overlays" in selected:
+        try:
+            results["overlays"] = sync_planning_overlays_from_ckan(dsn=dsn)
+            updated.append("overlays")
+        except Exception as exc:  # noqa: BLE001
+            errors["overlays"] = str(exc)
 
     if "metadata" in selected:
         results["metadata"] = run_freshness_audit(check_ckan=True)["upstream_ckan"]
@@ -284,13 +512,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--datasets",
         default="roads,cameras",
-        help="Comma-separated datasets for --apply (roads,cameras,metadata).",
+        help="Comma-separated datasets for --apply (roads,cameras,applications,permits,overlays,metadata).",
     )
+    parser.add_argument("--full-upsert", action="store_true", help="Perform incremental row-level upserts for applications/permits.")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output.")
     args = parser.parse_args(argv)
 
     if args.apply:
-        report = apply_live_open_data_sync([s.strip() for s in str(args.datasets).split(",") if s.strip()])
+        report = apply_live_open_data_sync(
+            [s.strip() for s in str(args.datasets).split(",") if s.strip()],
+            full_upsert=bool(args.full_upsert),
+        )
         if args.json:
             print(json.dumps(report, indent=2))
         else:

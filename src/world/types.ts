@@ -1016,7 +1016,23 @@ export interface WorkspaceUser {
   email: string;
   display_name: string;
   role: string;
+  org_id?: string | null;
+  org_name?: string | null;
+  org_role?: string;
+  plan_tier?: string;
+  seat_limit?: number;
+  brand_display_name?: string | null;
   created_at: string | null;
+}
+
+export interface BillingPlanInfo {
+  tier: string;
+  name: string;
+  price_cad_monthly: number;
+  seat_limit: number;
+  dossiers_per_day: number | null;
+  copilot_per_day: number | null;
+  features: string[];
 }
 
 export interface AuthMeResponse {
@@ -1098,7 +1114,49 @@ export interface SiteDossier {
     height_cap_m: number | null;
     height_cap_stories: number | null;
     height_label: string | null;
+    zn_string?: string | null;
+    has_exception?: boolean;
+    exception_number?: number | null;
+    bylaw_chapter?: string | null;
+    bylaw_section?: string | null;
+    bylaw_exception_ref?: string | null;
+    holding_id?: string | null;
+    coverage_pct?: number | null;
+    prcnt_res?: number | null;
+    prcnt_comm?: number | null;
+    bylaw_url?: string | null;
   };
+  regulatory_overlays?: {
+    is_heritage: boolean;
+    heritage_records: Array<{
+      overlay_id: string;
+      name: string;
+      designation: string | null;
+      reference_code: string | null;
+      distance_m: number;
+    }>;
+    in_mtsa: boolean;
+    mtsa_names: string[];
+    mtsa_records: Array<{
+      overlay_id: string;
+      name: string;
+      designation: string | null;
+      reference_code: string | null;
+      distance_m: number;
+    }>;
+  };
+  nearby_coa_decisions?: Array<{
+    coa_id: string;
+    reference_num: string;
+    address: string | null;
+    hearing_date: string | null;
+    decision: string | null;
+    application_type: string | null;
+    description: string | null;
+    lon: number;
+    lat: number;
+    distance_m: number;
+  }>;
   building: {
     feature_id: string;
     source_building_id: string;

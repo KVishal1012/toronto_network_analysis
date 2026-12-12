@@ -18,8 +18,8 @@ import {
   formatCurrencyCAD,
   impactPillClass,
 } from '../humanize';
-import { printPreAppScreeningMemo, printSiteDossierReport } from '../printReport';
-import type { CivicProject, ShadowHousingResult, SiteDossier } from '../types';
+import { printPreAppScreeningMemo, printSiteDossierReport, type ReportBranding } from '../printReport';
+import type { CivicProject, ShadowHousingResult, SiteDossier, WorkspaceUser } from '../types';
 
 interface SiteDossierDrawerProps {
   siteDossier: SiteDossier | null;
@@ -28,6 +28,7 @@ interface SiteDossierDrawerProps {
   projects: CivicProject[];
   activeProjectId: string | null;
   shadowHousing?: ShadowHousingResult | null;
+  currentUser?: WorkspaceUser | null;
   onClose: () => void;
   onToggleSaveSite: () => void;
   onSaveSiteToProject: (args: {
@@ -47,6 +48,7 @@ export function SiteDossierDrawer({
   projects,
   activeProjectId,
   shadowHousing,
+  currentUser,
   onClose,
   onToggleSaveSite,
   onSaveSiteToProject,
@@ -90,8 +92,16 @@ export function SiteDossierDrawer({
       proposedHeightM,
       proposedLotAreaM2,
       shadedOpenSpaceM2: shadowHousing?.shaded_open_space_m2_sweep,
+      znString: siteDossier.zoning.zn_string,
+      exceptionNumber: siteDossier.zoning.exception_number,
+      isHeritage: siteDossier.regulatory_overlays?.is_heritage,
+      inMtsa: siteDossier.regulatory_overlays?.in_mtsa,
     });
   }, [siteDossier, proposedHeightM, proposedLotAreaM2, shadowHousing]);
+
+  const reportBranding: ReportBranding | null = currentUser
+    ? { firmName: currentUser.brand_display_name || currentUser.org_name, preparedBy: currentUser.display_name }
+    : null;
 
   const effectiveProjectId = targetProjectId || activeProjectId || projects[0]?.project_id || '';
   const nearestCam = siteDossier?.nearby_traffic_cameras?.[0] ?? null;
@@ -175,7 +185,7 @@ export function SiteDossierDrawer({
             <button type="button" className="mini-btn" onClick={() => onView3D(siteDossier)}>
               View 3D
             </button>
-            <button type="button" className="mini-btn" onClick={() => printSiteDossierReport(siteDossier)}>
+            <button type="button" className="mini-btn" onClick={() => printSiteDossierReport(siteDossier, reportBranding)}>
               Print / PDF
             </button>
             <button type="button" className="mini-btn" onClick={() => onRunAccessibility(siteDossier)}>
@@ -302,7 +312,8 @@ export function SiteDossierDrawer({
                         lotAreaM2: proposedLotAreaM2,
                         gfaM2: feasibility.estimatedGfaM2,
                       },
-                      shadowHousing
+                      shadowHousing,
+                      reportBranding
                     )
                   }
                 >
@@ -323,7 +334,8 @@ export function SiteDossierDrawer({
                           lotAreaM2: proposedLotAreaM2,
                           gfaM2: feasibility.estimatedGfaM2,
                         },
-                        shadowHousing
+                        shadowHousing,
+                        reportBranding
                       ),
                       'text/markdown;charset=utf-8'
                     )
@@ -402,6 +414,29 @@ export function SiteDossierDrawer({
             </div>
             {siteDossier.building && (
               <dl className="inspector-dl">
+                {siteDossier.zoning.zn_string && (
+                  <>
+                    <dt>Full Zoning Label</dt>
+                    <dd>
+                      <code>{siteDossier.zoning.zn_string}</code>
+                      {siteDossier.zoning.has_exception && siteDossier.zoning.exception_number
+                        ? ` · Exception (x${siteDossier.zoning.exception_number})`
+                        : ''}
+                    </dd>
+                  </>
+                )}
+                {siteDossier.zoning.bylaw_url && (
+                  <>
+                    <dt>By-law 569-2013</dt>
+                    <dd>
+                      <a href={siteDossier.zoning.bylaw_url} target="_blank" rel="noreferrer">
+                        {siteDossier.zoning.bylaw_chapter
+                          ? `Open Chapter ${siteDossier.zoning.bylaw_chapter} (${siteDossier.zoning.bylaw_section || '569-2013'}) ↗`
+                          : 'Open City By-law 569-2013 Text ↗'}
+                      </a>
+                    </dd>
+                  </>
+                )}
                 <dt>Existing Building</dt>
                 <dd>
                   {siteDossier.building.max_height_m !== null
@@ -412,6 +447,62 @@ export function SiteDossierDrawer({
                 <dt>Data Source</dt>
                 <dd>{siteDossier.building.building_source || 'City of Toronto 3D Massing'}</dd>
               </dl>
+            )}
+          </section>
+
+          <section className="dossier-section" data-testid="regulatory-overlays-section">
+            <h3>Heritage, MTSA &amp; Committee of Adjustment (250 m)</h3>
+            <div className="inline-actions" style={{ marginBottom: 8 }}>
+              <span
+                className={
+                  siteDossier.regulatory_overlays?.is_heritage ? 'pill pill-amber' : 'pill pill-slate'
+                }
+              >
+                {siteDossier.regulatory_overlays?.is_heritage
+                  ? `Heritage Listed/Designated (${siteDossier.regulatory_overlays.heritage_records.length})`
+                  : 'No Heritage Listing ≤30m'}
+              </span>
+              <span
+                className={siteDossier.regulatory_overlays?.in_mtsa ? 'pill pill-emerald' : 'pill pill-slate'}
+              >
+                {siteDossier.regulatory_overlays?.in_mtsa
+                  ? `MTSA: ${siteDossier.regulatory_overlays.mtsa_names.join(', ')}`
+                  : 'Outside MTSA Boundary'}
+              </span>
+            </div>
+            {siteDossier.regulatory_overlays?.heritage_records &&
+              siteDossier.regulatory_overlays.heritage_records.length > 0 && (
+                <ul className="mini-list" style={{ marginBottom: 8 }}>
+                  {siteDossier.regulatory_overlays.heritage_records.slice(0, 3).map((h) => (
+                    <li key={h.overlay_id}>
+                      <strong>{h.name}</strong>
+                      <span className="record-meta">
+                        {h.designation || 'Heritage Register'}
+                        {h.reference_code ? ` · By-law ${h.reference_code}` : ''} ({h.distance_m} m)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            {!siteDossier.nearby_coa_decisions || siteDossier.nearby_coa_decisions.length === 0 ? (
+              <p className="record-desc">No Committee of Adjustment precedents recorded within 250 m.</p>
+            ) : (
+              <ul className="mini-list">
+                {siteDossier.nearby_coa_decisions.slice(0, 5).map((coa) => (
+                  <li key={coa.coa_id}>
+                    <div className="wb-header-row">
+                      <strong>
+                        {coa.reference_num} · {coa.address || 'Nearby Parcel'}
+                      </strong>
+                      <span className={appStatusPillClass(coa.decision)}>{coa.decision || 'Recorded'}</span>
+                    </div>
+                    <span className="record-meta">
+                      {coa.application_type || 'MV'} · {coa.hearing_date || 'Recent'} ({coa.distance_m} m away)
+                    </span>
+                    {coa.description && <p className="record-desc">{coa.description.slice(0, 180)}{coa.description.length > 180 ? '…' : ''}</p>}
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
 

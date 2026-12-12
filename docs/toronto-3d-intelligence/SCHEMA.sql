@@ -474,3 +474,76 @@ CREATE TABLE IF NOT EXISTS civic_sessions (
 
 ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS owner_email TEXT;
 ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'team';
+
+-- 12. Commercial Organizations, Entitlements, Usage Metering & Planning Overlays (Sprint H)
+CREATE TABLE IF NOT EXISTS civic_orgs (
+    org_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    slug TEXT UNIQUE NOT NULL,
+    plan_tier TEXT NOT NULL DEFAULT 'free'
+        CHECK (plan_tier IN ('free', 'pilot', 'pro', 'firm', 'enterprise')),
+    seat_limit INTEGER NOT NULL DEFAULT 3,
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT,
+    brand_display_name TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE civic_users ADD COLUMN IF NOT EXISTS org_id TEXT REFERENCES civic_orgs(org_id);
+ALTER TABLE civic_users ADD COLUMN IF NOT EXISTS org_role TEXT NOT NULL DEFAULT 'owner';
+ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS org_id TEXT REFERENCES civic_orgs(org_id);
+ALTER TABLE civic_projects ADD COLUMN IF NOT EXISTS is_showcase BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS civic_org_invites (
+    invite_code TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES civic_orgs(org_id) ON DELETE CASCADE,
+    invited_email TEXT,
+    created_by TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS civic_password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES civic_users(user_id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS civic_usage_events (
+    event_id BIGSERIAL PRIMARY KEY,
+    actor_key TEXT NOT NULL,
+    org_id TEXT,
+    event_type TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_usage_actor_day ON civic_usage_events (actor_key, event_type, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS planning_overlays (
+    overlay_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    overlay_type TEXT NOT NULL CHECK (overlay_type IN ('heritage', 'mtsa', 'secondary_plan')),
+    name TEXT NOT NULL,
+    designation TEXT,
+    reference_code TEXT,
+    attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
+    geom_2952 GEOMETRY(Geometry, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_planning_overlays_geom ON planning_overlays USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_planning_overlays_type ON planning_overlays (overlay_type);
+
+CREATE TABLE IF NOT EXISTS coa_decisions (
+    coa_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    reference_num TEXT NOT NULL,
+    address TEXT,
+    hearing_date DATE,
+    decision TEXT,
+    application_type TEXT,
+    description TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_coa_decisions_geom ON coa_decisions USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_coa_decisions_date ON coa_decisions (hearing_date DESC NULLS LAST);

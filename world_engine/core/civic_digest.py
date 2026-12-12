@@ -168,9 +168,15 @@ def get_project_change_digest(
     days: int = 90,
     dsn: str | None = None,
     current_user_email: str | None = None,
+    current_org_id: str | None = None,
 ) -> dict[str, Any]:
     """Return newest planning filings & active building permits near any pinned project item."""
-    project = get_civic_project(project_id, dsn=dsn, current_user_email=current_user_email)
+    project = get_civic_project(
+        project_id,
+        dsn=dsn,
+        current_user_email=current_user_email,
+        current_org_id=current_org_id,
+    )
     items = project.get("items") or []
 
     if not items:

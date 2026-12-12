@@ -39,9 +39,19 @@ from world_engine.core.byon_upload import (
     ingest_byon_upload,
     list_available_tenants,
 )
+from world_engine.core.billing import (
+    PLAN_CATALOG,
+    QuotaExceededError,
+    check_and_record_usage,
+    create_stripe_checkout_session,
+    handle_stripe_webhook_event,
+    set_org_plan,
+    verify_stripe_signature,
+)
 from world_engine.core.cascade_physics import CascadeSimulationResult, run_cascade_simulation
 from world_engine.core.civic_copilot import ask_civic_copilot
 from world_engine.core.civic_digest import get_civic_change_digest, get_project_change_digest
+from world_engine.core.digest_notifier import render_project_digest_email
 from world_engine.core.civic_workbench import (
     compare_citywide_sites,
     get_civic_summary,
@@ -67,10 +77,15 @@ from world_engine.core.project_watchlist import (
 )
 from world_engine.core.traffic_cameras import fetch_camera_snapshot_bytes, query_traffic_cameras
 from world_engine.core.workspace_auth import (
+    confirm_password_reset,
+    create_org_invite,
+    get_org_summary,
     get_user_by_token,
     login_user,
     logout_session,
     register_user,
+    request_password_reset,
+    update_org_branding,
 )
 from world_engine.ingest.refresh_open_data import apply_live_open_data_sync
 from world_engine.core.scenario_history import delete_saved_scenario, list_saved_scenarios
@@ -231,7 +246,8 @@ class CivicProjectCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     description: str = Field("", max_length=600)
     ward_focus: str | None = Field(None, max_length=120)
-    visibility: str = Field("team", pattern="^(team|private)$")
+    visibility: str = Field("team", pattern="^(team|org|private)$")
+    alert_frequency: str = Field("none", pattern="^(none|weekly|daily)$")
 
 
 class CivicAskRequest(BaseModel):
@@ -243,11 +259,41 @@ class AuthRegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
     display_name: str = Field(..., min_length=2, max_length=120)
     role: str = Field("planner", pattern="^(planner|developer|resident|admin)$")
+    org_name: str | None = Field(None, max_length=120)
+    invite_code: str | None = Field(None, max_length=40)
 
 
 class AuthLoginRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=160)
     password: str = Field(..., min_length=1, max_length=128)
+
+
+class OrgBrandingRequest(BaseModel):
+    brand_display_name: str = Field(..., min_length=2, max_length=120)
+
+
+class OrgInviteRequest(BaseModel):
+    invited_email: str | None = Field(None, max_length=160)
+
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: str = Field(..., min_length=6, max_length=160)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class CheckoutRequest(BaseModel):
+    plan_tier: str = Field(..., pattern="^(pilot|pro|firm)$")
+    success_url: str = Field("http://127.0.0.1:5180/world.html?billing=success", max_length=400)
+    cancel_url: str = Field("http://127.0.0.1:5180/world.html?billing=cancel", max_length=400)
+
+
+class AdminPlanRequest(BaseModel):
+    plan_tier: str = Field(..., pattern="^(free|pilot|pro|firm|enterprise)$")
+    seat_limit: int | None = Field(None, ge=1, le=500)
 
 
 def _extract_session_token(request: Request) -> str | None:
@@ -1031,11 +1077,23 @@ def civic_energy(
 
 @app.get("/v1/civic/site-dossier")
 def civic_site_dossier(
+    request: Request,
     lon: float = Query(...),
     lat: float = Query(...),
     feature_id: str | None = Query(None),
 ) -> dict[str, Any]:
     """Resolve full Zoning, Massing, LiDAR, AIC Applications, Road Ops & EWRB dossier for any Toronto point."""
+    user = _resolve_current_user(request)
+    actor = user["email"] if user else (request.client.host if request.client else "anonymous")
+    try:
+        check_and_record_usage(
+            actor_key=actor,
+            org_id=user.get("org_id") if user else None,
+            plan_tier=user.get("plan_tier", "free") if user else "free",
+            event_type="site_dossier",
+        )
+    except QuotaExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     try:
         return get_citywide_site_dossier(lon=lon, lat=lat, feature_id=feature_id)
     except ValueError as exc:
@@ -1161,14 +1219,17 @@ def civic_freshness() -> dict[str, Any]:
 
 @app.get("/v1/civic/projects")
 def civic_projects_list(request: Request) -> list[dict[str, Any]]:
-    """List team-shared and user-private PostGIS civic projects & planner watchlists."""
+    """List team-shared, org-scoped, and user-private PostGIS civic projects & watchlists."""
     user = _resolve_current_user(request)
-    return list_civic_projects(current_user_email=user["email"] if user else None)
+    return list_civic_projects(
+        current_user_email=user["email"] if user else None,
+        current_org_id=user.get("org_id") if user else None,
+    )
 
 
 @app.post("/v1/civic/projects")
 def civic_projects_create(req: CivicProjectCreateRequest, request: Request) -> dict[str, Any]:
-    """Create a named team or private civic watchlist project in PostGIS."""
+    """Create a named team, org-scoped, or private civic watchlist project in PostGIS."""
     user = _resolve_current_user(request)
     try:
         return create_civic_project(
@@ -1176,7 +1237,9 @@ def civic_projects_create(req: CivicProjectCreateRequest, request: Request) -> d
             description=req.description,
             ward_focus=req.ward_focus,
             owner_email=user["email"] if user else None,
+            org_id=user.get("org_id") if user else None,
             visibility=req.visibility,
+            alert_frequency=req.alert_frequency,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1187,7 +1250,11 @@ def civic_project_get(project_id: str, request: Request) -> dict[str, Any]:
     """Get a single civic project and all pinned items."""
     user = _resolve_current_user(request)
     try:
-        return get_civic_project(project_id, current_user_email=user["email"] if user else None)
+        return get_civic_project(
+            project_id,
+            current_user_email=user["email"] if user else None,
+            current_org_id=user.get("org_id") if user else None,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1235,7 +1302,11 @@ def civic_project_brief_markdown(project_id: str, request: Request) -> Response:
     """Download a shareable Markdown Civic Project Brief."""
     user = _resolve_current_user(request)
     try:
-        md = render_civic_project_markdown(project_id, current_user_email=user["email"] if user else None)
+        md = render_civic_project_markdown(
+            project_id,
+            current_user_email=user["email"] if user else None,
+            current_org_id=user.get("org_id") if user else None,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(
@@ -1258,14 +1329,45 @@ def civic_project_digest_endpoint(
             project_id,
             days=days,
             current_user_email=user["email"] if user else None,
+            current_org_id=user.get("org_id") if user else None,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/v1/civic/projects/{project_id}/digest-preview")
+def civic_project_digest_preview(
+    project_id: str,
+    request: Request,
+    days: int = Query(7, ge=1, le=90),
+) -> dict[str, Any]:
+    """Render HTML & text weekly email digest preview for a pinned project."""
+    user = _resolve_current_user(request)
+    try:
+        return render_project_digest_email(
+            project_id,
+            days=days,
+            current_user_email=user["email"] if user else None,
+            current_org_id=user.get("org_id") if user else None,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.post("/v1/civic/ask")
-def civic_copilot_ask(req: CivicAskRequest) -> dict[str, Any]:
+def civic_copilot_ask(req: CivicAskRequest, request: Request) -> dict[str, Any]:
     """Answer natural-language planning, mobility, permit & parcel queries strictly from PostGIS."""
+    user = _resolve_current_user(request)
+    actor = user["email"] if user else (request.client.host if request.client else "anonymous")
+    try:
+        check_and_record_usage(
+            actor_key=actor,
+            org_id=user.get("org_id") if user else None,
+            plan_tier=user.get("plan_tier", "free") if user else "free",
+            event_type="copilot_ask",
+        )
+    except QuotaExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     try:
         return ask_civic_copilot(req.question)
     except ValueError as exc:
@@ -1283,13 +1385,15 @@ def civic_citywide_digest(
 
 @app.post("/v1/auth/register")
 def auth_register(req: AuthRegisterRequest, response: Response) -> dict[str, Any]:
-    """Create a workspace user account and set an HttpOnly session cookie."""
+    """Create a workspace user account (with personal/joined organization) and HttpOnly session cookie."""
     try:
         user, token = register_user(
             email=req.email,
             password=req.password,
             display_name=req.display_name,
             role=req.role,
+            org_name=req.org_name,
+            invite_code=req.invite_code,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1336,6 +1440,114 @@ def auth_me(request: Request) -> dict[str, Any]:
     """Return current authenticated workspace user or anonymous indicator."""
     user = _resolve_current_user(request)
     return {"authenticated": user is not None, "user": user}
+
+
+@app.post("/v1/auth/password-reset/request")
+def auth_password_reset_request(req: PasswordResetRequest) -> dict[str, Any]:
+    """Generate a single-use password reset token (dispatched cleanly without leaking account existence)."""
+    tok = request_password_reset(req.email)
+    return {
+        "requested": True,
+        "dev_reset_token": tok if os.environ.get("WORLD_EXPOSE_RESET_TOKEN", "0") == "1" else None,
+    }
+
+
+@app.post("/v1/auth/password-reset/confirm")
+def auth_password_reset_confirm(req: PasswordResetConfirmRequest) -> dict[str, Any]:
+    """Confirm password reset using single-use token."""
+    try:
+        ok = confirm_password_reset(req.token, req.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not ok:
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset token.")
+    return {"reset": True}
+
+
+@app.get("/v1/org/me")
+def org_me(request: Request) -> dict[str, Any]:
+    """Return active organization metadata and members for the signed-in user."""
+    user = _resolve_current_user(request)
+    if not user or not user.get("org_id"):
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return get_org_summary(str(user["org_id"]))
+
+
+@app.patch("/v1/org/branding")
+def org_update_branding(req: OrgBrandingRequest, request: Request) -> dict[str, Any]:
+    """Update white-label firm name printed on Pre-App Screening PDFs & Site Dossiers."""
+    user = _resolve_current_user(request)
+    if not user or not user.get("org_id"):
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    try:
+        return update_org_branding(str(user["org_id"]), req.brand_display_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/org/invites")
+def org_create_invite(req: OrgInviteRequest, request: Request) -> dict[str, Any]:
+    """Generate a 7-day single-use team invite code for the user's organization."""
+    user = _resolve_current_user(request)
+    if not user or not user.get("org_id"):
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return create_org_invite(
+        str(user["org_id"]),
+        user["email"],
+        invited_email=req.invited_email,
+    )
+
+
+@app.get("/v1/billing/plans")
+def billing_plans() -> dict[str, Any]:
+    """Return commercial pricing tiers and seat/quota entitlements."""
+    return {"plans": list(PLAN_CATALOG.values())}
+
+
+@app.post("/v1/billing/checkout")
+def billing_checkout(req: CheckoutRequest, request: Request) -> dict[str, Any]:
+    """Create a Stripe Checkout session (or Founding Partner contact response if Stripe keys unset)."""
+    user = _resolve_current_user(request)
+    if not user or not user.get("org_id"):
+        raise HTTPException(status_code=401, detail="Sign in first to upgrade your organization plan.")
+    return create_stripe_checkout_session(
+        org_id=str(user["org_id"]),
+        user_email=user["email"],
+        plan_tier=req.plan_tier,
+        success_url=req.success_url,
+        cancel_url=req.cancel_url,
+    )
+
+
+@app.post("/v1/billing/webhook")
+async def billing_webhook(request: Request) -> dict[str, Any]:
+    """Verify Stripe webhook signature and apply subscription plan changes."""
+    payload_bytes = await request.body()
+    secret = os.environ.get("STRIPE_WEBHOOK_SECRET", "").strip()
+    if secret:
+        sig = request.headers.get("stripe-signature", "")
+        if not verify_stripe_signature(payload_bytes, sig, secret):
+            raise HTTPException(status_code=400, detail="Invalid Stripe signature.")
+    try:
+        event = json.loads(payload_bytes.decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Malformed webhook JSON.") from exc
+    return handle_stripe_webhook_event(event)
+
+
+@app.post("/v1/admin/orgs/{org_id}/plan")
+def admin_set_org_plan(org_id: str, req: AdminPlanRequest, request: Request) -> dict[str, Any]:
+    """Admin-gated endpoint to provision Founding Partner Pilot or Enterprise tiers."""
+    admin_tok = os.environ.get("WORLD_ADMIN_TOKEN", "").strip()
+    supplied = (request.headers.get("x-admin-token") or "").strip()
+    if not admin_tok or supplied != admin_tok:
+        raise HTTPException(status_code=403, detail="Invalid or missing X-Admin-Token.")
+    try:
+        return set_org_plan(org_id=org_id, plan_tier=req.plan_tier, seat_limit=req.seat_limit)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/v1/civic/ttc/live")

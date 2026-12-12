@@ -373,7 +373,8 @@ export const worldApi = {
     name: string;
     description?: string;
     ward_focus?: string | null;
-    visibility?: 'team' | 'private';
+    visibility?: 'team' | 'org' | 'private';
+    alert_frequency?: 'none' | 'weekly' | 'daily';
   }) =>
     fetchJson<CivicProject>('/v1/civic/projects', {
       method: 'POST',
@@ -466,7 +467,14 @@ export const worldApi = {
 
   getAuthMe: () => fetchJson<AuthMeResponse>('/v1/auth/me'),
 
-  register: (payload: { email: string; password: string; display_name: string; role?: string }) =>
+  register: (payload: {
+    email: string;
+    password: string;
+    display_name: string;
+    role?: string;
+    org_name?: string;
+    invite_code?: string;
+  }) =>
     fetchJson<{ user: WorkspaceUser; token: string }>('/v1/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -481,6 +489,57 @@ export const worldApi = {
     }),
 
   logout: () => fetchJson<{ logged_out: boolean }>('/v1/auth/logout', { method: 'POST' }),
+
+  requestPasswordReset: (email: string) =>
+    fetchJson<{ requested: boolean }>('/v1/auth/password-reset/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    }),
+
+  getOrgMe: () =>
+    fetchJson<{
+      org_id: string;
+      name: string;
+      slug: string;
+      plan_tier: string;
+      seat_limit: number;
+      brand_display_name: string | null;
+      member_count: number;
+      members: Array<{ user_id: string; email: string; display_name: string; org_role: string }>;
+    }>('/v1/org/me'),
+
+  updateOrgBranding: (brand_display_name: string) =>
+    fetchJson<{ org_id: string; brand_display_name: string }>('/v1/org/branding', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ brand_display_name }),
+    }),
+
+  createOrgInvite: (invited_email?: string) =>
+    fetchJson<{ invite_code: string; org_id: string; expires_at: string }>('/v1/org/invites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invited_email: invited_email || null }),
+    }),
+
+  getBillingPlans: () => fetchJson<{ plans: import('./types').BillingPlanInfo[] }>('/v1/billing/plans'),
+
+  createCheckoutSession: (plan_tier: 'pilot' | 'pro' | 'firm') =>
+    fetchJson<{ mode: string; checkout_url: string | null; message?: string }>('/v1/billing/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        plan_tier,
+        success_url: window.location.href,
+        cancel_url: window.location.href,
+      }),
+    }),
+
+  getProjectDigestPreview: (projectId: string) =>
+    fetchJson<{ subject: string; deep_link: string; html: string; text: string; apps_count: number; permits_count: number }>(
+      `/v1/civic/projects/${encodeURIComponent(projectId)}/digest-preview`
+    ),
 
   getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
 

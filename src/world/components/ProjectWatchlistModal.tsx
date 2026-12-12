@@ -23,7 +23,8 @@ interface ProjectWatchlistModalProps {
     name: string;
     description: string;
     ward_focus: string | null;
-    visibility: 'team' | 'private';
+    visibility: 'team' | 'org' | 'private';
+    alert_frequency?: 'none' | 'weekly' | 'daily';
   }) => Promise<void>;
   onDeleteProject: (projectId: string) => Promise<void>;
   onDeleteItem: (projectId: string, itemId: string) => Promise<void>;
@@ -52,7 +53,8 @@ export function ProjectWatchlistModal({
   const [name, setName] = useState('');
   const [wardFocus, setWardFocus] = useState('');
   const [description, setDescription] = useState('');
-  const [visibility, setVisibility] = useState<'team' | 'private'>('team');
+  const [visibility, setVisibility] = useState<'team' | 'org' | 'private'>('team');
+  const [alertFreq, setAlertFreq] = useState<'none' | 'weekly'>('none');
   const [creating, setCreating] = useState(false);
 
   const [detailTab, setDetailTab] = useState<'items' | 'project_digest' | 'city_digest'>('items');
@@ -90,6 +92,7 @@ export function ProjectWatchlistModal({
         description: description.trim(),
         ward_focus: wardFocus || null,
         visibility: currentUser ? visibility : 'team',
+        alert_frequency: currentUser ? alertFreq : 'none',
       });
       setName('');
       setDescription('');
@@ -150,21 +153,35 @@ export function ProjectWatchlistModal({
                     className="civic-select"
                     aria-label="Project visibility"
                     value={currentUser ? visibility : 'team'}
-                    onChange={(e) => setVisibility(e.target.value as 'team' | 'private')}
+                    onChange={(e) => setVisibility(e.target.value as 'team' | 'org' | 'private')}
                   >
-                    <option value="team">Team Shared</option>
+                    <option value="team">Public / Showcase</option>
+                    <option value="org" disabled={!currentUser}>
+                      {currentUser ? 'Firm / Org Only' : 'Org Only (Sign In)'}
+                    </option>
                     <option value="private" disabled={!currentUser}>
                       {currentUser ? 'Private (Only Me)' : 'Private (Sign In)'}
                     </option>
                   </select>
-                  <input
-                    type="text"
-                    className="civic-input"
-                    placeholder="Short goal (optional)"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                  />
+                  <select
+                    className="civic-select"
+                    aria-label="Email digest alerts"
+                    value={currentUser ? alertFreq : 'none'}
+                    onChange={(e) => setAlertFreq(e.target.value as 'none' | 'weekly')}
+                  >
+                    <option value="none">No Email Alerts</option>
+                    <option value="weekly" disabled={!currentUser}>
+                      {currentUser ? 'Weekly Email Digest' : 'Alerts (Sign In)'}
+                    </option>
+                  </select>
                 </div>
+                <input
+                  type="text"
+                  className="civic-input"
+                  placeholder="Short goal (optional)"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
                 <button type="submit" className="civic-btn-primary" disabled={creating || !name.trim()}>
                   {creating ? 'Creating…' : '+ Create Project'}
                 </button>
