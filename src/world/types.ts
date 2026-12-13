@@ -4,6 +4,8 @@
  */
 import type { Feature, FeatureCollection, Geometry, LineString, Point, Polygon, MultiPolygon } from 'geojson';
 
+export type BasemapMode = 'light' | 'toronto_topo' | 'aerial';
+
 export interface StudyAreaSummary {
   snapshot_id: string;
   tenant_id?: string;

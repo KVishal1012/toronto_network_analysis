@@ -36,6 +36,7 @@ import { buildShareUrl, parseInitialUrlState, syncUrlState, type PipelineSubView
 import type {
   AccessibilityMode,
   AccessibilityResult,
+  BasemapMode,
   BuildingsCollection,
   ByonUploadResult,
   CascadeSimulationResult,
@@ -168,6 +169,7 @@ export function WorldApp() {
 
   // Layer toggles
   const [showBuildings, setShowBuildings] = useState(true);
+  const [basemapMode, setBasemapMode] = useState<BasemapMode>('light');
   const [showParcels, setShowParcels] = useState(true);
   const [showPlanningOverlays, setShowPlanningOverlays] = useState(false);
   const [showCoaDecisions, setShowCoaDecisions] = useState(false);
@@ -2788,9 +2790,11 @@ export function WorldApp() {
                   flyToTarget={flyToTarget}
                   selectedEntity={selectedEntity}
                   renderMode={renderMode}
+                  basemapMode={basemapMode}
                   simSeconds={simSeconds}
                   googleApiKey={activeGoogleKey}
                   onSelectRenderMode={setRenderMode}
+                  onChangeBasemapMode={setBasemapMode}
                   onSetSessionGoogleKey={handleSetSessionGoogleKey}
                   onSelectEntity={setSelectedEntity}
                   onPickCoordinate={handlePickCoordinate}
@@ -2825,6 +2829,8 @@ export function WorldApp() {
                 selectedSitePoint={selectedSitePoint}
                 disabledEdgeIds={disabledEdgeIds}
                 showBuildings={showBuildings}
+                basemapMode={basemapMode}
+                onChangeBasemapMode={setBasemapMode}
                 showParcels={showParcels}
                 showPlanningOverlays={showPlanningOverlays}
                 showCoaDecisions={showCoaDecisions}

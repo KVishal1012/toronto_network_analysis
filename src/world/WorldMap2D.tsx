@@ -17,6 +17,12 @@ import {
 import type { FeatureCollection, Geometry } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
+  BASEMAP_OPTIONS,
+  TORONTO_AERIAL_2025_TILES,
+  TORONTO_TOPO_TILES,
+  resolveInitial2DStyle,
+} from './basemaps';
+import {
   formatArea,
   formatDistance,
   measurePolygonMetrics,
@@ -26,6 +32,7 @@ import { describeAppType, formatCurrencyCAD } from './humanize';
 import type {
   AccessibilityResult,
   ActiveVehiclePoint,
+  BasemapMode,
   BuildingsCollection,
   CascadeStepFrame,
   ChoroplethMetric,
@@ -75,6 +82,8 @@ interface WorldMap2DProps {
   selectedSitePoint?: { lon: number; lat: number } | null;
   disabledEdgeIds: number[];
   showBuildings?: boolean;
+  basemapMode?: BasemapMode;
+  onChangeBasemapMode?: (mode: BasemapMode) => void;
   showParcels?: boolean;
   showPlanningOverlays?: boolean;
   showCoaDecisions?: boolean;
@@ -103,37 +112,6 @@ interface WorldMap2DProps {
 
 const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
-const DAYLIGHT_CIVIC_STYLE: StyleSpecification = {
-  version: 8,
-  name: 'Toronto Daylight Civic GIS Basemap',
-  sources: {
-    'carto-light': {
-      type: 'raster',
-      tiles: [
-        'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-        'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-        'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-        'https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-      ],
-      tileSize: 256,
-      attribution: '© OpenStreetMap contributors · © CARTO · City of Toronto Open Data',
-    },
-  },
-  layers: [
-    {
-      id: 'background',
-      type: 'background',
-      paint: { 'background-color': '#eef2f6' },
-    },
-    {
-      id: 'carto-light-basemap',
-      type: 'raster',
-      source: 'carto-light',
-      paint: { 'raster-opacity': 0.96 },
-    },
-  ],
-};
-
 export function WorldMap2D({
   buildings,
   roads,
@@ -159,6 +137,8 @@ export function WorldMap2D({
   selectedSitePoint,
   disabledEdgeIds,
   showBuildings = true,
+  basemapMode = 'light',
+  onChangeBasemapMode,
   showParcels = true,
   showPlanningOverlays = false,
   showCoaDecisions = false,
@@ -234,24 +214,50 @@ export function WorldMap2D({
 
   useEffect(() => {
     if (!containerRef.current) return;
+    let cancelled = false;
+    let localMap: MapLibreMap | null = null;
     const customStyle = import.meta.env.VITE_COMMERCIAL_MAP_STYLE_URL?.trim();
 
-    const map = new MapLibreMap({
-      container: containerRef.current,
-      style: customStyle || DAYLIGHT_CIVIC_STYLE,
-      center: [-79.3984, 43.7068],
-      zoom: 14.2,
-      attributionControl: false,
-    });
+    void (async () => {
+      const initialStyle = await resolveInitial2DStyle(customStyle);
+      if (cancelled || !containerRef.current) return;
 
-    map.addControl(new NavigationControl({ showCompass: true }), 'bottom-right');
+      const map = new MapLibreMap({
+        container: containerRef.current,
+        style: initialStyle,
+        center: [-79.3984, 43.7068],
+        zoom: 14.2,
+        attributionControl: false,
+      });
+      localMap = map;
+      mapRef.current = map;
 
-    map.on('load', () => {
-      const origin = window.location.origin;
-      const appQs = appTileFilterQuery ? `?${appTileFilterQuery}` : '';
-      const permQs = permitTileFilterQuery ? `?${permitTileFilterQuery}` : '';
+      map.addControl(new NavigationControl({ showCompass: true }), 'bottom-right');
 
-      map.addSource('neighbourhoods-vt', {
+      map.on('load', () => {
+        if (cancelled) return;
+        const origin = window.location.origin;
+        const appQs = appTileFilterQuery ? `?${appTileFilterQuery}` : '';
+        const permQs = permitTileFilterQuery ? `?${permitTileFilterQuery}` : '';
+
+        map.addSource('cot-topo-src', {
+          type: 'raster',
+          tiles: [TORONTO_TOPO_TILES],
+          tileSize: 256,
+          minzoom: 10,
+          maxzoom: 21,
+          attribution: '© City of Toronto',
+        });
+        map.addSource('cot-aerial-src', {
+          type: 'raster',
+          tiles: [TORONTO_AERIAL_2025_TILES],
+          tileSize: 256,
+          minzoom: 10,
+          maxzoom: 21,
+          attribution: '© City of Toronto (2025 8cm Orthophoto)',
+        });
+
+        map.addSource('neighbourhoods-vt', {
         type: 'vector',
         tiles: [`${origin}/v1/tiles/neighbourhoods/{z}/{x}/{y}.pbf`],
         minzoom: 9,
@@ -336,6 +342,21 @@ export function WorldMap2D({
       map.addSource('selected-parcel-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('selected-site-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('measure-src', { type: 'geojson', data: EMPTY_FC });
+
+      map.addLayer({
+        id: 'cot-topo-basemap',
+        type: 'raster',
+        source: 'cot-topo-src',
+        layout: { visibility: basemapMode === 'toronto_topo' ? 'visible' : 'none' },
+        paint: { 'raster-opacity': 0.96 },
+      });
+      map.addLayer({
+        id: 'cot-aerial-basemap',
+        type: 'raster',
+        source: 'cot-aerial-src',
+        layout: { visibility: basemapMode === 'aerial' ? 'visible' : 'none' },
+        paint: { 'raster-opacity': 0.96 },
+      });
 
       map.addLayer({
         id: 'nbhd-choro-fill',
@@ -1229,12 +1250,15 @@ export function WorldMap2D({
       map.on('dragstart', () => setHoverInfo(null));
 
       setLoaded(true);
-    });
+      });
+    })();
 
-    mapRef.current = map;
     return () => {
+      cancelled = true;
       setLoaded(false);
-      map.remove();
+      if (localMap) {
+        localMap.remove();
+      }
       mapRef.current = null;
     };
   }, []);
@@ -1329,6 +1353,12 @@ export function WorldMap2D({
         '#1e3a8a',
       ]);
     }
+
+    map.setLayoutProperty('cot-topo-basemap', 'visibility', basemapMode === 'toronto_topo' ? 'visible' : 'none');
+    map.setLayoutProperty('cot-aerial-basemap', 'visibility', basemapMode === 'aerial' ? 'visible' : 'none');
+    map.setPaintProperty('buildings-vt-fill', 'fill-opacity', basemapMode === 'aerial' ? 0.36 : 0.72);
+    map.setPaintProperty('property-parcels-line', 'line-color', basemapMode === 'aerial' ? '#fde047' : '#64748b');
+    map.setPaintProperty('property-parcels-line', 'line-opacity', basemapMode === 'aerial' ? 0.8 : 0.45);
 
     map.setLayoutProperty('zoning-vt-fill', 'visibility', showZoning ? 'visible' : 'none');
     map.setLayoutProperty('zoning-vt-line', 'visibility', showZoning ? 'visible' : 'none');
@@ -1629,6 +1659,7 @@ export function WorldMap2D({
     selectedSitePoint,
     disabledEdgeIds,
     showBuildings,
+    basemapMode,
     showParcels,
     showPlanningOverlays,
     showCoaDecisions,
@@ -1709,6 +1740,21 @@ export function WorldMap2D({
               : 'Click any site to inspect')}
         </span>
         <div className="overlay-btn-row">
+          {onChangeBasemapMode && (
+            <div className="segmented-group" role="group" aria-label="Basemap style" data-testid="basemap-switcher">
+              {BASEMAP_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.title}
+                  className={basemapMode === opt.id ? 'seg-btn active' : 'seg-btn'}
+                  onClick={() => onChangeBasemapMode(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="segmented-group" role="group" aria-label="Metric measurement tool">
             <button
               type="button"

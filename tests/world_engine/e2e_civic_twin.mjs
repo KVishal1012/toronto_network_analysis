@@ -83,6 +83,12 @@ try {
     assert.equal(issue, null, `Segmented control issue on ${tabLabel}: ${issue}`);
   }
 
+  // Basemap switcher check (OpenFreeMap Light -> Toronto Map -> 2025 Aerial -> Light)
+  await page.waitForSelector('[data-testid="basemap-switcher"]', { timeout: 8000 });
+  await page.click('[data-testid="basemap-switcher"] button:has-text("Toronto Map")');
+  await page.click('[data-testid="basemap-switcher"] button:has-text("2025 Aerial")');
+  await page.click('[data-testid="basemap-switcher"] button:has-text("Light")');
+
   await assertNoSegmentedOverlap('Planning');
 
   await page.click('[role="tab"]:has-text("Energy")');

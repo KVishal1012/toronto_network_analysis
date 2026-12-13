@@ -23,9 +23,11 @@ import {
   findBuildingAtLonLat,
   simSecondsToTorontoIsoDate,
 } from './photorealHelpers';
+import { BASEMAP_OPTIONS, TORONTO_AERIAL_2025_TILES, TORONTO_TOPO_TILES } from './basemaps';
 import type {
   AccessibilityResult,
   ActiveVehiclePoint,
+  BasemapMode,
   BuildingsCollection,
   CascadeStepFrame,
   CivicApplicationsResponse,
@@ -87,9 +89,11 @@ interface WorldScene3DProps {
   flyToTarget: FlyToTarget | null;
   selectedEntity: SelectedEntity | null;
   renderMode: RenderMode3D;
+  basemapMode?: BasemapMode;
   simSeconds: number;
   googleApiKey: string;
   onSelectRenderMode: (mode: RenderMode3D) => void;
+  onChangeBasemapMode?: (mode: BasemapMode) => void;
   onSetSessionGoogleKey: (key: string) => void;
   onSelectEntity: (entity: SelectedEntity) => void;
   onPickCoordinate: (lon: number, lat: number) => void;
@@ -153,9 +157,11 @@ export function WorldScene3D({
   flyToTarget,
   selectedEntity,
   renderMode,
+  basemapMode = 'light',
   simSeconds,
   googleApiKey,
   onSelectRenderMode,
+  onChangeBasemapMode,
   onSetSessionGoogleKey,
   onSelectEntity,
   onPickCoordinate,
@@ -167,6 +173,7 @@ export function WorldScene3D({
   const bldgPrimitiveRef = useRef<Primitive | null>(null);
   const tilesetRef = useRef<Cesium3DTileset | null>(null);
   const daylightLayerRef = useRef<ImageryLayer | null>(null);
+  const daylightBasemapRef = useRef<BasemapMode | null>(null);
   const overlayRef = useRef<CustomDataSource | null>(null);
   const livePointsRef = useRef<PointPrimitiveCollection | null>(null);
   const cesiumRef = useRef<typeof import('cesium') | null>(null);
@@ -560,23 +567,34 @@ export function WorldScene3D({
       if (daylightLayerRef.current) {
         viewer.imageryLayers.remove(daylightLayerRef.current, true);
         daylightLayerRef.current = null;
+        daylightBasemapRef.current = null;
       }
       viewer.scene.globe.show = false;
       viewer.shadows = false;
       viewer.scene.backgroundColor = C.Color.fromCssColorString('#0b1628');
       if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = true;
     } else if (renderMode === 'architectural' || renderMode === 'photoreal') {
-      if (!daylightLayerRef.current && !subsurfaceXray) {
+      if (subsurfaceXray) {
+        if (daylightLayerRef.current) {
+          viewer.imageryLayers.remove(daylightLayerRef.current, true);
+          daylightLayerRef.current = null;
+          daylightBasemapRef.current = null;
+        }
+      } else if (!daylightLayerRef.current || daylightBasemapRef.current !== basemapMode) {
+        if (daylightLayerRef.current) {
+          viewer.imageryLayers.remove(daylightLayerRef.current, true);
+          daylightLayerRef.current = null;
+        }
+        const isAerial = basemapMode === 'aerial';
         const provider = new C.UrlTemplateImageryProvider({
-          url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-          subdomains: ['a', 'b', 'c', 'd'],
-          maximumLevel: 19,
-          credit: '© OpenStreetMap contributors © CARTO',
+          url: isAerial ? TORONTO_AERIAL_2025_TILES : TORONTO_TOPO_TILES,
+          maximumLevel: 20,
+          credit: isAerial
+            ? '© City of Toronto · 2025 8cm Aerial Orthophoto'
+            : '© City of Toronto Official Topo Basemap',
         });
         daylightLayerRef.current = viewer.imageryLayers.addImageryProvider(provider);
-      } else if (daylightLayerRef.current && subsurfaceXray) {
-        viewer.imageryLayers.remove(daylightLayerRef.current, true);
-        daylightLayerRef.current = null;
+        daylightBasemapRef.current = basemapMode;
       }
       viewer.scene.globe.show = true;
       viewer.scene.globe.baseColor = C.Color.fromCssColorString(subsurfaceXray ? '#0f172a' : '#e2e8f0');
@@ -591,6 +609,7 @@ export function WorldScene3D({
       if (daylightLayerRef.current) {
         viewer.imageryLayers.remove(daylightLayerRef.current, true);
         daylightLayerRef.current = null;
+        daylightBasemapRef.current = null;
       }
       viewer.scene.globe.show = true;
       viewer.scene.globe.baseColor = C.Color.fromCssColorString('#030b14');
@@ -616,7 +635,7 @@ export function WorldScene3D({
     }
 
     viewer.scene.requestRender();
-  }, [ready, renderMode, isPhotorealActive, subsurfaceXray, simSeconds, solarDateIso, solarUtcOffsetHours]);
+  }, [ready, renderMode, basemapMode, isPhotorealActive, subsurfaceXray, simSeconds, solarDateIso, solarUtcOffsetHours]);
 
   // Rebuild batched 3D buildings primitive only when Photoreal 3D Tiles are not active
   useEffect(() => {
@@ -1657,6 +1676,21 @@ export function WorldScene3D({
               Matrix
             </button>
           </div>
+          {!isPhotorealActive && onChangeBasemapMode && (
+            <div className="segmented-group" role="group" aria-label="3D basemap">
+              {BASEMAP_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.title}
+                  className={basemapMode === opt.id ? 'seg-btn active' : 'seg-btn'}
+                  onClick={() => onChangeBasemapMode(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
           {placementMode && (
             <span className="placing-pill">{pickModeLabel || 'Click any site on the map to select location'}</span>
           )}
