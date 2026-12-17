@@ -3,6 +3,18 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  FolderKanban,
+  Layers,
+  PanelLeft,
+  Sparkles,
+  User,
+} from 'lucide-react';
 import { worldApi } from './api';
 import { AreasTab } from './components/AreasTab';
 import { CivicCopilotModal } from './components/CivicCopilotModal';
@@ -10,7 +22,6 @@ import { DataFreshnessModal } from './components/DataFreshnessModal';
 import { EnergyTab } from './components/EnergyTab';
 import { PricingUpgradeModal } from './components/PricingUpgradeModal';
 import { ProjectWatchlistModal } from './components/ProjectWatchlistModal';
-import { QuickStartBar } from './components/QuickStartBar';
 import { RoadsTab, type RoadsSubTab } from './components/RoadsTab';
 import { SiteDossierDrawer } from './components/SiteDossierDrawer';
 import { WorkspaceAuthModal } from './components/WorkspaceAuthModal';
@@ -163,9 +174,51 @@ export function WorldApp() {
   );
   const { leftOpen, dossierOpen, dockBoth } = drawerState;
   const [layersMenuOpen, setLayersMenuOpen] = useState(false);
+  const [hudHidden, setHudHidden] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [syncSplitCamera, setSyncSplitCamera] = useState(true);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (leftOpen) setActivityOpen(false);
+  }, [leftOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        if (e.key === 'Escape') {
+          setSearchOpen(false);
+          target?.blur();
+        }
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        setHudHidden(false);
+        searchInputRef.current?.focus();
+      } else if (e.key === 'h' || e.key === 'H') {
+        setHudHidden((v) => !v);
+      } else if (e.key === 'l' || e.key === 'L') {
+        setHudHidden(false);
+        setLayersMenuOpen((v) => !v);
+      } else if (e.key === 'p' || e.key === 'P') {
+        setProjectsModalOpen((v) => !v);
+      } else if (e.key === 'd' || e.key === 'D') {
+        setHudHidden(false);
+        setDrawerState((prev) => resolveDrawerState(prev.leftOpen ? 'close-left' : 'open-left', prev, window.innerWidth <= COMPACT_VIEWPORT_MAX_PX));
+      } else if (e.key === 'Escape') {
+        setLayersMenuOpen(false);
+        setSearchOpen(false);
+        setActivityOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Layer toggles
   const [showBuildings, setShowBuildings] = useState(true);
@@ -1422,109 +1475,151 @@ export function WorldApp() {
 
   return (
     <div className="civic-shell">
-      {/* TOP BAR */}
-      <header className="civic-topbar">
-        <div className="brand-block">
-          <div className="brand-title-row">
-            <h1>Toronto Civic Twin</h1>
-            {showSubsurface && (
-              <span className={tenantId !== 'public_demo' ? 'safety-badge badge-enterprise' : 'safety-badge'}>
-                {tenantId === 'public_demo' ? 'PIPELINE DEMO' : `TENANT: ${tenantId}`}
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="omnibox-wrap">
-          <input
-            ref={searchInputRef}
-            type="search"
-            className="omnibox-input"
-            aria-label="Search Toronto addresses, zoning proposals, or facilities"
-            placeholder="Search any Toronto address, street, or proposal…"
-            value={searchQuery}
-            onFocus={() => searchResults.length > 0 && setSearchOpen(true)}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setSearchOpen(false);
-              if (e.key === 'Enter' && searchResults.length > 0) {
-                e.preventDefault();
-                handlePickSearchResult(searchResults[0]);
-              }
-            }}
-          />
-          {searchOpen && searchResults.length > 0 && (
-            <div className="omnibox-dropdown" role="listbox" aria-label="Search matches">
-              {searchResults.map((item) => (
-                <button
-                  key={`${item.kind}:${item.id}`}
-                  type="button"
-                  className="omnibox-item"
-                  onClick={() => handlePickSearchResult(item)}
-                >
-                  <div className="omnibox-item-top">
-                    <strong>{item.label}</strong>
-                    <span className="pill pill-slate">{item.kind.toUpperCase()}</span>
-                  </div>
-                  <small>{item.subtitle}</small>
-                </button>
-              ))}
+      {/* FLOATING FROSTED TOP HUD */}
+      <header className="hud-top-bar">
+        {!hudHidden && (
+          <div className="hud-top-left hud-glass">
+            <div className="brand-block">
+              <div className="brand-title-row">
+                <h1>Toronto Civic Twin</h1>
+                {showSubsurface && (
+                  <span className={tenantId !== 'public_demo' ? 'safety-badge badge-enterprise' : 'safety-badge'}>
+                    {tenantId === 'public_demo' ? 'PIPELINE DEMO' : `TENANT: ${tenantId}`}
+                  </span>
+                )}
+              </div>
+              <p className="brand-subtitle">
+                {(civicSummary?.counts.planning_applications ?? 25760).toLocaleString()} filings ·{' '}
+                {(civicSummary?.counts.citywide_building_permits ?? 193735).toLocaleString()} permits
+              </p>
             </div>
-          )}
-        </div>
 
-        <div className="topbar-controls">
-          <div className="segmented-group" role="group" aria-label="Viewport layout">
+            <div className="omnibox-wrap">
+              <input
+                ref={searchInputRef}
+                type="search"
+                className="omnibox-input"
+                aria-label="Search Toronto addresses, zoning proposals, or facilities"
+                placeholder="Search Toronto address or street… (/)"
+                value={searchQuery}
+                onFocus={() => searchResults.length > 0 && setSearchOpen(true)}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setSearchOpen(false);
+                  if (e.key === 'Enter' && searchResults.length > 0) {
+                    e.preventDefault();
+                    handlePickSearchResult(searchResults[0]);
+                  }
+                }}
+              />
+              {searchOpen && searchResults.length > 0 && (
+                <div className="omnibox-dropdown" role="listbox" aria-label="Search matches">
+                  {searchResults.map((item) => (
+                    <button
+                      key={`${item.kind}:${item.id}`}
+                      type="button"
+                      className="omnibox-item"
+                      onClick={() => handlePickSearchResult(item)}
+                    >
+                      <div className="omnibox-item-top">
+                        <strong>{item.label}</strong>
+                        <span className="pill pill-slate">{item.kind.toUpperCase()}</span>
+                      </div>
+                      <small>{item.subtitle}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
-              className={layout === '2d' ? 'seg-btn active' : 'seg-btn'}
-              onClick={() => setLayout('2d')}
+              className="hud-ask-pill"
+              onClick={() => setCopilotOpen(true)}
+              title="Ask Civic Twin grounded urban planning copilot"
             >
-              2D
-            </button>
-            <button
-              type="button"
-              className={layout === '3d' ? 'seg-btn active' : 'seg-btn'}
-              onClick={() => setLayout('3d')}
-            >
-              3D
-            </button>
-            <button
-              type="button"
-              className={layout === 'split' ? 'seg-btn active' : 'seg-btn'}
-              onClick={() => setLayout('split')}
-            >
-              Split
+              <Sparkles size={13} aria-hidden="true" />
+              <span>Ask Civic Twin</span>
             </button>
           </div>
+        )}
 
-          <button
-            type="button"
-            className={projectsModalOpen ? 'civic-btn active' : 'civic-btn'}
-            onClick={() => setProjectsModalOpen(true)}
-            title="Open saved PostGIS civic projects and watchlists"
-          >
-            Projects ({projects.length})
-          </button>
+        <div className={hudHidden ? 'hud-top-right hud-glass hud-top-right-solo' : 'hud-top-right hud-glass'}>
+          {!hudHidden && (
+            <>
+              <div className="segmented-group" role="group" aria-label="Viewport layout">
+                <button
+                  type="button"
+                  className={layout === '2d' ? 'seg-btn active' : 'seg-btn'}
+                  onClick={() => setLayout('2d')}
+                >
+                  2D
+                </button>
+                <button
+                  type="button"
+                  className={layout === '3d' ? 'seg-btn active' : 'seg-btn'}
+                  onClick={() => setLayout('3d')}
+                >
+                  3D
+                </button>
+                <button
+                  type="button"
+                  className={layout === 'split' ? 'seg-btn active' : 'seg-btn'}
+                  onClick={() => setLayout('split')}
+                >
+                  Split
+                </button>
+              </div>
 
-          <button
-            type="button"
-            className={authModalOpen || currentUser ? 'civic-btn active' : 'civic-btn'}
-            onClick={() => setAuthModalOpen(true)}
-            title="Manage workspace account for private watchlists"
-          >
-            {currentUser ? currentUser.display_name : 'Sign In'}
-          </button>
+              <button
+                type="button"
+                className={
+                  leftOpen
+                    ? 'hud-icon-btn rail-collapse-btn active'
+                    : 'hud-icon-btn rail-collapse-btn is-collapsed'
+                }
+                title="Toggle Explore & Simulators Drawer (D)"
+                onClick={() =>
+                  setDrawerState((prev) =>
+                    resolveDrawerState(prev.leftOpen ? 'close-left' : 'open-left', prev, isCompactViewport)
+                  )
+                }
+              >
+                <PanelLeft size={14} aria-hidden="true" />
+                <span>Explore</span>
+              </button>
 
-          <div className="layers-menu-wrap">
-            <button
-              type="button"
-              className={layersMenuOpen ? 'civic-btn active' : 'civic-btn'}
-              onClick={() => setLayersMenuOpen((v) => !v)}
-            >
-              Layers ({activeLayerCount})
-            </button>
-            {layersMenuOpen && (
+              <button
+                type="button"
+                className={projectsModalOpen ? 'hud-icon-btn active' : 'hud-icon-btn'}
+                onClick={() => setProjectsModalOpen(true)}
+                title="Saved PostGIS civic projects & watchlists (P)"
+              >
+                <FolderKanban size={14} aria-hidden="true" />
+                <span>Projects ({projects.length})</span>
+              </button>
+
+              <button
+                type="button"
+                className={authModalOpen || currentUser ? 'hud-icon-btn active' : 'hud-icon-btn'}
+                onClick={() => setAuthModalOpen(true)}
+                title="Workspace account, team invites & plan"
+              >
+                <User size={14} aria-hidden="true" />
+                <span>{currentUser ? currentUser.display_name : 'Sign In'}</span>
+              </button>
+
+              <div className="layers-menu-wrap">
+                <button
+                  type="button"
+                  className={layersMenuOpen ? 'hud-icon-btn active' : 'hud-icon-btn'}
+                  onClick={() => setLayersMenuOpen((v) => !v)}
+                  title="Map layers, districts & view options (L)"
+                >
+                  <Layers size={14} aria-hidden="true" />
+                  <span>Layers ({activeLayerCount})</span>
+                </button>
+                {layersMenuOpen && (
               <div className="layers-popover" role="dialog" aria-label="Map layers and view tools">
                 <div className="layers-popover-header">
                   <strong>View &amp; Map Layers</strong>
@@ -1720,9 +1815,22 @@ export function WorldApp() {
                     </div>
                   </label>
                 )}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </>
+          )}
+
+          <button
+            type="button"
+            className={hudHidden ? 'hud-icon-btn active' : 'hud-icon-btn'}
+            onClick={() => setHudHidden((v) => !v)}
+            title={hudHidden ? 'Show HUD (H)' : 'Hide HUD (H)'}
+            aria-label={hudHidden ? 'Show HUD' : 'Hide HUD'}
+          >
+            {hudHidden ? <Eye size={14} aria-hidden="true" /> : <EyeOff size={14} aria-hidden="true" />}
+            {hudHidden && <span>Show HUD</span>}
+          </button>
         </div>
       </header>
 
@@ -1741,7 +1849,7 @@ export function WorldApp() {
 
       {/* WORKBENCH BODY */}
       <div className="workbench-body">
-        {leftOpen && (
+        {!hudHidden && leftOpen && (
           <aside className="left-workbench-rail" aria-label="Civic Data Workbench">
             <div className="workbench-tabs" role="tablist">
               <button
@@ -2716,39 +2824,8 @@ export function WorldApp() {
           </aside>
         )}
 
-        <button
-          type="button"
-          className={leftOpen ? 'rail-collapse-btn' : 'rail-collapse-btn is-collapsed'}
-          title={leftOpen ? 'Collapse workbench panel' : 'Expand workbench panel'}
-          onClick={() =>
-            setDrawerState((prev) => resolveDrawerState(prev.leftOpen ? 'close-left' : 'open-left', prev, isCompactViewport))
-          }
-        >
-          {leftOpen ? '‹' : '›'}
-        </button>
-
-        {/* CENTER MAP / 3D VIEWPORT */}
+        {/* FULL-BLEED MAP / 3D VIEWPORT */}
         <main className="center-stage-column">
-          <QuickStartBar
-            summaryAsOf={civicSummary?.freshness?.summary_as_of || '2026-12-03'}
-            projectsCount={projects.length}
-            siteDossier={siteDossier}
-            dossierOpen={dossierOpen}
-            onFocusSearch={() => searchInputRef.current?.focus()}
-            onExploreNeighbourhoods={() => {
-              setActiveTab('neighbourhoods');
-              setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
-            }}
-            onCompareSites={() => {
-              setActiveTab('tools');
-              setDrawerState((prev) => resolveDrawerState('open-left', prev, isCompactViewport));
-            }}
-            onOpenProjects={() => setProjectsModalOpen(true)}
-            onOpenCopilot={() => setCopilotOpen(true)}
-            onOpenFreshness={() => setFreshnessModalOpen(true)}
-            onOpenDossier={() => setDrawerState((prev) => resolveDrawerState('open-dossier', prev, isCompactViewport))}
-          />
-
           <div className={`viewports-stage layout-${layout}`}>
             {(layout === 'split' || layout === '3d') && (
               <Suspense fallback={<div className="scene-loading-card">Loading 3D Toronto View…</div>}>
@@ -2889,8 +2966,100 @@ export function WorldApp() {
           )}
         </main>
 
-        {/* CONTEXTUAL RIGHT SITE DOSSIER DRAWER */}
-        {dossierOpen && (
+        {/* BOTTOM-LEFT CALM ACTIVITY FEED & DATA PROVENANCE */}
+        {!hudHidden && (
+          <div className="hud-bottom-left" aria-label="Live City Activity & Data Status">
+            {activityOpen && (
+              <div className="activity-feed-card hud-glass" data-testid="city-activity-feed">
+                <div className="activity-feed-header">
+                  <span>Recent Toronto Activity</span>
+                  <button type="button" className="mini-btn" onClick={() => setActivityOpen(false)}>
+                    Close
+                  </button>
+                </div>
+                {appsData?.rows.slice(0, 3).map((app) => (
+                  <button
+                    key={app.application_id}
+                    type="button"
+                    className="activity-feed-item"
+                    onClick={() => {
+                      handleClickApplicationRow(app);
+                      setActivityOpen(false);
+                    }}
+                  >
+                    <strong>{app.address || app.application_num}</strong>
+                    <small>
+                      {describeAppType(app.application_type)} · {app.status || 'Under Review'}
+                    </small>
+                  </button>
+                ))}
+                {roadsData?.rows
+                  .filter((r) => r.max_impact === 'High')
+                  .slice(0, 2)
+                  .map((rr) => (
+                    <button
+                      key={rr.id}
+                      type="button"
+                      className="activity-feed-item"
+                      onClick={() => {
+                        setFlyToTarget({ lon: rr.lon, lat: rr.lat, label: rr.road, nonce: Date.now() });
+                        setActivityOpen(false);
+                      }}
+                    >
+                      <strong>{rr.road} (High Closure)</strong>
+                      <small>{rr.name || rr.schedule}</small>
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            <div className="hud-bottom-pills">
+              <button
+                type="button"
+                className="hud-bottom-pill-btn"
+                onClick={() =>
+                  setActivityOpen((open) => {
+                    const next = !open;
+                    if (next && leftOpen) {
+                      setDrawerState((prev) => resolveDrawerState('close-left', prev, isCompactViewport));
+                    }
+                    return next;
+                  })
+                }
+              >
+                <Activity size={13} aria-hidden="true" />
+                <span>City activity</span>
+                {activityOpen ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronUp size={13} aria-hidden="true" />}
+              </button>
+
+              <button
+                type="button"
+                className="freshness-pill"
+                onClick={() => setFreshnessModalOpen(true)}
+                title="Dataset provenance & Data Health audit"
+              >
+                <span className="freshness-dot" aria-hidden="true" />
+                <span>Data: {civicSummary?.freshness?.summary_as_of || 'Verified'}</span>
+              </button>
+
+              {siteDossier && !dossierOpen && (
+                <button
+                  type="button"
+                  data-testid="inspect-active-site-btn"
+                  className="hud-bottom-pill-btn hud-bottom-pill-accent"
+                  onClick={() =>
+                    setDrawerState((prev) => resolveDrawerState('open-dossier', prev, isCompactViewport))
+                  }
+                >
+                  Inspect {siteDossier.matched_address || 'Site'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* CONTEXTUAL FLOATING RIGHT SITE DOSSIER CARD */}
+        {!hudHidden && dossierOpen && (
           <SiteDossierDrawer
             siteDossier={siteDossier}
             dossierLoading={dossierLoading}

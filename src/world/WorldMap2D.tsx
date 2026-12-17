@@ -1733,12 +1733,11 @@ export function WorldMap2D({
   return (
     <div className="viewport-card">
       <div className="viewport-overlay-bar">
-        <span className="viewport-label">
-          {measureReadout ||
-            (placementMode
-              ? pickModeLabel || 'Click any site on the map'
-              : 'Click any site to inspect')}
-        </span>
+        {(measureReadout || placementMode) && (
+          <span className="viewport-label">
+            {measureReadout || pickModeLabel || 'Click any site on the map'}
+          </span>
+        )}
         <div className="overlay-btn-row">
           {onChangeBasemapMode && (
             <div className="segmented-group" role="group" aria-label="Basemap style" data-testid="basemap-switcher">
@@ -1818,33 +1817,45 @@ export function WorldMap2D({
           <span className="map-hover-tooltip-detail">{hoverInfo.detail}</span>
         </div>
       )}
-      <div className="viewport-legend viewport-legend-2d">
-        <span><i className="swatch swatch-selected" /> Selected Building</span>
-        {showSubsurface && (
-          <>
-            <span><i className="swatch swatch-pipe" /> Buried Pipe</span>
-            <span><i className="swatch swatch-pir" /> Danger Zone</span>
-            <span><i className="swatch swatch-corridor" /> 200m Safety Zone</span>
-          </>
-        )}
-        {rewindDiff && <span><i className="swatch swatch-added" /> Built Since 2018</span>}
-        {(proposedMassing || shadowHousing) && <span><i className="swatch swatch-hypo" /> Proposed Tower</span>}
-        {shadowHousing && <span><i className="swatch swatch-shadow" /> Shadow Sweep</span>}
-        {accessibilityResult && <span><i className="swatch swatch-isochrone" /> Isochrone</span>}
-        {(showPermits || showCitywidePermits) && <span><i className="swatch swatch-permit" /> Permits</span>}
-        {choroplethMetric !== 'none' && <span><i className="swatch swatch-choro" /> Neighbourhood Metric</span>}
-        {showRoadRestrictions && <span><i className="swatch swatch-restriction" /> Road Closures</span>}
-        {showZoning && <span><i className="swatch swatch-zoning" /> Zoning</span>}
-        {showPlanningApps && <span><i className="swatch swatch-planning" /> Dev Apps</span>}
-        {showEnergyFacilities && <span><i className="swatch swatch-energy" /> Energy</span>}
-        {matrixMode && (
-          <>
-            <span><i className="swatch swatch-subway" /> Subway</span>
-            <span><i className="swatch swatch-bus" /> Bus/LRT</span>
-            {showSubsurface && <span><i className="swatch swatch-flow" /> Gas Flow</span>}
-          </>
-        )}
-      </div>
+      {(showSubsurface ||
+        Boolean(rewindDiff) ||
+        Boolean(proposedMassing) ||
+        Boolean(shadowHousing) ||
+        Boolean(accessibilityResult) ||
+        choroplethMetric !== 'none' ||
+        matrixMode ||
+        showZoning ||
+        showPlanningOverlays ||
+        showCoaDecisions ||
+        showCitywidePermits) && (
+        <div className="viewport-legend viewport-legend-2d">
+          <span><i className="swatch swatch-selected" /> Selected Building</span>
+          {showSubsurface && (
+            <>
+              <span><i className="swatch swatch-pipe" /> Buried Pipe</span>
+              <span><i className="swatch swatch-pir" /> Danger Zone</span>
+              <span><i className="swatch swatch-corridor" /> 200m Safety Zone</span>
+            </>
+          )}
+          {rewindDiff && <span><i className="swatch swatch-added" /> Built Since 2018</span>}
+          {(proposedMassing || shadowHousing) && <span><i className="swatch swatch-hypo" /> Proposed Tower</span>}
+          {shadowHousing && <span><i className="swatch swatch-shadow" /> Shadow Sweep</span>}
+          {accessibilityResult && <span><i className="swatch swatch-isochrone" /> Isochrone</span>}
+          {(showPermits || showCitywidePermits) && <span><i className="swatch swatch-permit" /> Permits</span>}
+          {choroplethMetric !== 'none' && <span><i className="swatch swatch-choro" /> Neighbourhood Metric</span>}
+          {showRoadRestrictions && <span><i className="swatch swatch-restriction" /> Road Closures</span>}
+          {showZoning && <span><i className="swatch swatch-zoning" /> Zoning</span>}
+          {showPlanningApps && <span><i className="swatch swatch-planning" /> Dev Apps</span>}
+          {showEnergyFacilities && <span><i className="swatch swatch-energy" /> Energy</span>}
+          {matrixMode && (
+            <>
+              <span><i className="swatch swatch-subway" /> Subway</span>
+              <span><i className="swatch swatch-bus" /> Bus/LRT</span>
+              {showSubsurface && <span><i className="swatch swatch-flow" /> Gas Flow</span>}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

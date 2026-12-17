@@ -47,9 +47,32 @@ try {
   await page.waitForSelector('.freshness-pill', { timeout: 15000 });
   await page.waitForSelector('button:has-text("Inspect")', { timeout: 15000 });
 
-  // Assert zero horizontal overflow & zero segmented-control overlap on Planning tab
+  // Assert zero horizontal overflow & full-bleed floating HUD geometry at 1280x800
   const overflow1280 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(overflow1280 <= 2, `Expected no horizontal overflow at 1280x800, got ${overflow1280}px`);
+
+  const hudLayout1280 = await page.evaluate(() => {
+    const stage = document.querySelector('.center-stage-column')?.getBoundingClientRect();
+    const left = document.querySelector('.hud-top-left')?.getBoundingClientRect();
+    const right = document.querySelector('.hud-top-right')?.getBoundingClientRect();
+    return { stage, left, right };
+  });
+  assert.ok(
+    hudLayout1280.stage && hudLayout1280.stage.width >= 1270 && hudLayout1280.stage.height >= 790,
+    `Expected full-bleed map stage, got ${JSON.stringify(hudLayout1280.stage)}`
+  );
+  assert.ok(
+    hudLayout1280.left && hudLayout1280.right && hudLayout1280.right.left >= hudLayout1280.left.right - 1,
+    `Expected top-left and top-right HUD clusters not to overlap at 1280x800: ${JSON.stringify(hudLayout1280)}`
+  );
+
+  // Test City activity collapsible drawer + H keyboard shortcut
+  await page.click('button:has-text("City activity")');
+  await page.waitForSelector('[data-testid="city-activity-feed"]', { timeout: 5000 });
+  await page.keyboard.press('h');
+  await page.waitForFunction(() => !document.querySelector('.hud-top-left'), { timeout: 5000 });
+  await page.keyboard.press('h');
+  await page.waitForSelector('.hud-top-left', { timeout: 5000 });
 
   async function assertNoSegmentedOverlap(tabLabel) {
     const issue = await page.evaluate(() => {
@@ -81,6 +104,12 @@ try {
       return null;
     });
     assert.equal(issue, null, `Segmented control issue on ${tabLabel}: ${issue}`);
+  }
+
+  // Open Explore workbench if collapsed (compact viewport defaults to closed) before checking tabs
+  if ((await page.locator('.left-workbench-rail').count()) === 0) {
+    await page.click('button.rail-collapse-btn');
+    await page.waitForSelector('.left-workbench-rail', { timeout: 5000 });
   }
 
   // Basemap switcher check (OpenFreeMap Light -> Toronto Map -> 2025 Aerial -> Light)
@@ -117,8 +146,8 @@ try {
 
   await assertNoSegmentedOverlap('Tools');
 
-  // Open Site Dossier via QuickStartBar -> verify single-drawer rule, Cadastral Parcel, Overlays & CoA Precedents
-  await page.click('.quickstart-bar button:has-text("Inspect")');
+  // Open Site Dossier via floating bottom-left Inspect pill -> verify single-drawer rule, Cadastral Parcel, Overlays & CoA Precedents
+  await page.click('[data-testid="inspect-active-site-btn"]');
   await page.waitForSelector('[data-testid="feasibility-verdict"]', { timeout: 10000 });
   await page.waitForSelector('[data-testid="site-parcel-card"]', { timeout: 10000 });
   await page.waitForSelector('[data-testid="regulatory-overlays-section"]', { timeout: 10000 });
@@ -151,8 +180,8 @@ try {
   await page.waitForSelector(`.project-list-col button:has-text("${projectName}")`, { timeout: 10000 });
   await page.click('.brief-modal button:has-text("Close")');
 
-  // Pin active site via QuickStartBar -> Site Dossier
-  await page.click('.quickstart-bar button:has-text("Inspect")');
+  // Pin active site via floating Inspect pill -> Site Dossier
+  await page.click('[data-testid="inspect-active-site-btn"]');
   await page.waitForSelector('button:has-text("+ Save to Project")', { timeout: 5000 });
   await page.click('button:has-text("+ Save to Project")');
   await page.fill('.save-to-project-popover input[placeholder*="Planner note"]', 'Playwright verified pin');
@@ -183,11 +212,20 @@ try {
   await page.waitForSelector('button:has-text("Create Account")', { timeout: 5000 });
   await page.click('.brief-modal button:has-text("Close")');
 
-  // 2. Tablet 1024x768 check
+  // 2. Tablet 1024x768 check (ensure top-left & top-right floating HUD never overlap)
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.waitForTimeout(250);
   const overflow1024 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(overflow1024 <= 2, `Expected no horizontal overflow at 1024x768, got ${overflow1024}px`);
+  const hudLayout1024 = await page.evaluate(() => {
+    const left = document.querySelector('.hud-top-left')?.getBoundingClientRect();
+    const right = document.querySelector('.hud-top-right')?.getBoundingClientRect();
+    return { left, right };
+  });
+  assert.ok(
+    hudLayout1024.left && hudLayout1024.right && hudLayout1024.right.left >= hudLayout1024.left.right - 1,
+    `Expected top-left and top-right HUD clusters not to overlap at 1024x768: ${JSON.stringify(hudLayout1024)}`
+  );
 
   // 3. Desktop 1920x1080 check — both drawers open cleanly with Dock Both
   const desktopContext = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
