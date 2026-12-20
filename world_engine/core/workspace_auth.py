@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS civic_orgs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE civic_orgs ADD COLUMN IF NOT EXISTS brand_logo_url TEXT;
+ALTER TABLE civic_orgs ADD COLUMN IF NOT EXISTS brand_accent_hex TEXT;
+
 CREATE TABLE IF NOT EXISTS civic_users (
     user_id TEXT PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,
@@ -131,6 +134,8 @@ def _serialize_user(r: dict[str, Any]) -> dict[str, Any]:
         "plan_tier": str(r.get("plan_tier") or "free"),
         "seat_limit": int(r.get("seat_limit") or 3),
         "brand_display_name": str(r["brand_display_name"]) if r.get("brand_display_name") else None,
+        "brand_logo_url": str(r["brand_logo_url"]) if r.get("brand_logo_url") else None,
+        "brand_accent_hex": str(r["brand_accent_hex"]) if r.get("brand_accent_hex") else None,
         "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
     }
 
@@ -139,7 +144,8 @@ def _fetch_user_with_org(cur: Any, user_id: str) -> dict[str, Any] | None:
     cur.execute(
         """
         SELECT u.user_id, u.email, u.display_name, u.role, u.org_id, u.org_role, u.created_at,
-               o.name AS org_name, o.plan_tier, o.seat_limit, o.brand_display_name
+               o.name AS org_name, o.plan_tier, o.seat_limit, o.brand_display_name,
+               o.brand_logo_url, o.brand_accent_hex
         FROM civic_users u
         LEFT JOIN civic_orgs o ON o.org_id = u.org_id
         WHERE u.user_id = %s
@@ -294,7 +300,8 @@ def get_user_by_token(token: str | None, dsn: str | None = None) -> dict[str, An
             cur.execute(
                 """
                 SELECT u.user_id, u.email, u.display_name, u.role, u.org_id, u.org_role, u.created_at,
-                       o.name AS org_name, o.plan_tier, o.seat_limit, o.brand_display_name
+                       o.name AS org_name, o.plan_tier, o.seat_limit, o.brand_display_name,
+                       o.brand_logo_url, o.brand_accent_hex
                 FROM civic_sessions s
                 JOIN civic_users u ON u.user_id = s.user_id
                 LEFT JOIN civic_orgs o ON o.org_id = u.org_id
@@ -313,7 +320,8 @@ def get_org_summary(org_id: str, dsn: str | None = None) -> dict[str, Any]:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT org_id, name, slug, plan_tier, seat_limit, brand_display_name, created_at
+                SELECT org_id, name, slug, plan_tier, seat_limit, brand_display_name,
+                       brand_logo_url, brand_accent_hex, created_at
                 FROM civic_orgs
                 WHERE org_id = %s
                 """,
@@ -347,6 +355,8 @@ def get_org_summary(org_id: str, dsn: str | None = None) -> dict[str, Any]:
         "plan_tier": str(org["plan_tier"]),
         "seat_limit": int(org["seat_limit"]),
         "brand_display_name": org.get("brand_display_name"),
+        "brand_logo_url": org.get("brand_logo_url"),
+        "brand_accent_hex": org.get("brand_accent_hex"),
         "member_count": len(members),
         "members": members,
     }
@@ -379,22 +389,52 @@ def create_org_invite(
     return {"invite_code": code, "org_id": org_id, "invited_email": clean_invited, "expires_at": expires_at.isoformat()}
 
 
-def update_org_branding(org_id: str, brand_display_name: str, dsn: str | None = None) -> dict[str, Any]:
-    """Update the white-label firm name printed on Pre-App Memos & Site Dossiers."""
+def update_org_branding(
+    org_id: str,
+    brand_display_name: str,
+    *,
+    brand_logo_url: str | None = None,
+    brand_accent_hex: str | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Update the white-label firm name, logo & accent printed on Pre-App Memos & Site Dossiers."""
     clean_brand = " ".join((brand_display_name or "").split()).strip()
     if len(clean_brand) < 2:
         raise ValueError("Brand display name must be at least 2 characters.")
+
+    clean_logo: str | None = None
+    if brand_logo_url is not None and brand_logo_url.strip():
+        candidate = brand_logo_url.strip()
+        if len(candidate) > 160_000:
+            raise ValueError("Brand logo payload must be under 160 KB.")
+        if not (
+            candidate.startswith("https://")
+            or re.match(r"^data:image/(png|jpeg|jpg|webp|svg\+xml);base64,", candidate)
+        ):
+            raise ValueError("Brand logo must be an https:// URL or base64 image data URI.")
+        clean_logo = candidate
+
+    clean_accent: str | None = None
+    if brand_accent_hex is not None and brand_accent_hex.strip():
+        hex_cand = brand_accent_hex.strip()
+        if not re.match(r"^#[0-9a-fA-F]{6}$", hex_cand):
+            raise ValueError("Brand accent color must be a 6-digit hex color (e.g. #1d4ed8).")
+        clean_accent = hex_cand.lower()
+
     with get_connection(dsn) as conn:
         ensure_auth_tables(conn)
         with conn.cursor() as cur:
             cur.execute(
                 """
                 UPDATE civic_orgs
-                SET brand_display_name = %s
+                SET
+                    brand_display_name = %s,
+                    brand_logo_url = COALESCE(%s, brand_logo_url),
+                    brand_accent_hex = COALESCE(%s, brand_accent_hex)
                 WHERE org_id = %s
-                RETURNING org_id, name, brand_display_name, plan_tier
+                RETURNING org_id, name, brand_display_name, brand_logo_url, brand_accent_hex, plan_tier
                 """,
-                (clean_brand, org_id),
+                (clean_brand, clean_logo, clean_accent, org_id),
             )
             row = cur.fetchone()
             if not row:

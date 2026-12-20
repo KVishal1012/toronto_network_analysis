@@ -188,8 +188,57 @@ def unified_search(
                     )
                 )
 
-            # 4. Toronto Address Points (fast prefix index first, then full-text fallback)
-            rem = max(4, limit - len(results))
+            # 4. GTA Municipalities & Planning Filings
+            cur.execute(
+                """
+                SELECT municipality_id, name, region, app_count, address_count, lon, lat
+                FROM gta_municipalities
+                WHERE name ILIKE %s OR region ILIKE %s
+                ORDER BY (name ILIKE %s) DESC, app_count DESC, address_count DESC
+                LIMIT 3
+                """,
+                (like_term, like_term, prefix_term),
+            )
+            for r in cur.fetchall():
+                lon, lat = float(r["lon"]), float(r["lat"])
+                results.append(
+                    UnifiedSearchItem(
+                        kind="gta_municipality",
+                        id=str(r["municipality_id"]),
+                        label=f"{r['name']} ({r['region']})",
+                        subtitle=f"GTA Municipality · {int(r['app_count']):,} apps · {int(r['address_count']):,} addresses",
+                        lon=round(lon, 6),
+                        lat=round(lat, 6),
+                        in_pilot_bounds=False,
+                    )
+                )
+
+            cur.execute(
+                """
+                SELECT gta_app_id, municipality_name, file_num, app_type, status, address, lon, lat
+                FROM gta_planning_applications
+                WHERE address ILIKE %s OR file_num ILIKE %s OR municipality_name ILIKE %s
+                ORDER BY file_num ASC
+                LIMIT 3
+                """,
+                (like_term, like_term, prefix_term),
+            )
+            for r in cur.fetchall():
+                lon, lat = float(r["lon"]), float(r["lat"])
+                results.append(
+                    UnifiedSearchItem(
+                        kind="gta_application",
+                        id=str(r["gta_app_id"]),
+                        label=str(r["address"] or r["file_num"]),
+                        subtitle=f"{r['municipality_name']} {r['app_type'] or 'Filing'} · {r['file_num']} ({r['status'] or 'Recorded'})",
+                        lon=round(lon, 6),
+                        lat=round(lat, 6),
+                        in_pilot_bounds=False,
+                    )
+                )
+
+            # 5. Toronto Address Points (fast prefix index first, then full-text fallback)
+            rem = max(2, limit - len(results))
             cur.execute(
                 """
                 SELECT address_point_id, full_address, municipality, lon, lat
@@ -246,6 +295,32 @@ def unified_search(
                         in_pilot_bounds=_in_pilot(lon, lat),
                     )
                 )
+
+            # 6. GTA Address Points fallback if headroom remains
+            if len(results) < limit:
+                cur.execute(
+                    """
+                    SELECT gta_addr_id, municipality_name, full_address, lon, lat
+                    FROM gta_addresses
+                    WHERE full_address ILIKE %s
+                    ORDER BY length(full_address) ASC
+                    LIMIT %s
+                    """,
+                    (f"{term}%", max(2, limit - len(results))),
+                )
+                for r in cur.fetchall():
+                    lon, lat = float(r["lon"]), float(r["lat"])
+                    results.append(
+                        UnifiedSearchItem(
+                            kind="gta_address",
+                            id=str(r["gta_addr_id"]),
+                            label=f"{r['full_address']}, {r['municipality_name']}",
+                            subtitle=f"GTA Address Point · {r['municipality_name']}",
+                            lon=round(lon, 6),
+                            lat=round(lat, 6),
+                            in_pilot_bounds=False,
+                        )
+                    )
 
     return results[:limit]
 

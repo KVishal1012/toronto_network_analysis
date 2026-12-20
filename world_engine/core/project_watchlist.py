@@ -429,3 +429,161 @@ def render_civic_project_markdown(
         ]
     )
     return "\n".join(lines)
+
+
+def watch_site_radius(
+    *,
+    lon: float,
+    lat: float,
+    label: str,
+    radius_m: float = 500.0,
+    frequency: str = "weekly",
+    owner_email: str | None = None,
+    org_id: str | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """One-click 500 m radius alert: pin site to 'Site Alerts (500 m)' & summarize nearby activity."""
+    clean_label = (label or "").strip() or f"Toronto Site ({lat:.4f}, {lon:.4f})"
+    clean_radius = max(100.0, min(2500.0, float(radius_m)))
+    clean_freq = frequency.strip().lower() if frequency and frequency.strip().lower() in {"daily", "weekly"} else "weekly"
+    x_m, y_m = TO_METRIC(float(lon), float(lat))
+
+    with get_connection(dsn) as conn:
+        ensure_project_tables(conn)
+        with conn.cursor() as cur:
+            # Resolve or create the user/team alert watchlist project idempotently
+            if org_id:
+                cur.execute(
+                    """
+                    SELECT project_id FROM civic_projects
+                    WHERE name = 'Site Alerts (500 m)' AND org_id = %s
+                    ORDER BY created_at ASC LIMIT 1
+                    """,
+                    (org_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT project_id FROM civic_projects
+                    WHERE name = 'Site Alerts (500 m)' AND org_id IS NULL
+                    ORDER BY created_at ASC LIMIT 1
+                    """
+                )
+            row = cur.fetchone()
+            if row:
+                project_id = str(row["project_id"])
+                cur.execute(
+                    "UPDATE civic_projects SET alert_frequency = %s, updated_at = NOW() WHERE project_id = %s",
+                    (clean_freq, project_id),
+                )
+            else:
+                project_id = f"proj_{uuid.uuid4().hex[:10]}"
+                vis = "org" if org_id else "team"
+                cur.execute(
+                    """
+                    INSERT INTO civic_projects (
+                        project_id, name, description, ward_focus,
+                        owner_email, visibility, org_id, alert_frequency
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        project_id,
+                        "Site Alerts (500 m)",
+                        "Automated weekly digest watchlist for 500 m development, permit & CoA alerts.",
+                        "Citywide Toronto",
+                        owner_email,
+                        vis,
+                        org_id,
+                        clean_freq,
+                    ),
+                )
+
+            # Deduplicate if an alert pin within ~20 m already exists in this project
+            cur.execute(
+                """
+                SELECT item_id, lon, lat
+                FROM civic_project_items
+                WHERE project_id = %s
+                  AND ABS(lon - %s) < 0.00022
+                  AND ABS(lat - %s) < 0.00018
+                LIMIT 1
+                """,
+                (project_id, float(lon), float(lat)),
+            )
+            existing = cur.fetchone()
+            already_watching = existing is not None
+            if existing:
+                item_id = str(existing["item_id"])
+            else:
+                item_id = f"item_{uuid.uuid4().hex[:10]}"
+                cur.execute(
+                    """
+                    INSERT INTO civic_project_items (
+                        item_id, project_id, item_type, label, subtitle, lon, lat,
+                        notes, metrics_json
+                    )
+                    VALUES (%s, %s, 'site', %s, %s, %s, %s, %s, %s::jsonb)
+                    """,
+                    (
+                        item_id,
+                        project_id,
+                        clean_label,
+                        f"{int(round(clean_radius))} m {clean_freq} alert",
+                        round(float(lon), 6),
+                        round(float(lat), 6),
+                        f"Auto-alert configured for new AIC filings, CoA hearings & permits within {int(round(clean_radius))} m.",
+                        json.dumps({"alert_radius_m": clean_radius, "alert_frequency": clean_freq}),
+                    ),
+                )
+
+            # Live spatial counts inside radius_m
+            cur.execute(
+                """
+                SELECT
+                    COUNT(*) FILTER (WHERE status = 'Under Review')::int AS under_review_apps,
+                    COUNT(*)::int AS total_apps
+                FROM planning_applications
+                WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), %s)
+                """,
+                (x_m, y_m, clean_radius),
+            )
+            app_cnt = cur.fetchone() or {"under_review_apps": 0, "total_apps": 0}
+
+            cur.execute(
+                """
+                SELECT COUNT(*)::int AS active_permits
+                FROM citywide_building_permits
+                WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), %s)
+                """,
+                (x_m, y_m, clean_radius),
+            )
+            perm_cnt = cur.fetchone() or {"active_permits": 0}
+
+            cur.execute(
+                """
+                SELECT COUNT(*)::int AS coa_24m
+                FROM coa_decisions
+                WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), %s)
+                  AND hearing_date >= (CURRENT_DATE - INTERVAL '24 months')
+                """,
+                (x_m, y_m, clean_radius),
+            )
+            coa_cnt = cur.fetchone() or {"coa_24m": 0}
+        conn.commit()
+
+    return {
+        "project_id": project_id,
+        "item_id": item_id,
+        "already_watching": already_watching,
+        "label": clean_label,
+        "radius_m": int(round(clean_radius)),
+        "frequency": clean_freq,
+        "counts": {
+            "under_review_apps": int(app_cnt["under_review_apps"] or 0),
+            "total_apps": int(app_cnt["total_apps"] or 0),
+            "active_permits": int(perm_cnt["active_permits"] or 0),
+            "coa_24m": int(coa_cnt["coa_24m"] or 0),
+        },
+        "digest_preview_url": f"/v1/civic/projects/{project_id}/digest-preview",
+    }

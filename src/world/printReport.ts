@@ -8,6 +8,7 @@ import { downloadTextFile } from './csvExport';
 import type { BylawFeasibilityResult } from './feasibility';
 import type {
   NeighbourhoodBrief,
+  ParcelAssemblyResult,
   ShadowHousingResult,
   SiteComparisonResponse,
   SiteDossier,
@@ -121,13 +122,25 @@ const PRINT_STYLES = `
   }
 `;
 
-function openPrintHtml(title: string, bodyHtml: string, fallbackFilename: string): void {
+function safeAccentHex(hex?: string | null): string {
+  const clean = (hex || '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(clean) ? clean : '#1d4ed8';
+}
+
+function openPrintHtml(title: string, bodyHtml: string, fallbackFilename: string, accentHex?: string | null): void {
+  const accent = safeAccentHex(accentHex);
+  const customStyles = `${PRINT_STYLES}
+    .brand-kicker { color: ${accent}; }
+    .print-btn { background: ${accent}; }
+    .report-header { border-bottom-color: ${accent}; }
+    .brand-logo-img { max-height: 36px; max-width: 140px; object-fit: contain; display: block; margin-bottom: 6px; }
+  `;
   const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <title>${escapeHtml(title)}</title>
-  <style>${PRINT_STYLES}</style>
+  <style>${customStyles}</style>
 </head>
 <body>
   <div class="no-print">
@@ -158,10 +171,21 @@ function openPrintHtml(title: string, bodyHtml: string, fallbackFilename: string
 export interface ReportBranding {
   firmName?: string | null;
   preparedBy?: string | null;
+  logoUrl?: string | null;
+  accentHex?: string | null;
+  shareId?: string | null;
+  receiptSha256?: string | null;
 }
 
 const LEGAL_DISCLAIMER =
   'Preliminary informational screening only based on City of Toronto Open Data (OGL-Toronto). Does not constitute legal advice or a Registered Professional Planner (RPP) planning opinion; verify site-specific By-law 569-2013 exceptions and Official Plan amendments before submission.';
+
+function renderBrandLogoImg(branding?: ReportBranding | null): string {
+  const raw = (branding?.logoUrl || '').trim();
+  if (!raw) return '';
+  if (!raw.startsWith('https://') && !raw.startsWith('data:image/')) return '';
+  return `<img src="${escapeHtml(raw)}" alt="Firm Logo" class="brand-logo-img" />`;
+}
 
 function formatBrandKicker(defaultLabel: string, branding?: ReportBranding | null): string {
   const firm = branding?.firmName?.trim();
@@ -221,6 +245,7 @@ export function printSiteDossierReport(dossier: SiteDossier, branding?: ReportBr
   const body = `
     <header class="report-header">
       <div>
+        ${renderBrandLogoImg(branding)}
         <div class="brand-kicker">${formatBrandKicker('City of Toronto Spatial Dossier', branding)}</div>
         <h1>${escapeHtml(siteTitle)}</h1>
         <div class="subtitle">${escapeHtml(dossier.ward_name || 'City of Toronto')} · WGS84 ${dossier.lat.toFixed(
@@ -304,7 +329,8 @@ export function printSiteDossierReport(dossier: SiteDossier, branding?: ReportBr
   openPrintHtml(
     `Site Dossier — ${siteTitle}`,
     body,
-    `site-dossier-${dossier.lon.toFixed(4)}-${dossier.lat.toFixed(4)}.html`
+    `site-dossier-${dossier.lon.toFixed(4)}-${dossier.lat.toFixed(4)}.html`,
+    branding?.accentHex
   );
 }
 
@@ -474,7 +500,8 @@ export function printPreAppScreeningMemo(
   result: BylawFeasibilityResult,
   proposed: { heightM: number; storeys: number; lotAreaM2: number; gfaM2: number },
   shadowHousing?: ShadowHousingResult | null,
-  branding?: ReportBranding | null
+  branding?: ReportBranding | null,
+  assembly?: ParcelAssemblyResult | null
 ): void {
   const title = dossier.matched_address || `Toronto Site (${dossier.lat.toFixed(5)}, ${dossier.lon.toFixed(5)})`;
   const flagItems = result.flags.map((f) => `<li>${escapeHtml(f)}</li>`).join('');
@@ -482,10 +509,32 @@ export function printPreAppScreeningMemo(
   const exceptionLine = dossier.zoning.zn_string
     ? `${dossier.zoning.zn_string}${dossier.zoning.has_exception && dossier.zoning.exception_number ? ` (Exception x${dossier.zoning.exception_number})` : ''}`
     : result.zoningLabel;
+  const assemblyHtml =
+    assembly && assembly.parcel_count > 1
+      ? `<h2>Multi-Parcel Land Assembly (${assembly.parcel_count} Parcels · ${
+          assembly.is_contiguous ? 'Contiguous' : 'Non-Contiguous'
+        })</h2>
+         <table>
+           <thead><tr><th>Parcel ID</th><th>Address</th><th>Area (m²)</th><th>Est. Frontage × Depth</th></tr></thead>
+           <tbody>
+             ${assembly.parcels
+               .map(
+                 (p) =>
+                   `<tr><td><code>${escapeHtml(p.parcel_id)}</code></td><td>${escapeHtml(
+                     p.address || 'Parcel'
+                   )}</td><td>${p.area_m2.toLocaleString()}</td><td>${p.est_frontage_m ?? '—'} m × ${
+                     p.est_depth_m ?? '—'
+                   } m</td></tr>`
+               )
+               .join('')}
+           </tbody>
+         </table>`
+      : '';
 
   const body = `
     <header class="report-header">
       <div>
+        ${renderBrandLogoImg(branding)}
         <div class="brand-kicker">${formatBrandKicker('Pre-Application By-law 569-2013 Screening Memo', branding)}</div>
         <h1>${escapeHtml(title)}</h1>
         <div class="subtitle">${
@@ -536,6 +585,8 @@ export function printPreAppScreeningMemo(
     <h2>Assessment Summary</h2>
     <p>${escapeHtml(result.summary)}</p>
 
+    ${assemblyHtml}
+
     <h2>By-law 569-2013 Compliance Flags</h2>
     <ul>${flagItems}</ul>
 
@@ -557,13 +608,16 @@ export function printPreAppScreeningMemo(
 
     <footer class="footer">
       <span>${escapeHtml(LEGAL_DISCLAIMER)}</span>
-      <span>SHA-256: <code>${escapeHtml(dossier.dossier_sha256.slice(0, 20))}…</code></span>
+      <span>${branding?.shareId ? `Share ID: <code>${escapeHtml(branding.shareId)}</code> · ` : ''}SHA-256: <code>${escapeHtml(
+        (branding?.receiptSha256 || assembly?.assembly_sha256 || dossier.dossier_sha256).slice(0, 20)
+      )}…</code></span>
     </footer>
   `;
 
   openPrintHtml(
     `Pre-App Screening Memo — ${title}`,
     body,
-    `pre-app-screening-${dossier.lon.toFixed(4)}-${dossier.lat.toFixed(4)}.html`
+    `pre-app-screening-${dossier.lon.toFixed(4)}-${dossier.lat.toFixed(4)}.html`,
+    branding?.accentHex
   );
 }

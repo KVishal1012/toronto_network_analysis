@@ -5,7 +5,7 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { describeZoningCode } from './humanize.ts';
-import type { ShadowHousingResult, SiteDossier } from './types';
+import type { ParcelAssemblyResult, ShadowHousingResult, SiteDossier } from './types';
 
 export type CompliancePathway =
   | 'as_of_right'
@@ -241,7 +241,8 @@ export function buildScreeningMemoMarkdown(
   result: BylawFeasibilityResult,
   proposed: { heightM: number; storeys: number; lotAreaM2: number; gfaM2: number },
   shadowHousing?: ShadowHousingResult | null,
-  branding?: { firmName?: string | null; preparedBy?: string | null } | null
+  branding?: { firmName?: string | null; preparedBy?: string | null; shareId?: string | null } | null,
+  assembly?: ParcelAssemblyResult | null
 ): string {
   const title = dossier.matched_address || `Toronto Parcel (${dossier.lat.toFixed(5)}, ${dossier.lon.toFixed(5)})`;
   const lines = [
@@ -277,6 +278,24 @@ export function buildScreeningMemoMarkdown(
     '',
     ...result.flags.map((f) => `- ${f}`),
   ];
+
+  if (assembly && assembly.parcel_count > 1) {
+    lines.push(
+      '',
+      '## Multi-Parcel Land Assembly',
+      '',
+      `- **Assembled Parcels:** ${assembly.parcel_count} (${assembly.is_contiguous ? 'Contiguous Union' : 'Non-Contiguous'})`,
+      `- **Combined Lot Area:** ${assembly.combined_area_m2.toLocaleString()} m² (${assembly.combined_area_sqft.toLocaleString()} sq ft) · Est. ${assembly.est_frontage_m} m × ${assembly.est_depth_m} m`,
+      `- **Assembly Receipt SHA-256:** \`${assembly.assembly_sha256}\``,
+      '',
+      '| Parcel ID | Address | Area (m²) | Frontage × Depth |',
+      '|---|---|---|---|',
+      ...assembly.parcels.map(
+        (p) =>
+          `| \`${p.parcel_id}\` | ${p.address || 'Parcel'} | ${p.area_m2.toLocaleString()} | ${p.est_frontage_m ?? '—'} m × ${p.est_depth_m ?? '—'} m |`
+      )
+    );
+  }
 
   if (dossier.coa_precedent_stats && dossier.coa_precedent_stats.total_500m > 0) {
     const cs = dossier.coa_precedent_stats;

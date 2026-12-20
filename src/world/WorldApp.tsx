@@ -18,6 +18,7 @@ import {
 import { worldApi } from './api';
 import { AreasTab } from './components/AreasTab';
 import { CivicCopilotModal } from './components/CivicCopilotModal';
+import { CommandPaletteModal, type PaletteCommand } from './components/CommandPaletteModal';
 import { DataFreshnessModal } from './components/DataFreshnessModal';
 import { EnergyTab } from './components/EnergyTab';
 import { PricingUpgradeModal } from './components/PricingUpgradeModal';
@@ -71,6 +72,7 @@ import type {
   LiveTtcFeedResponse,
   MapBbox,
   NeighbourhoodBrief,
+  ParcelAssemblyResult,
   PermitsCollection,
   PipelinesPayload,
   RenderMode3D,
@@ -80,6 +82,7 @@ import type {
   SavedSiteItem,
   SelectedEntity,
   ShadowHousingResult,
+  SharedDossierResponse,
   SiteComparisonResponse,
   SiteDossier,
   SolarDatePreset,
@@ -88,6 +91,7 @@ import type {
   TrafficCameraRow,
   TrafficCamerasResponse,
   UnifiedSearchItem,
+  WatchRadiusResponse,
   WorkbenchTab,
   WorkspaceUser,
   ZoningCollection,
@@ -186,11 +190,18 @@ export function WorldApp() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setHudHidden(false);
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
         if (e.key === 'Escape') {
           setSearchOpen(false);
+          setCommandPaletteOpen(false);
           target?.blur();
         }
         return;
@@ -214,6 +225,7 @@ export function WorldApp() {
         setLayersMenuOpen(false);
         setSearchOpen(false);
         setActivityOpen(false);
+        setCommandPaletteOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -222,6 +234,8 @@ export function WorldApp() {
 
   // Layer toggles
   const [showBuildings, setShowBuildings] = useState(true);
+  const [showCitywide3DTiles, setShowCitywide3DTiles] = useState(true);
+  const [showGtaLayer, setShowGtaLayer] = useState(false);
   const [basemapMode, setBasemapMode] = useState<BasemapMode>('light');
   const [showParcels, setShowParcels] = useState(true);
   const [showPlanningOverlays, setShowPlanningOverlays] = useState(false);
@@ -316,6 +330,18 @@ export function WorldApp() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  // Track 3: Multi-Parcel Land Assembly, Shareable Client Dossier Links & 500 m Alerts
+  const [assemblyMode, setAssemblyMode] = useState(false);
+  const [assembledPoints, setAssembledPoints] = useState<[number, number][]>([]);
+  const [parcelAssembly, setParcelAssembly] = useState<ParcelAssemblyResult | null>(null);
+  const [assemblyLoading, setAssemblyLoading] = useState(false);
+  const [shareLinkUrl, setShareLinkUrl] = useState<string | null>(null);
+  const [sharingLink, setSharingLink] = useState(false);
+  const [sharedSnapshot, setSharedSnapshot] = useState<SharedDossierResponse | null>(null);
+  const [watchRadiusStatus, setWatchRadiusStatus] = useState<WatchRadiusResponse | null>(null);
+  const [watchingRadius, setWatchingRadius] = useState(false);
 
   // Saved Watchlist
   const [watchlist, setWatchlist] = useState<SavedSiteItem[]>(() => {
@@ -732,7 +758,7 @@ export function WorldApp() {
     return p.toString();
   }, [permitType, permitGroundOnly]);
 
-  // URL Deep-Link Synchronization + initial site inspection if ?site=lon,lat
+  // URL Deep-Link Synchronization + initial site / shared dossier hydration
   useEffect(() => {
     syncUrlState({
       tab: activeTab,
@@ -744,10 +770,27 @@ export function WorldApp() {
       appType,
       choro: choroplethMetric,
       project: activeProjectId,
+      share: sharedSnapshot?.share_id ?? initialUrl.share ?? null,
     });
-  }, [activeTab, layout, pipelineView, selectedSitePoint, appStatus, appWard, appType, choroplethMetric, activeProjectId]);
+  }, [activeTab, layout, pipelineView, selectedSitePoint, appStatus, appWard, appType, choroplethMetric, activeProjectId, sharedSnapshot]);
 
   useEffect(() => {
+    if (initialUrl.share) {
+      worldApi
+        .getSharedDossier(initialUrl.share)
+        .then((snap) => {
+          setSharedSnapshot(snap);
+          setSiteDossier(snap.payload.dossier);
+          setParcelAssembly(snap.payload.assembly ?? null);
+          setSelectedSitePoint({ lon: snap.lon, lat: snap.lat });
+          setFlyToTarget({ lon: snap.lon, lat: snap.lat, label: snap.title, nonce: Date.now() });
+          setDrawerState((prev) => resolveDrawerState('open-dossier', prev, window.innerWidth <= COMPACT_VIEWPORT_MAX_PX));
+        })
+        .catch((err: unknown) => {
+          setError(err instanceof Error ? err.message : 'Unable to load shared client dossier');
+        });
+      return;
+    }
     const startSite = initialUrl.site ?? { lon: -79.3984, lat: 43.7068 };
     const shouldOpenDossierNow = Boolean(initialUrl.site) || window.innerWidth > COMPACT_VIEWPORT_MAX_PX;
     void inspectSiteAt(startSite.lon, startSite.lat, null, { openDrawer: shouldOpenDossierNow });
@@ -827,6 +870,8 @@ export function WorldApp() {
   ) {
     const shouldOpen = options?.openDrawer ?? true;
     setSelectedSitePoint({ lon, lat });
+    setShareLinkUrl(null);
+    setWatchRadiusStatus(null);
     if (shouldOpen) {
       setDrawerState((prev) => resolveDrawerState('open-dossier', prev, isCompactViewport));
     }
@@ -839,6 +884,138 @@ export function WorldApp() {
       setError(err instanceof Error ? err.message : 'Unable to resolve site dossier');
     } finally {
       setDossierLoading(false);
+    }
+  }
+
+  async function runParcelAssemblyFromPoints(points: [number, number][]) {
+    if (points.length === 0) {
+      setParcelAssembly(null);
+      return;
+    }
+    setAssemblyLoading(true);
+    setError(null);
+    try {
+      const res = await worldApi.computeParcelAssembly({ points });
+      setParcelAssembly(res);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to assemble parcels');
+    } finally {
+      setAssemblyLoading(false);
+    }
+  }
+
+  function handleToggleAssemblyMode() {
+    setAssemblyMode((prev) => {
+      const next = !prev;
+      if (next) {
+        if (layout === '3d') setLayout('2d');
+        setShowParcels(true);
+        if (siteDossier && assembledPoints.length === 0) {
+          const seedPts: [number, number][] = [[siteDossier.lon, siteDossier.lat]];
+          setAssembledPoints(seedPts);
+          void runParcelAssemblyFromPoints(seedPts);
+        }
+      }
+      return next;
+    });
+  }
+
+  function handleClearAssembly() {
+    setAssemblyMode(false);
+    setAssembledPoints([]);
+    setParcelAssembly(null);
+  }
+
+  async function handleRemoveAssembledParcel(parcelId: string) {
+    if (!parcelAssembly) return;
+    const remainingIds = parcelAssembly.parcels
+      .filter((p) => p.parcel_id !== parcelId)
+      .map((p) => p.parcel_id);
+    if (remainingIds.length === 0) {
+      handleClearAssembly();
+      return;
+    }
+    setAssemblyLoading(true);
+    try {
+      const res = await worldApi.computeParcelAssembly({ parcel_ids: remainingIds });
+      setParcelAssembly(res);
+      setAssembledPoints(res.parcels.map((p) => [p.lon, p.lat]));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to update assembly');
+    } finally {
+      setAssemblyLoading(false);
+    }
+  }
+
+  function handleMapInspectOrAssemble(lon: number, lat: number, featureId?: string | null) {
+    if (assemblyMode) {
+      const nextPts: [number, number][] = [...assembledPoints, [lon, lat] as [number, number]].slice(0, 6);
+      setAssembledPoints(nextPts);
+      void runParcelAssemblyFromPoints(nextPts);
+      return;
+    }
+    void inspectSiteAt(lon, lat, featureId);
+  }
+
+  async function handleShareClientLink() {
+    if (!siteDossier) return;
+    setSharingLink(true);
+    setError(null);
+    try {
+      const title =
+        siteDossier.matched_address ||
+        `Toronto Site (${siteDossier.lat.toFixed(4)}, ${siteDossier.lon.toFixed(4)})`;
+      const brand = currentUser
+        ? {
+            firmName: currentUser.brand_display_name || currentUser.org_name,
+            preparedBy: currentUser.display_name,
+            logoUrl: currentUser.brand_logo_url,
+            accentHex: currentUser.brand_accent_hex,
+          }
+        : {};
+      const snap = await worldApi.createSharedDossier({
+        title,
+        lon: siteDossier.lon,
+        lat: siteDossier.lat,
+        payload: {
+          dossier: siteDossier,
+          assembly: parcelAssembly,
+        },
+        brand,
+      });
+      const url = `${window.location.origin}/world.html?share=${encodeURIComponent(snap.share_id)}`;
+      setShareLinkUrl(url);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url).catch(() => {});
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to create shareable client dossier link');
+    } finally {
+      setSharingLink(false);
+    }
+  }
+
+  async function handleWatchRadius() {
+    if (!siteDossier) return;
+    setWatchingRadius(true);
+    setError(null);
+    try {
+      const label =
+        siteDossier.matched_address ||
+        `Toronto Site (${siteDossier.lat.toFixed(4)}, ${siteDossier.lon.toFixed(4)})`;
+      const res = await worldApi.watchSiteRadius({
+        lon: siteDossier.lon,
+        lat: siteDossier.lat,
+        label,
+        radius_m: 500,
+        frequency: 'weekly',
+      });
+      setWatchRadiusStatus(res);
+      await refreshProjects();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to configure 500 m alert watch');
+    } finally {
+      setWatchingRadius(false);
     }
   }
 
@@ -1062,8 +1239,154 @@ export function WorldApp() {
     setFlyToTarget({ lon: item.lon, lat: item.lat, label: item.label, nonce: Date.now() });
     if (item.kind === 'planning') setShowPlanningApps(true);
     if (item.kind === 'energy') setShowEnergyFacilities(true);
+    if (item.kind.startsWith('gta_')) setShowGtaLayer(true);
     void inspectSiteAt(item.lon, item.lat, null);
   }
+
+  const paletteCommands: PaletteCommand[] = useMemo(
+    () => [
+      {
+        id: 'view-2d',
+        group: 'Views',
+        label: 'Switch to 2D Map',
+        subtitle: 'Vector map with 498k property boundaries & MVT layers',
+        keywords: '2d map planimetric',
+        run: () => setLayout('2d'),
+      },
+      {
+        id: 'view-3d',
+        group: 'Views',
+        label: 'Switch to 3D View',
+        subtitle: 'Citywide OGC 3D Tiles 1.1 & solar shadow simulation',
+        keywords: '3d cesium tiles solar shadows',
+        run: () => setLayout('3d'),
+      },
+      {
+        id: 'view-split',
+        group: 'Views',
+        label: 'Switch to Split 2D + 3D View',
+        subtitle: 'Synchronized 3D massing & 2D planning plan side by side',
+        keywords: 'split compare side by side',
+        run: () => setLayout('split'),
+      },
+      {
+        id: 'layer-parcels',
+        group: 'Layers',
+        label: `${showParcels ? 'Hide' : 'Show'} Property Boundaries (498k)`,
+        subtitle: 'Toggle City of Toronto cadastral parcel boundaries',
+        keywords: 'parcels cadastral lots boundary',
+        run: () => setShowParcels((v) => !v),
+      },
+      {
+        id: 'layer-overlays',
+        group: 'Layers',
+        label: `${showPlanningOverlays ? 'Hide' : 'Show'} Regulatory Overlays`,
+        subtitle: 'MTSA, Secondary Plans, HCD, Heritage, SASP & Ravine RNFP',
+        keywords: 'overlays mtsa heritage ravine secondary plan',
+        run: () => setShowPlanningOverlays((v) => !v),
+      },
+      {
+        id: 'layer-coa',
+        group: 'Layers',
+        label: `${showCoaDecisions ? 'Hide' : 'Show'} CoA Precedents (35k)`,
+        subtitle: 'Committee of Adjustment minor variance approvals & refusals',
+        keywords: 'coa committee of adjustment variance precedents',
+        run: () => setShowCoaDecisions((v) => !v),
+      },
+      {
+        id: 'layer-gta',
+        group: 'Layers',
+        label: `${showGtaLayer ? 'Hide' : 'Show'} GTA 25 Municipalities & Filings`,
+        subtitle: 'Brampton OPA/ZBA, Milton applications & 839k GTA addresses',
+        keywords: 'gta regional brampton milton vaughan markham mississauga',
+        run: () => setShowGtaLayer((v) => !v),
+      },
+      {
+        id: 'workflow-assemble',
+        group: 'Workflows',
+        label: 'Multi-Parcel Land Assembly Mode',
+        subtitle: 'Combine adjacent cadastral parcels into one lot envelope',
+        keywords: 'assemble merge union parcels land assembly',
+        run: () => handleToggleAssemblyMode(),
+      },
+      {
+        id: 'workflow-copilot',
+        group: 'Workflows',
+        label: 'Open Ask Civic Twin Copilot',
+        subtitle: 'Natural-language spatial lookup over Toronto PostGIS',
+        keywords: 'copilot ask ai question query',
+        run: () => setCopilotOpen(true),
+      },
+      {
+        id: 'workflow-projects',
+        group: 'Workflows',
+        label: 'Open Projects & Watchlists',
+        subtitle: 'Manage saved team sites & 500 m alert folders',
+        keywords: 'projects watchlist saved alerts',
+        run: () => setProjectsModalOpen(true),
+      },
+      {
+        id: 'hub-ye',
+        group: 'GTA Hubs',
+        label: 'Jump to Yonge & Eglinton (Midtown)',
+        subtitle: 'Toronto Growth Centre · Eglinton Crosstown',
+        keywords: 'yonge eglinton midtown toronto',
+        run: () => {
+          setFlyToTarget({ lon: -79.3984, lat: 43.7068, label: 'Yonge & Eglinton', nonce: Date.now() });
+          void inspectSiteAt(-79.3984, 43.7068, null);
+        },
+      },
+      {
+        id: 'hub-brampton',
+        group: 'GTA Hubs',
+        label: 'Jump to Brampton Downtown (Peel)',
+        subtitle: '1,457 OPA/ZBA & Subdivision filings · 253k addresses',
+        keywords: 'brampton peel gta',
+        run: () => {
+          setShowGtaLayer(true);
+          setFlyToTarget({ lon: -79.7624, lat: 43.6858, label: 'Brampton Downtown', nonce: Date.now() });
+          void inspectSiteAt(-79.7624, 43.6858, null);
+        },
+      },
+      {
+        id: 'hub-milton',
+        group: 'GTA Hubs',
+        label: 'Jump to Milton Downtown (Halton)',
+        subtitle: '374 Development Applications · 46k addresses',
+        keywords: 'milton halton gta',
+        run: () => {
+          setShowGtaLayer(true);
+          setFlyToTarget({ lon: -79.8829, lat: 43.5183, label: 'Milton Downtown', nonce: Date.now() });
+          void inspectSiteAt(-79.8829, 43.5183, null);
+        },
+      },
+      {
+        id: 'hub-vaughan',
+        group: 'GTA Hubs',
+        label: 'Jump to Vaughan Metropolitan Centre (York)',
+        subtitle: 'York Region boundary & 431k regional addresses',
+        keywords: 'vaughan york centre vmc gta',
+        run: () => {
+          setShowGtaLayer(true);
+          setFlyToTarget({ lon: -79.5276, lat: 43.7942, label: 'Vaughan Metropolitan Centre', nonce: Date.now() });
+          void inspectSiteAt(-79.5276, 43.7942, null);
+        },
+      },
+      {
+        id: 'hub-markham',
+        group: 'GTA Hubs',
+        label: 'Jump to Markham Centre (York)',
+        subtitle: 'York Region boundary & regional address search',
+        keywords: 'markham york gta',
+        run: () => {
+          setShowGtaLayer(true);
+          setFlyToTarget({ lon: -79.3268, lat: 43.8561, label: 'Markham Centre', nonce: Date.now() });
+          void inspectSiteAt(-79.3268, 43.8561, null);
+        },
+      },
+    ],
+    [showParcels, showPlanningOverlays, showCoaDecisions, showGtaLayer, layout, siteDossier, assembledPoints]
+  );
 
   function handleClickApplicationRow(app: CivicApplicationRow) {
     setFlyToTarget({ lon: app.lon, lat: app.lat, label: app.address || app.application_num, nonce: Date.now() });
@@ -1460,6 +1783,8 @@ export function WorldApp() {
 
   const activeLayerCount =
     (showBuildings ? 1 : 0) +
+    (showCitywide3DTiles ? 1 : 0) +
+    (showGtaLayer ? 1 : 0) +
     (showParcels ? 1 : 0) +
     (showPlanningOverlays ? 1 : 0) +
     (showCoaDecisions ? 1 : 0) +
@@ -1531,6 +1856,16 @@ export function WorldApp() {
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              data-testid="open-command-palette-btn"
+              className="mini-btn"
+              onClick={() => setCommandPaletteOpen(true)}
+              title="Open Quick Command Palette (Cmd/Ctrl+K)"
+            >
+              &#8984;K
+            </button>
 
             <button
               type="button"
@@ -1684,6 +2019,29 @@ export function WorldApp() {
                   <div>
                     <span>Building Footprints (428k)</span>
                     <small>All Toronto 3D building outlines</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    checked={showCitywide3DTiles}
+                    onChange={(e) => setShowCitywide3DTiles(e.target.checked)}
+                  />
+                  <div>
+                    <span>Citywide 3D Tiles 1.1</span>
+                    <small>Stream all 428k extruded 3D buildings in 3D view</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-gta-layer"
+                    checked={showGtaLayer}
+                    onChange={(e) => setShowGtaLayer(e.target.checked)}
+                  />
+                  <div>
+                    <span>GTA 25 Municipalities &amp; Filings</span>
+                    <small>Brampton, Milton apps &amp; 25 GTA municipal boundaries</small>
                   </div>
                 </label>
                 <label className="layer-check-item">
@@ -2858,6 +3216,7 @@ export function WorldApp() {
                   disabledEdgeIds={disabledEdgeIds}
                   subsurfaceXray={subsurfaceXray}
                   showBuildings={showBuildings}
+                  showCitywide3DTiles={showCitywide3DTiles}
                   showPermits={showPermits}
                   showRoadRestrictions={showRoadRestrictions}
                   showZoning={showZoning}
@@ -2872,10 +3231,11 @@ export function WorldApp() {
                   googleApiKey={activeGoogleKey}
                   onSelectRenderMode={setRenderMode}
                   onChangeBasemapMode={setBasemapMode}
+                  onChangeSimSeconds={setSimSeconds}
                   onSetSessionGoogleKey={handleSetSessionGoogleKey}
                   onSelectEntity={setSelectedEntity}
                   onPickCoordinate={handlePickCoordinate}
-                  onInspectCoordinate={(lon, lat, fid) => void inspectSiteAt(lon, lat, fid)}
+                  onInspectCoordinate={(lon, lat, fid) => handleMapInspectOrAssemble(lon, lat, fid)}
                   onViewportChange={setViewportBbox}
                 />
               </Suspense>
@@ -2911,7 +3271,12 @@ export function WorldApp() {
                 showParcels={showParcels}
                 showPlanningOverlays={showPlanningOverlays}
                 showCoaDecisions={showCoaDecisions}
+                showGtaLayer={showGtaLayer}
                 selectedParcelGeometry={siteDossier?.parcel?.geometry_4326 ?? null}
+                assembledGeometry={parcelAssembly?.merged_geometry_4326 ?? null}
+                assemblyMode={assemblyMode}
+                assembledParcelCount={parcelAssembly?.parcel_count ?? assembledPoints.length}
+                onToggleAssemblyMode={handleToggleAssemblyMode}
                 showPermits={showPermits}
                 showRoadRestrictions={showRoadRestrictions}
                 showZoning={showZoning}
@@ -2929,7 +3294,7 @@ export function WorldApp() {
                 flyToTarget={flyToTarget}
                 onSelectEntity={setSelectedEntity}
                 onPickCoordinate={handlePickCoordinate}
-                onInspectCoordinate={(lon, lat, fid) => void inspectSiteAt(lon, lat, fid)}
+                onInspectCoordinate={(lon, lat, fid) => handleMapInspectOrAssemble(lon, lat, fid)}
                 onSelectNeighbourhood={(code) => void handleOpenNeighbourhoodBrief(code)}
                 onViewportChange={(bbox, center) => {
                   setViewportBbox(bbox);
@@ -3068,6 +3433,28 @@ export function WorldApp() {
             activeProjectId={activeProjectId}
             shadowHousing={shadowHousing}
             currentUser={currentUser}
+            assemblyMode={assemblyMode}
+            parcelAssembly={parcelAssembly}
+            assemblyLoading={assemblyLoading}
+            onToggleAssemblyMode={handleToggleAssemblyMode}
+            onClearAssembly={handleClearAssembly}
+            onRemoveAssembledParcel={(pid) => void handleRemoveAssembledParcel(pid)}
+            onShareClientLink={handleShareClientLink}
+            shareLinkUrl={shareLinkUrl}
+            sharingLink={sharingLink}
+            onWatchRadius={handleWatchRadius}
+            watchRadiusStatus={watchRadiusStatus}
+            watchingRadius={watchingRadius}
+            readOnlyShare={
+              sharedSnapshot
+                ? {
+                    shareId: sharedSnapshot.share_id,
+                    sha256: sharedSnapshot.payload_sha256,
+                    createdAt: sharedSnapshot.created_at,
+                    brand: sharedSnapshot.brand,
+                  }
+                : null
+            }
             onClose={() => setDrawerState((prev) => resolveDrawerState('close-dossier', prev, isCompactViewport))}
             onToggleSaveSite={toggleSaveActiveSite}
             onSaveSiteToProject={handleSaveSiteToProject}
@@ -3130,6 +3517,33 @@ export function WorldApp() {
             setAuthModalOpen(true);
           }}
           onClose={() => setProjectsModalOpen(false)}
+        />
+      )}
+
+      {/* SHARED CLIENT DOSSIER BANNER (?share=...) */}
+      {sharedSnapshot && !hudHidden && (
+        <div className="shared-client-banner hud-glass" data-testid="shared-client-banner" role="status">
+          <span className={sharedSnapshot.verified ? 'pill pill-emerald' : 'pill pill-amber'}>
+            {sharedSnapshot.verified ? 'SHA-256 Verified' : 'Unverified'}
+          </span>
+          <strong>{sharedSnapshot.brand?.firmName || 'Client Dossier'}</strong>
+          <span className="record-meta">{sharedSnapshot.title}</span>
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={() => setSharedSnapshot(null)}
+          >
+            Live Mode
+          </button>
+        </div>
+      )}
+
+      {/* QUICK COMMAND PALETTE (Cmd/Ctrl+K) */}
+      {commandPaletteOpen && (
+        <CommandPaletteModal
+          commands={paletteCommands}
+          onSelectSearchItem={handlePickSearchResult}
+          onClose={() => setCommandPaletteOpen(false)}
         />
       )}
 

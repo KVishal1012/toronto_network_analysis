@@ -54,15 +54,20 @@ from world_engine.core.civic_digest import get_civic_change_digest, get_project_
 from world_engine.core.digest_notifier import render_project_digest_email
 from world_engine.core.civic_workbench import (
     compare_citywide_sites,
+    compute_parcel_assembly,
+    create_shared_dossier_snapshot,
     get_civic_summary,
     get_citywide_site_dossier,
     get_dataset_freshness,
+    get_gta_summary,
     get_neighbourhood_brief,
+    get_shared_dossier_snapshot,
     list_toronto_neighbourhoods,
     query_citywide_buildings,
     query_citywide_energy,
     query_citywide_permits,
     query_citywide_road_restrictions,
+    query_gta_applications,
     query_planning_applications,
 )
 from world_engine.core.live_transit import get_live_ttc_feed
@@ -74,6 +79,7 @@ from world_engine.core.project_watchlist import (
     get_civic_project,
     list_civic_projects,
     render_civic_project_markdown,
+    watch_site_radius,
 )
 from world_engine.core.traffic_cameras import fetch_camera_snapshot_bytes, query_traffic_cameras
 from world_engine.core.workspace_auth import (
@@ -110,7 +116,12 @@ from world_engine.core.rewind_replay import (
 )
 from world_engine.core.road_restrictions import load_pilot_road_restrictions
 from world_engine.core.shadow_housing import ShadowHousingResult, simulate_shadow_and_housing
-from world_engine.core.terrain_elevation import TerrainElevationResult, sample_lidar_elevation
+from world_engine.core.terrain_elevation import (
+    TerrainElevationResult,
+    sample_lidar_elevation,
+    sample_terrain_profile,
+)
+from world_engine.core.tiles3d import build_toronto_3dtile_glb, build_toronto_tileset_json
 from world_engine.core.unified_ontology import (
     BuildingProfile360,
     UnifiedSearchItem,
@@ -271,6 +282,29 @@ class AuthLoginRequest(BaseModel):
 
 class OrgBrandingRequest(BaseModel):
     brand_display_name: str = Field(..., min_length=2, max_length=120)
+    brand_logo_url: str | None = Field(None, max_length=160_000)
+    brand_accent_hex: str | None = Field(None, max_length=16)
+
+
+class ParcelAssemblyRequest(BaseModel):
+    points: list[tuple[float, float]] = Field(default_factory=list, max_length=8)
+    parcel_ids: list[str] = Field(default_factory=list, max_length=8)
+
+
+class SharedDossierCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    lon: float
+    lat: float
+    payload: dict[str, Any]
+    brand: dict[str, Any] = Field(default_factory=dict)
+
+
+class WatchRadiusRequest(BaseModel):
+    lon: float
+    lat: float
+    label: str = Field(..., min_length=1, max_length=240)
+    radius_m: float = Field(500.0, ge=100.0, le=2500.0)
+    frequency: str = Field("weekly", pattern="^(daily|weekly)$")
 
 
 class OrgInviteRequest(BaseModel):
@@ -903,6 +937,58 @@ def get_lidar_elevation(
     return sample_lidar_elevation(lon, lat)
 
 
+@app.get("/v1/terrain/profile")
+def get_lidar_terrain_profile(
+    lon: float = Query(..., ge=-80.5, le=-78.5),
+    lat: float = Query(..., ge=43.4, le=44.1),
+    radius_m: float = Query(60.0, ge=10.0, le=500.0),
+) -> dict[str, Any]:
+    """Sample a 3x3 LiDAR elevation relief grid around (lon, lat) in CGVD2013 metres."""
+    return sample_terrain_profile(lon, lat, radius_m)
+
+
+@app.get("/v1/3dtiles/toronto/tileset.json")
+def get_toronto_3dtiles_tileset() -> Response:
+    """Serve OGC 3D Tiles 1.1 hierarchical quadtree for City of Toronto buildings."""
+    payload = json.dumps(build_toronto_tileset_json(), separators=(",", ":"))
+    return Response(
+        content=payload,
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.get("/v1/3dtiles/toronto/tile/{z}/{x}/{y}.glb")
+def get_toronto_3dtile_glb(z: int, x: int, y: int) -> Response:
+    """Serve binary glTF 2.0 (.glb) 3D building massing tile."""
+    try:
+        blob = build_toronto_3dtile_glb(z, x, y)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(
+        content=blob,
+        media_type="model/gltf-binary",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/v1/gta/summary")
+def gta_summary() -> dict[str, Any]:
+    """Return all 25 Greater Toronto Area municipalities and coverage tiers."""
+    return get_gta_summary()
+
+
+@app.get("/v1/gta/applications")
+def gta_applications(
+    municipality: str | None = Query(None),
+    status: str | None = Query(None),
+    q: str | None = Query(None),
+    limit: int = Query(120, ge=1, le=500),
+) -> dict[str, Any]:
+    """Query verified GTA municipal development applications (Brampton & Milton)."""
+    return query_gta_applications(municipality=municipality, status=status, q=q, limit=limit)
+
+
 @app.get("/v1/planning/zoning")
 def get_zoning_layer(
     west: float = Query(YONGE_EGLINTON_PILOT.west),
@@ -1099,6 +1185,54 @@ def civic_site_dossier(
         return get_citywide_site_dossier(lon=lon, lat=lat, feature_id=feature_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/civic/parcel-assembly")
+def civic_parcel_assembly(req: ParcelAssemblyRequest) -> dict[str, Any]:
+    """Assemble 1-8 property parcels into a single unioned cadastral land assembly & overlay summary."""
+    try:
+        return compute_parcel_assembly(points=req.points or None, parcel_ids=req.parcel_ids or None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/v1/civic/shared-dossiers")
+def civic_create_shared_dossier(req: SharedDossierCreateRequest, request: Request) -> dict[str, Any]:
+    """Persist an immutable SHA-256-verified shareable client dossier snapshot."""
+    user = _resolve_current_user(request)
+    return create_shared_dossier_snapshot(
+        title=req.title,
+        lon=req.lon,
+        lat=req.lat,
+        payload=req.payload,
+        brand=req.brand,
+        created_by_user_id=user["user_id"] if user else None,
+        org_id=user.get("org_id") if user else None,
+    )
+
+
+@app.get("/v1/civic/shared-dossiers/{share_id}")
+def civic_get_shared_dossier(share_id: str) -> dict[str, Any]:
+    """Retrieve a frozen shareable client dossier snapshot with SHA-256 verification status."""
+    try:
+        return get_shared_dossier_snapshot(share_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/v1/civic/watch-radius")
+def civic_watch_radius(req: WatchRadiusRequest, request: Request) -> dict[str, Any]:
+    """Subscribe a parcel/site to automated 500 m radius development, permit & CoA alerts."""
+    user = _resolve_current_user(request)
+    return watch_site_radius(
+        lon=req.lon,
+        lat=req.lat,
+        label=req.label,
+        radius_m=req.radius_m,
+        frequency=req.frequency,
+        owner_email=user["email"] if user else None,
+        org_id=user.get("org_id") if user else None,
+    )
 
 
 @app.post("/v1/civic/compare-sites")
@@ -1482,12 +1616,17 @@ def org_me(request: Request) -> dict[str, Any]:
 
 @app.patch("/v1/org/branding")
 def org_update_branding(req: OrgBrandingRequest, request: Request) -> dict[str, Any]:
-    """Update white-label firm name printed on Pre-App Screening PDFs & Site Dossiers."""
+    """Update white-label firm name, logo & accent printed on Pre-App Screening PDFs & Site Dossiers."""
     user = _resolve_current_user(request)
     if not user or not user.get("org_id"):
         raise HTTPException(status_code=401, detail="Authentication required.")
     try:
-        return update_org_branding(str(user["org_id"]), req.brand_display_name)
+        return update_org_branding(
+            str(user["org_id"]),
+            req.brand_display_name,
+            brand_logo_url=req.brand_logo_url,
+            brand_accent_hex=req.brand_accent_hex,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

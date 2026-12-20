@@ -24,6 +24,8 @@ export function PricingUpgradeModal({
 }: PricingUpgradeModalProps) {
   const [plans, setPlans] = useState<BillingPlanInfo[]>([]);
   const [brandName, setBrandName] = useState(currentUser?.brand_display_name || currentUser?.org_name || '');
+  const [brandLogoUrl, setBrandLogoUrl] = useState(currentUser?.brand_logo_url || '');
+  const [brandAccentHex, setBrandAccentHex] = useState(currentUser?.brand_accent_hex || '#1d4ed8');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -65,11 +67,20 @@ export function PricingUpgradeModal({
     setBusy(true);
     setError(null);
     try {
-      const updated = await worldApi.updateOrgBranding(brandName.trim());
+      const updated = await worldApi.updateOrgBranding({
+        brand_display_name: brandName.trim(),
+        brand_logo_url: brandLogoUrl.trim() || null,
+        brand_accent_hex: brandAccentHex.trim() || null,
+      });
       if (currentUser) {
-        onUserUpdated({ ...currentUser, brand_display_name: updated.brand_display_name });
+        onUserUpdated({
+          ...currentUser,
+          brand_display_name: updated.brand_display_name,
+          brand_logo_url: updated.brand_logo_url ?? null,
+          brand_accent_hex: updated.brand_accent_hex ?? null,
+        });
       }
-      setNotice(`White-label header set to "${updated.brand_display_name}" for all exported PDFs & Memos.`);
+      setNotice(`White-label branding saved for "${updated.brand_display_name}" on all exported PDFs & shared links.`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to save branding');
     } finally {
@@ -155,7 +166,7 @@ export function PricingUpgradeModal({
           {currentUser && (
             <div className="filter-grid-2">
               <form className="project-create-form" onSubmit={(e) => void handleSaveBranding(e)}>
-                <strong>White-Label Memo Header</strong>
+                <strong>White-Label Firm Branding &amp; Logo</strong>
                 <input
                   type="text"
                   className="civic-input"
@@ -163,6 +174,53 @@ export function PricingUpgradeModal({
                   value={brandName}
                   onChange={(e) => setBrandName(e.target.value)}
                 />
+                <div className="filter-grid-2">
+                  <label className="feasibility-field">
+                    <span>Report Accent Color</span>
+                    <input
+                      type="color"
+                      className="civic-input"
+                      style={{ padding: 3, height: 36 }}
+                      value={/^#[0-9a-fA-F]{6}$/.test(brandAccentHex) ? brandAccentHex : '#1d4ed8'}
+                      onChange={(e) => setBrandAccentHex(e.target.value)}
+                    />
+                  </label>
+                  <label className="feasibility-field">
+                    <span>Logo Image (&le;100 KB)</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      className="civic-input"
+                      style={{ paddingTop: 5, fontSize: 11.5 }}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (file.size > 100 * 1024) {
+                          setError('Logo image must be under 100 KB.');
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') setBrandLogoUrl(reader.result);
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                </div>
+                <input
+                  type="text"
+                  className="civic-input"
+                  placeholder="Or paste https:// logo URL…"
+                  value={brandLogoUrl}
+                  onChange={(e) => setBrandLogoUrl(e.target.value)}
+                />
+                <div className="brand-preview-strip" style={{ borderLeft: `4px solid ${brandAccentHex}` }}>
+                  {brandLogoUrl && (brandLogoUrl.startsWith('https://') || brandLogoUrl.startsWith('data:image/')) && (
+                    <img src={brandLogoUrl} alt="Logo preview" style={{ height: 22, maxWidth: 64, objectFit: 'contain' }} />
+                  )}
+                  <span style={{ fontWeight: 700, color: brandAccentHex }}>{brandName || 'Your Firm Name'}</span>
+                </div>
                 <button type="submit" className="mini-btn active" disabled={busy || !brandName.trim()}>
                   Save Firm Branding
                 </button>

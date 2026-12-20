@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import secrets
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
@@ -35,7 +36,7 @@ from world_engine.core.road_restrictions import (
     _parse_xml_fallback,
     classify_road_source,
 )
-from world_engine.core.terrain_elevation import sample_lidar_elevation
+from world_engine.core.terrain_elevation import sample_lidar_elevation, sample_terrain_profile
 from world_engine.core.traffic_cameras import ensure_traffic_cameras_table, get_nearest_traffic_cameras
 from world_engine.db import get_connection
 
@@ -44,12 +45,21 @@ TORONTO_SOUTH = 43.57
 TORONTO_EAST = -79.115
 TORONTO_NORTH = 43.86
 
+GTA_WEST = -80.35
+GTA_SOUTH = 43.20
+GTA_EAST = -78.30
+GTA_NORTH = 44.55
+
 TO_METRIC = Transformer.from_crs(f"EPSG:{DISPLAY_SRID}", f"EPSG:{METRIC_SRID}", always_xy=True).transform
 BUILDINGS_DUCKDB_PATH = DATA_DIR / "buildings.duckdb"
 
 
 def in_toronto_bounds(lon: float, lat: float) -> bool:
     return TORONTO_WEST <= lon <= TORONTO_EAST and TORONTO_SOUTH <= lat <= TORONTO_NORTH
+
+
+def in_gta_bounds(lon: float, lat: float) -> bool:
+    return GTA_WEST <= lon <= GTA_EAST and GTA_SOUTH <= lat <= GTA_NORTH
 
 
 @lru_cache(maxsize=1)
@@ -897,13 +907,14 @@ def get_citywide_site_dossier(
     feature_id: str | None = None,
     dsn: str | None = None,
 ) -> dict[str, Any]:
-    """Build a complete citywide Zoning, Massing, Development, Road Ops & Energy dossier for any Toronto point."""
-    if not in_toronto_bounds(lon, lat):
-        raise ValueError("Location lies outside City of Toronto bounds.")
+    """Build a complete citywide Zoning, Massing, Development, Road Ops & Energy dossier for any Toronto/GTA point."""
+    if not in_gta_bounds(lon, lat):
+        raise ValueError("Location lies outside Greater Toronto Area bounds.")
 
     x_m, y_m = TO_METRIC(lon, lat)
-    bldg = _find_citywide_building_at(lon, lat, feature_id=feature_id)
+    bldg = _find_citywide_building_at(lon, lat, feature_id=feature_id) if in_toronto_bounds(lon, lat) else None
     lidar = sample_lidar_elevation(lon, lat)
+    terrain_relief = sample_terrain_profile(lon, lat, 60.0) if lidar.elevation_cgvd2013_m is not None else None
 
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
@@ -1274,6 +1285,63 @@ def get_citywide_site_dossier(
     neighbourhood_name = str(nbhd_row["area_name"]) if nbhd_row else None
     neighbourhood_code = str(nbhd_row["area_code"]) if nbhd_row else None
 
+    gta_context: dict[str, Any] | None = None
+    if not neighbourhood_name:
+        with get_connection(dsn) as conn2:
+            with conn2.cursor() as cur2:
+                if not matched_address:
+                    cur2.execute(
+                        """
+                        SELECT full_address, municipality_name
+                        FROM gta_addresses
+                        WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 120.0)
+                        ORDER BY geom_2952 <-> ST_SetSRID(ST_MakePoint(%s, %s), 2952)
+                        LIMIT 1
+                        """,
+                        (x_m, y_m, x_m, y_m),
+                    )
+                    ga = cur2.fetchone()
+                    if ga:
+                        matched_address = f"{ga['full_address']}, {ga['municipality_name']}"
+                cur2.execute(
+                    """
+                    SELECT municipality_id, name, region, area_km2, app_count, address_count, coverage_tier, licence
+                    FROM gta_municipalities
+                    WHERE ST_Intersects(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952))
+                    LIMIT 1
+                    """,
+                    (x_m, y_m),
+                )
+                gm = cur2.fetchone()
+                if gm:
+                    cur2.execute(
+                        """
+                        SELECT
+                            gta_app_id, municipality_name, file_num, app_type, status, address,
+                            description, date_received, lon::float AS lon, lat::float AS lat,
+                            ROUND(ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952))::numeric, 0)::float AS distance_m
+                        FROM gta_planning_applications
+                        WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 1500.0)
+                        ORDER BY geom_2952 <-> ST_SetSRID(ST_MakePoint(%s, %s), 2952)
+                        LIMIT 8
+                        """,
+                        (x_m, y_m, x_m, y_m, x_m, y_m),
+                    )
+                    near_gta_apps = [dict(r) for r in cur2.fetchall()]
+                    gta_context = {
+                        "municipality_id": str(gm["municipality_id"]),
+                        "name": str(gm["name"]),
+                        "region": str(gm["region"]),
+                        "area_km2": float(gm["area_km2"] or 0.0),
+                        "app_count": int(gm["app_count"] or 0),
+                        "address_count": int(gm["address_count"] or 0),
+                        "coverage_tier": str(gm["coverage_tier"]),
+                        "licence": str(gm["licence"]),
+                        "nearby_gta_applications": near_gta_apps,
+                    }
+                    if not ward_name:
+                        ward_name = f"{gm['name']} ({gm['region']})"
+
     payload_hash = hashlib.sha256(
         json.dumps(
             {
@@ -1448,6 +1516,8 @@ def get_citywide_site_dossier(
         "nearby_coa_decisions": nearby_coa,
         "building": bldg,
         "lidar_elevation": lidar.model_dump(),
+        "terrain_relief": terrain_relief,
+        "gta_context": gta_context,
         "building_permits_within_50m": permits_50m,
         "active_permits_150m_cost_m": active_permits_150m_cost_m,
         "nearby_applications": nearby_apps,
@@ -1959,4 +2029,399 @@ def get_neighbourhood_brief(area_code: str, dsn: str | None = None) -> dict[str,
         "brief_sha256": brief_sha,
         "tool_version": TOOL_VERSION,
         "markdown": "\n".join(md_lines),
+    }
+
+
+def get_gta_summary(dsn: str | None = None) -> dict[str, Any]:
+    """Return all 25 Greater Toronto Area municipalities with verified coverage tiers & counts."""
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    municipality_id, name, region, area_km2, lon::float AS lon, lat::float AS lat,
+                    app_count, address_count, coverage_tier, licence
+                FROM gta_municipalities
+                ORDER BY (name = 'Toronto') DESC, app_count DESC, address_count DESC, name ASC
+                """
+            )
+            rows = [dict(r) for r in cur.fetchall()]
+    return {
+        "total_municipalities": len(rows),
+        "total_gta_apps": sum(int(r.get("app_count") or 0) for r in rows if r["name"] != "Toronto"),
+        "total_gta_addresses": sum(int(r.get("address_count") or 0) for r in rows if r["name"] != "Toronto"),
+        "municipalities": rows,
+    }
+
+
+def query_gta_applications(
+    *,
+    municipality: str | None = None,
+    status: str | None = None,
+    q: str | None = None,
+    limit: int = 120,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Filter official GTA planning applications (Brampton & Milton)."""
+    clauses = ["TRUE"]
+    params: list[Any] = []
+    if municipality and municipality.strip():
+        clauses.append("municipality_name ILIKE %s")
+        params.append(municipality.strip())
+    if status and status.strip():
+        clauses.append("status ILIKE %s")
+        params.append(f"%{status.strip()}%")
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        clauses.append("(address ILIKE %s OR file_num ILIKE %s OR COALESCE(description, '') ILIKE %s)")
+        params.extend([like, like, like])
+    safe_limit = max(1, min(500, int(limit)))
+    where_sql = " AND ".join(clauses)
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*)::int AS total FROM gta_planning_applications WHERE {where_sql}", params)
+            total = int(cur.fetchone()["total"])
+            cur.execute(
+                f"""
+                SELECT
+                    gta_app_id, municipality_id, municipality_name, file_num, app_type,
+                    status, address, description, date_received, lon::float AS lon, lat::float AS lat, licence
+                FROM gta_planning_applications
+                WHERE {where_sql}
+                ORDER BY date_received DESC NULLS LAST, file_num ASC
+                LIMIT %s
+                """,
+                [*params, safe_limit],
+            )
+            rows = [dict(r) for r in cur.fetchall()]
+    return {"total_matching": total, "returned": len(rows), "rows": rows}
+
+
+def compute_parcel_assembly(
+    *,
+    points: list[tuple[float, float]] | None = None,
+    parcel_ids: list[str] | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Assemble 1-8 cadastral parcels in PostGIS (EPSG:2952 union, combined envelope & overlays)."""
+    resolved_ids: list[str] = []
+    parcel_rows: list[dict[str, Any]] = []
+
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            if parcel_ids:
+                for pid in parcel_ids[:8]:
+                    cur.execute(
+                        """
+                        SELECT
+                            parcel_id, feature_type, area_m2::float AS area_m2,
+                            est_frontage_m::float AS est_frontage_m, est_depth_m::float AS est_depth_m,
+                            ST_X(ST_Transform(ST_Centroid(geom_2952), 4326))::float AS lon,
+                            ST_Y(ST_Transform(ST_Centroid(geom_2952), 4326))::float AS lat
+                        FROM property_parcels
+                        WHERE parcel_id = %s
+                        """,
+                        (str(pid).strip(),),
+                    )
+                    r = cur.fetchone()
+                    if r and r["parcel_id"] not in resolved_ids:
+                        resolved_ids.append(str(r["parcel_id"]))
+                        parcel_rows.append(dict(r))
+
+            if points:
+                for lon, lat in points[:8]:
+                    x_m, y_m = TO_METRIC(float(lon), float(lat))
+                    cur.execute(
+                        """
+                        SELECT
+                            parcel_id, feature_type, area_m2::float AS area_m2,
+                            est_frontage_m::float AS est_frontage_m, est_depth_m::float AS est_depth_m,
+                            ST_X(ST_Transform(ST_Centroid(geom_2952), 4326))::float AS lon,
+                            ST_Y(ST_Transform(ST_Centroid(geom_2952), 4326))::float AS lat
+                        FROM property_parcels
+                        WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 18.0)
+                        ORDER BY ST_Distance(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952)) ASC,
+                                 area_m2 ASC NULLS LAST
+                        LIMIT 1
+                        """,
+                        (x_m, y_m, x_m, y_m),
+                    )
+                    r = cur.fetchone()
+                    if r and str(r["parcel_id"]) not in resolved_ids:
+                        resolved_ids.append(str(r["parcel_id"]))
+                        parcel_rows.append(dict(r))
+
+            if not resolved_ids:
+                raise ValueError("No cadastral property parcels matched the selected coordinates.")
+
+            # Attach nearest address per parcel
+            for item in parcel_rows:
+                px_m, py_m = TO_METRIC(float(item["lon"]), float(item["lat"]))
+                cur.execute(
+                    """
+                    SELECT full_address
+                    FROM address_points
+                    WHERE ST_DWithin(geom_2952, ST_SetSRID(ST_MakePoint(%s, %s), 2952), 45.0)
+                    ORDER BY geom_2952 <-> ST_SetSRID(ST_MakePoint(%s, %s), 2952)
+                    LIMIT 1
+                    """,
+                    (px_m, py_m, px_m, py_m),
+                )
+                ar = cur.fetchone()
+                item["address"] = str(ar["full_address"]) if ar else None
+
+            # Compute exact PostGIS metric union + oriented envelope dimensions + merged GeoJSON
+            cur.execute(
+                """
+                WITH unioned AS (
+                    SELECT ST_UnaryUnion(ST_Collect(geom_2952)) AS geom
+                    FROM property_parcels
+                    WHERE parcel_id = ANY(%s)
+                ),
+                env AS (
+                    SELECT
+                        geom,
+                        ST_OrientedEnvelope(geom) AS obb,
+                        ST_NumGeometries(ST_Multi(geom)) AS num_parts
+                    FROM unioned
+                ),
+                edges AS (
+                    SELECT
+                        geom,
+                        num_parts,
+                        ST_Distance(ST_PointN(ST_ExteriorRing(obb), 1), ST_PointN(ST_ExteriorRing(obb), 2)) AS s1,
+                        ST_Distance(ST_PointN(ST_ExteriorRing(obb), 2), ST_PointN(ST_ExteriorRing(obb), 3)) AS s2
+                    FROM env
+                )
+                SELECT
+                    ROUND(ST_Area(geom)::numeric, 2)::float AS combined_area_m2,
+                    ROUND(ST_Perimeter(geom)::numeric, 2)::float AS combined_perimeter_m,
+                    ROUND(LEAST(s1, s2)::numeric, 2)::float AS est_frontage_m,
+                    ROUND(GREATEST(s1, s2)::numeric, 2)::float AS est_depth_m,
+                    (num_parts = 1) AS is_contiguous,
+                    ST_X(ST_Transform(ST_Centroid(geom), 4326))::float AS centroid_lon,
+                    ST_Y(ST_Transform(ST_Centroid(geom), 4326))::float AS centroid_lat,
+                    ST_AsGeoJSON(ST_Transform(geom, 4326)) AS geom_geojson
+                FROM edges
+                """,
+                (resolved_ids,),
+            )
+            agg = cur.fetchone()
+
+            # Intersect union geometry with zoning_areas, height overlays & planning_overlays
+            cur.execute(
+                """
+                WITH unioned AS (
+                    SELECT ST_UnaryUnion(ST_Collect(geom_2952)) AS geom
+                    FROM property_parcels
+                    WHERE parcel_id = ANY(%s)
+                )
+                SELECT DISTINCT zn_zone, zn_holding, fsi_total
+                FROM zoning_areas, unioned
+                WHERE ST_Intersects(zoning_areas.geom_2952, unioned.geom)
+                  AND ST_Area(ST_Intersection(zoning_areas.geom_2952, unioned.geom)) > 5.0
+                """,
+                (resolved_ids,),
+            )
+            z_rows = cur.fetchall()
+
+            cur.execute(
+                """
+                WITH unioned AS (
+                    SELECT ST_UnaryUnion(ST_Collect(geom_2952)) AS geom
+                    FROM property_parcels
+                    WHERE parcel_id = ANY(%s)
+                )
+                SELECT
+                    MAX(ht_label_m)::float AS max_height_cap_m,
+                    MIN(ht_label_m)::float AS min_height_cap_m
+                FROM zoning_height_overlays, unioned
+                WHERE ST_Intersects(zoning_height_overlays.geom_2952, unioned.geom)
+                """,
+                (resolved_ids,),
+            )
+            h_row = cur.fetchone() or {}
+
+            cur.execute(
+                """
+                WITH unioned AS (
+                    SELECT ST_UnaryUnion(ST_Collect(geom_2952)) AS geom
+                    FROM property_parcels
+                    WHERE parcel_id = ANY(%s)
+                )
+                SELECT overlay_type, name, reference_code
+                FROM planning_overlays, unioned
+                WHERE ST_DWithin(planning_overlays.geom_2952, unioned.geom, 1.0)
+                """,
+                (resolved_ids,),
+            )
+            ov_rows = cur.fetchall()
+
+    ov_types = {str(r["overlay_type"]) for r in ov_rows}
+    fsi_vals = [float(z["fsi_total"]) for z in z_rows if z.get("fsi_total") is not None]
+    zoning_codes = sorted({str(z["zn_zone"]) for z in z_rows if z.get("zn_zone")})
+
+    sorted_ids = sorted(resolved_ids)
+    assembly_sha = hashlib.sha256(
+        json.dumps(
+            {
+                "parcel_ids": sorted_ids,
+                "combined_area_m2": float(agg["combined_area_m2"]),
+                "is_contiguous": bool(agg["is_contiguous"]),
+                "tool_version": TOOL_VERSION,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+
+    return {
+        "parcel_count": len(parcel_rows),
+        "parcels": parcel_rows,
+        "combined_area_m2": float(agg["combined_area_m2"]),
+        "combined_area_sqft": round(float(agg["combined_area_m2"]) * 10.76391, 1),
+        "combined_perimeter_m": float(agg["combined_perimeter_m"]),
+        "est_frontage_m": float(agg["est_frontage_m"]),
+        "est_depth_m": float(agg["est_depth_m"]),
+        "is_contiguous": bool(agg["is_contiguous"]),
+        "centroid_lon": round(float(agg["centroid_lon"]), 6),
+        "centroid_lat": round(float(agg["centroid_lat"]), 6),
+        "zoning_codes": zoning_codes,
+        "min_fsi_cap": min(fsi_vals) if fsi_vals else None,
+        "max_fsi_cap": max(fsi_vals) if fsi_vals else None,
+        "min_height_cap_m": float(h_row["min_height_cap_m"]) if h_row.get("min_height_cap_m") is not None else None,
+        "max_height_cap_m": float(h_row["max_height_cap_m"]) if h_row.get("max_height_cap_m") is not None else None,
+        "overlay_flags": {
+            "is_heritage": "heritage" in ov_types,
+            "in_hcd": "hcd" in ov_types,
+            "in_mtsa": "mtsa" in ov_types,
+            "in_secondary_plan": "secondary_plan" in ov_types,
+            "in_sasp": "sasp" in ov_types,
+            "in_ravine": "ravine" in ov_types,
+            "in_esa": "esa" in ov_types,
+        },
+        "merged_geometry_4326": json.loads(agg["geom_geojson"]) if agg.get("geom_geojson") else None,
+        "assembly_sha256": assembly_sha,
+    }
+
+
+def ensure_shared_dossier_table(conn: Any) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS shared_dossier_snapshots (
+                share_id TEXT PRIMARY KEY,
+                created_by_user_id TEXT,
+                org_id TEXT,
+                title TEXT NOT NULL,
+                lon DOUBLE PRECISION NOT NULL,
+                lat DOUBLE PRECISION NOT NULL,
+                payload_json JSONB NOT NULL,
+                brand_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                payload_sha256 TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_shared_dossiers_created ON shared_dossier_snapshots (created_at DESC);
+            """
+        )
+    conn.commit()
+
+
+def create_shared_dossier_snapshot(
+    *,
+    title: str,
+    lon: float,
+    lat: float,
+    payload: dict[str, Any],
+    brand: dict[str, Any] | None = None,
+    created_by_user_id: str | None = None,
+    org_id: str | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Persist an immutable SHA-256-verified shareable client dossier snapshot."""
+    clean_title = (title or "").strip() or f"Toronto Site ({lat:.4f}, {lon:.4f})"
+    clean_brand = brand or {}
+    canonical = json.dumps(
+        {"title": clean_title, "lon": round(float(lon), 6), "lat": round(float(lat), 6), "payload": payload, "brand": clean_brand},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    share_id = f"sh-{secrets.token_urlsafe(7).replace('_', '').replace('-', '')[:10]}"
+
+    with get_connection(dsn) as conn:
+        ensure_shared_dossier_table(conn)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO shared_dossier_snapshots (
+                    share_id, created_by_user_id, org_id, title, lon, lat,
+                    payload_json, brand_json, payload_sha256
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s)
+                RETURNING created_at
+                """,
+                (
+                    share_id,
+                    created_by_user_id,
+                    org_id,
+                    clean_title,
+                    round(float(lon), 6),
+                    round(float(lat), 6),
+                    json.dumps(payload),
+                    json.dumps(clean_brand),
+                    digest,
+                ),
+            )
+            created_row = cur.fetchone()
+        conn.commit()
+
+    return {
+        "share_id": share_id,
+        "title": clean_title,
+        "lon": round(float(lon), 6),
+        "lat": round(float(lat), 6),
+        "payload_sha256": digest,
+        "created_at": created_row["created_at"].isoformat() if created_row else datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def get_shared_dossier_snapshot(share_id: str, dsn: str | None = None) -> dict[str, Any]:
+    """Fetch a frozen shared client dossier snapshot and verify its SHA-256 digest."""
+    with get_connection(dsn) as conn:
+        ensure_shared_dossier_table(conn)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT share_id, title, lon, lat, payload_json, brand_json, payload_sha256, created_at
+                FROM shared_dossier_snapshots
+                WHERE share_id = %s
+                """,
+                (share_id.strip(),),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise KeyError(f"Shared dossier '{share_id}' not found.")
+
+    canonical = json.dumps(
+        {
+            "title": str(row["title"]),
+            "lon": round(float(row["lon"]), 6),
+            "lat": round(float(row["lat"]), 6),
+            "payload": dict(row["payload_json"]),
+            "brand": dict(row["brand_json"] or {}),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    recomputed = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return {
+        "share_id": str(row["share_id"]),
+        "title": str(row["title"]),
+        "lon": float(row["lon"]),
+        "lat": float(row["lat"]),
+        "payload": dict(row["payload_json"]),
+        "brand": dict(row["brand_json"] or {}),
+        "payload_sha256": str(row["payload_sha256"]),
+        "verified": recomputed == str(row["payload_sha256"]),
+        "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
     }

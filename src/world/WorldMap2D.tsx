@@ -87,7 +87,12 @@ interface WorldMap2DProps {
   showParcels?: boolean;
   showPlanningOverlays?: boolean;
   showCoaDecisions?: boolean;
+  showGtaLayer?: boolean;
   selectedParcelGeometry?: Geometry | null;
+  assembledGeometry?: Geometry | null;
+  assemblyMode?: boolean;
+  assembledParcelCount?: number;
+  onToggleAssemblyMode?: () => void;
   showPermits: boolean;
   showRoadRestrictions: boolean;
   showZoning: boolean;
@@ -142,7 +147,12 @@ export function WorldMap2D({
   showParcels = true,
   showPlanningOverlays = false,
   showCoaDecisions = false,
+  showGtaLayer = false,
   selectedParcelGeometry = null,
+  assembledGeometry = null,
+  assemblyMode = false,
+  assembledParcelCount = 0,
+  onToggleAssemblyMode,
   showPermits,
   showRoadRestrictions,
   showZoning,
@@ -293,6 +303,18 @@ export function WorldMap2D({
         minzoom: 12,
         maxzoom: 18,
       });
+      map.addSource('gta-munis-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/gta_municipalities/{z}/{x}/{y}.pbf`],
+        minzoom: 7,
+        maxzoom: 15,
+      });
+      map.addSource('gta-apps-vt', {
+        type: 'vector',
+        tiles: [`${origin}/v1/tiles/gta_applications/{z}/{x}/{y}.pbf`],
+        minzoom: 9,
+        maxzoom: 17,
+      });
       map.addSource('permits-vt', {
         type: 'vector',
         tiles: [`${origin}/v1/tiles/permits/{z}/{x}/{y}.pbf${permQs}`],
@@ -340,6 +362,7 @@ export function WorldMap2D({
       map.addSource('traffic-cameras-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-ttc-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('selected-parcel-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('assembled-parcel-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('selected-site-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('measure-src', { type: 'geojson', data: EMPTY_FC });
 
@@ -840,6 +863,35 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'gta-munis-line',
+        type: 'line',
+        source: 'gta-munis-vt',
+        'source-layer': 'gta_municipalities',
+        layout: { visibility: 'none' },
+        paint: {
+          'line-color': '#0f766e',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1.2, 12, 2.2],
+          'line-dasharray': [4, 2],
+          'line-opacity': 0.72,
+        },
+      });
+
+      map.addLayer({
+        id: 'gta-apps-pt',
+        type: 'circle',
+        source: 'gta-apps-vt',
+        'source-layer': 'gta_applications',
+        layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 3.5, 14, 6.5],
+          'circle-color': '#0d9488',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.2,
+          'circle-opacity': 0.88,
+        },
+      });
+
+      map.addLayer({
         id: 'pipelines-2d',
         type: 'line',
         source: 'pipelines-src',
@@ -964,6 +1016,24 @@ export function WorldMap2D({
         },
       });
       map.addLayer({
+        id: 'assembled-parcel-fill',
+        type: 'fill',
+        source: 'assembled-parcel-src',
+        paint: {
+          'fill-color': '#059669',
+          'fill-opacity': 0.22,
+        },
+      });
+      map.addLayer({
+        id: 'assembled-parcel-line',
+        type: 'line',
+        source: 'assembled-parcel-src',
+        paint: {
+          'line-color': '#047857',
+          'line-width': 3.0,
+        },
+      });
+      map.addLayer({
         id: 'selected-site-pt',
         type: 'circle',
         source: 'selected-site-src',
@@ -1009,6 +1079,7 @@ export function WorldMap2D({
         'planning-apps-vt-pt',
         'planning-apps-2d',
         'coa-decisions-pt',
+        'gta-apps-pt',
         'permits-vt-pt',
         'energy-fac-vt-pt',
         'energy-fac-2d',
@@ -1096,7 +1167,7 @@ export function WorldMap2D({
             });
             inspectCoord?.(pLon, pLat, null);
           }
-        } else if (top.layer.id === 'permits-vt-pt' || top.layer.id === 'coa-decisions-pt') {
+        } else if (top.layer.id === 'permits-vt-pt' || top.layer.id === 'coa-decisions-pt' || top.layer.id === 'gta-apps-pt') {
           const pLon = Number(top.properties?.lon ?? lng);
           const pLat = Number(top.properties?.lat ?? lat);
           inspectCoord?.(pLon, pLat, null);
@@ -1199,6 +1270,10 @@ export function WorldMap2D({
           badge = `CoA Variance · ${String(p.decision || 'Recorded')}`;
           title = String(p.address || p.reference_num || 'Committee of Adjustment');
           detail = `${String(p.reference_num || '')} · ${String(p.hearing_date || 'Recent')} · Click to inspect parcel`;
+        } else if (top.layer.id === 'gta-apps-pt') {
+          badge = `GTA · ${String(p.municipality_name || 'Region')}`;
+          title = String(p.address || p.file_num || 'GTA Filing');
+          detail = `${String(p.file_num || '')} · ${String(p.status || 'Recorded')} · Click to inspect`;
         } else if (top.layer.id === 'permits-vt-pt' || top.layer.id === 'permits-2d') {
           badge = p.ground_disturbance_flag ? 'Excavation / New Build Permit' : 'Building Permit';
           title = String(p.address || p.permit_num || 'Building Permit');
@@ -1366,6 +1441,8 @@ export function WorldMap2D({
     map.setLayoutProperty('planning-overlays-fill', 'visibility', showPlanningOverlays ? 'visible' : 'none');
     map.setLayoutProperty('planning-overlays-line', 'visibility', showPlanningOverlays ? 'visible' : 'none');
     map.setLayoutProperty('coa-decisions-pt', 'visibility', showCoaDecisions ? 'visible' : 'none');
+    map.setLayoutProperty('gta-munis-line', 'visibility', showGtaLayer ? 'visible' : 'none');
+    map.setLayoutProperty('gta-apps-pt', 'visibility', showGtaLayer ? 'visible' : 'none');
     map.setLayoutProperty('buildings-vt-fill', 'visibility', showBuildings && !showSubsurface ? 'visible' : 'none');
     map.setLayoutProperty('planning-apps-vt-pt', 'visibility', showPlanningApps ? 'visible' : 'none');
     map.setLayoutProperty('permits-vt-pt', 'visibility', showCitywidePermits ? 'visible' : 'none');
@@ -1374,6 +1451,11 @@ export function WorldMap2D({
     (map.getSource('selected-parcel-src') as GeoJSONSource | undefined)?.setData(
       selectedParcelGeometry
         ? { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: selectedParcelGeometry, properties: {} }] }
+        : EMPTY_FC
+    );
+    (map.getSource('assembled-parcel-src') as GeoJSONSource | undefined)?.setData(
+      assembledGeometry
+        ? { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: assembledGeometry, properties: {} }] }
         : EMPTY_FC
     );
 
@@ -1663,7 +1745,9 @@ export function WorldMap2D({
     showParcels,
     showPlanningOverlays,
     showCoaDecisions,
+    showGtaLayer,
     selectedParcelGeometry,
+    assembledGeometry,
     showPermits,
     showRoadRestrictions,
     zoning,
@@ -1807,9 +1891,20 @@ export function WorldMap2D({
           >
             Recenter
           </button>
+          {onToggleAssemblyMode && (
+            <button
+              type="button"
+              data-testid="map-assemble-btn"
+              className={assemblyMode ? 'mini-btn active' : 'mini-btn'}
+              onClick={onToggleAssemblyMode}
+              title="Click adjacent parcels on the map to merge lot area & zoning"
+            >
+              {assemblyMode ? `Assembling (${assembledParcelCount})` : 'Assemble'}
+            </button>
+          )}
         </div>
       </div>
-      <div ref={containerRef} className="viewport-canvas" />
+      <div ref={containerRef} className={assemblyMode || placementMode ? 'viewport-canvas placing-cursor' : 'viewport-canvas'} />
       {hoverInfo && (
         <div className="map-hover-tooltip" style={{ left: hoverInfo.x, top: hoverInfo.y }}>
           <span className="map-hover-tooltip-badge">{hoverInfo.badge}</span>
@@ -1827,6 +1922,8 @@ export function WorldMap2D({
         showZoning ||
         showPlanningOverlays ||
         showCoaDecisions ||
+        showGtaLayer ||
+        Boolean(assembledGeometry) ||
         showCitywidePermits) && (
         <div className="viewport-legend viewport-legend-2d">
           <span><i className="swatch swatch-selected" /> Selected Building</span>

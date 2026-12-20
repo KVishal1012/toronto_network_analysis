@@ -13,6 +13,7 @@ import json
 import math
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 import shapefile
 from pydantic import BaseModel
@@ -180,3 +181,86 @@ def sample_lidar_elevation(lon: float, lat: float) -> TerrainElevationResult:
         coverage_status="outside_tin_coverage",
         limitation=limitation,
     )
+
+
+def sample_terrain_profile(lon: float, lat: float, radius_m: float = 60.0) -> dict[str, Any]:
+    """Sample a fast 3x3 LiDAR elevation grid around (lon, lat) in EPSG:2952."""
+    clamped_r = max(10.0, min(500.0, float(radius_m)))
+    cx, cy = _TO_METRIC.transform(lon, lat)
+    if not TERRAIN_DB.exists() or not TERRAIN_SHP.exists():
+        return {
+            "lon": round(lon, 6),
+            "lat": round(lat, 6),
+            "radius_m": round(clamped_r, 1),
+            "center_m": None,
+            "min_m": None,
+            "max_m": None,
+            "relief_m": None,
+            "avg_slope_pct": None,
+            "coverage_status": "terrain_index_missing",
+            "samples": [],
+        }
+
+    offsets = (-clamped_r, 0.0, clamped_r)
+    grid_pts = [(dx, dy, cx + dx, cy + dy) for dy in offsets for dx in offsets]
+    samples: list[dict[str, Any]] = []
+    center_m: float | None = None
+
+    reader = shapefile.Reader(str(TERRAIN_SHP))
+    try:
+        with sqlite3.connect(f"file:{TERRAIN_DB}?mode=ro", uri=True) as con:
+            for dx, dy, px, py in grid_pts:
+                rows = con.execute(
+                    "SELECT id FROM bounds WHERE east>=? AND west<=? AND north>=? AND south<=? LIMIT 16",
+                    (px, px, py, py),
+                ).fetchall()
+                elev: float | None = None
+                for (row_id,) in rows:
+                    shp = reader.shape(row_id)
+                    z_interp = _barycentric_elevation(px, py, shp.points[:3], list(shp.z[:3]))
+                    if z_interp is not None:
+                        elev = round(z_interp, 3)
+                        break
+                if elev is None and rows:
+                    shp0 = reader.shape(int(rows[0][0]))
+                    fz = [float(v) for v in shp0.z[:3] if math.isfinite(v)]
+                    if fz:
+                        elev = round(sum(fz) / len(fz), 3)
+                if elev is not None:
+                    if dx == 0.0 and dy == 0.0:
+                        center_m = elev
+                    samples.append({"dx_m": dx, "dy_m": dy, "elevation_cgvd2013_m": elev})
+    finally:
+        reader.close()
+
+    if not samples:
+        return {
+            "lon": round(lon, 6),
+            "lat": round(lat, 6),
+            "radius_m": round(clamped_r, 1),
+            "center_m": None,
+            "min_m": None,
+            "max_m": None,
+            "relief_m": None,
+            "avg_slope_pct": None,
+            "coverage_status": "outside_tin_coverage",
+            "samples": [],
+        }
+
+    elevs = [s["elevation_cgvd2013_m"] for s in samples]
+    min_m = min(elevs)
+    max_m = max(elevs)
+    relief_m = round(max_m - min_m, 2)
+    avg_slope_pct = round((relief_m / (2.0 * clamped_r)) * 100.0, 2) if clamped_r > 0 else 0.0
+    return {
+        "lon": round(lon, 6),
+        "lat": round(lat, 6),
+        "radius_m": round(clamped_r, 1),
+        "center_m": center_m,
+        "min_m": round(min_m, 2),
+        "max_m": round(max_m, 2),
+        "relief_m": relief_m,
+        "avg_slope_pct": avg_slope_pct,
+        "coverage_status": "verified_tin_grid",
+        "samples": samples,
+    }

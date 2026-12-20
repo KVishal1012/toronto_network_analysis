@@ -1024,6 +1024,8 @@ export interface WorkspaceUser {
   plan_tier?: string;
   seat_limit?: number;
   brand_display_name?: string | null;
+  brand_logo_url?: string | null;
+  brand_accent_hex?: string | null;
   created_at: string | null;
 }
 
@@ -1203,6 +1205,8 @@ export interface SiteDossier {
     building_source: string | null;
   } | null;
   lidar_elevation: TerrainElevationResult;
+  terrain_relief?: TerrainReliefProfile | null;
+  gta_context?: GtaSiteContext | null;
   building_permits_within_50m: number;
   active_permits_150m_cost_m?: number;
   nearby_applications: (CivicApplicationRow & { distance_m: number })[];
@@ -1328,4 +1332,140 @@ export interface SavedScenarioItem {
   baseline_value: number | null;
   delta_value: number | null;
   input_hash_sha256: string | null;
+}
+
+export interface TerrainReliefProfile {
+  lon: number;
+  lat: number;
+  radius_m: number;
+  center_m: number | null;
+  min_m: number | null;
+  max_m: number | null;
+  relief_m: number | null;
+  avg_slope_pct: number | null;
+  coverage_status: string;
+  samples?: Array<{ dx_m: number; dy_m: number; elevation_cgvd2013_m: number }>;
+}
+
+export interface GtaApplicationRow {
+  gta_app_id: string;
+  municipality_id?: string;
+  municipality_name: string;
+  file_num: string;
+  app_type: string | null;
+  status: string | null;
+  address: string | null;
+  description: string | null;
+  date_received: string | null;
+  lon: number;
+  lat: number;
+  distance_m?: number;
+}
+
+export interface GtaSiteContext {
+  municipality_id: string;
+  name: string;
+  region: string;
+  area_km2: number;
+  app_count: number;
+  address_count: number;
+  coverage_tier: string;
+  licence: string;
+  nearby_gta_applications: GtaApplicationRow[];
+}
+
+export interface GtaMunicipalitySummary {
+  municipality_id: string;
+  name: string;
+  region: string;
+  area_km2: number;
+  lon: number;
+  lat: number;
+  app_count: number;
+  address_count: number;
+  coverage_tier: string;
+  licence: string;
+}
+
+export interface GtaSummaryResponse {
+  total_municipalities: number;
+  total_gta_apps: number;
+  total_gta_addresses: number;
+  municipalities: GtaMunicipalitySummary[];
+}
+
+export interface AssembledParcelItem {
+  parcel_id: string;
+  feature_type: string | null;
+  area_m2: number;
+  est_frontage_m: number | null;
+  est_depth_m: number | null;
+  lon: number;
+  lat: number;
+  address: string | null;
+}
+
+export interface ParcelAssemblyResult {
+  parcel_count: number;
+  parcels: AssembledParcelItem[];
+  combined_area_m2: number;
+  combined_area_sqft: number;
+  combined_perimeter_m: number;
+  est_frontage_m: number;
+  est_depth_m: number;
+  is_contiguous: boolean;
+  centroid_lon: number;
+  centroid_lat: number;
+  zoning_codes: string[];
+  min_fsi_cap: number | null;
+  max_fsi_cap: number | null;
+  min_height_cap_m: number | null;
+  max_height_cap_m: number | null;
+  overlay_flags: {
+    is_heritage: boolean;
+    in_hcd: boolean;
+    in_mtsa: boolean;
+    in_secondary_plan: boolean;
+    in_sasp: boolean;
+    in_ravine: boolean;
+    in_esa: boolean;
+  };
+  merged_geometry_4326: Geometry | null;
+  assembly_sha256: string;
+}
+
+export interface SharedDossierResponse {
+  share_id: string;
+  title: string;
+  lon: number;
+  lat: number;
+  payload: {
+    dossier: SiteDossier;
+    assembly?: ParcelAssemblyResult | null;
+  };
+  brand: {
+    firmName?: string | null;
+    preparedBy?: string | null;
+    logoUrl?: string | null;
+    accentHex?: string | null;
+  };
+  payload_sha256: string;
+  verified?: boolean;
+  created_at: string | null;
+}
+
+export interface WatchRadiusResponse {
+  project_id: string;
+  item_id: string;
+  already_watching: boolean;
+  label: string;
+  radius_m: number;
+  frequency: string;
+  counts: {
+    under_review_apps: number;
+    total_apps: number;
+    active_permits: number;
+    coa_24m: number;
+  };
+  digest_preview_url: string;
 }

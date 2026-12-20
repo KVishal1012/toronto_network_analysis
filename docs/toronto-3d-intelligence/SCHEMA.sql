@@ -571,3 +571,70 @@ CREATE TABLE IF NOT EXISTS property_parcels (
 );
 CREATE INDEX IF NOT EXISTS idx_property_parcels_geom ON property_parcels USING GIST (geom_2952);
 CREATE INDEX IF NOT EXISTS idx_coa_decisions_decision ON coa_decisions (decision);
+
+-- 14. Tracks 3 & 4: White-Label Branding, Shareable Client Dossiers & GTA Expansion
+ALTER TABLE civic_orgs ADD COLUMN IF NOT EXISTS brand_logo_url TEXT;
+ALTER TABLE civic_orgs ADD COLUMN IF NOT EXISTS brand_accent_hex TEXT;
+
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE TABLE IF NOT EXISTS shared_dossier_snapshots (
+    share_id TEXT PRIMARY KEY,
+    created_by_user_id TEXT,
+    org_id TEXT,
+    title TEXT NOT NULL,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    payload_json JSONB NOT NULL,
+    brand_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    payload_sha256 TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_shared_dossiers_created ON shared_dossier_snapshots (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS gta_municipalities (
+    municipality_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    name TEXT NOT NULL,
+    region TEXT NOT NULL,
+    area_km2 DOUBLE PRECISION,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    app_count INTEGER NOT NULL DEFAULT 0,
+    address_count INTEGER NOT NULL DEFAULT 0,
+    coverage_tier TEXT NOT NULL,
+    licence TEXT NOT NULL,
+    geom_2952 GEOMETRY(MultiPolygon, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gta_municipalities_geom ON gta_municipalities USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS gta_planning_applications (
+    gta_app_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    municipality_id TEXT NOT NULL REFERENCES gta_municipalities(municipality_id),
+    municipality_name TEXT NOT NULL,
+    file_num TEXT NOT NULL,
+    app_type TEXT,
+    status TEXT,
+    address TEXT,
+    description TEXT,
+    date_received TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    licence TEXT NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gta_apps_geom ON gta_planning_applications USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_gta_apps_muni ON gta_planning_applications (municipality_name);
+
+CREATE TABLE IF NOT EXISTS gta_addresses (
+    gta_addr_id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL REFERENCES datasets(dataset_id),
+    municipality_name TEXT NOT NULL,
+    full_address TEXT NOT NULL,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gta_addresses_geom ON gta_addresses USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_gta_addresses_trgm ON gta_addresses USING GIN (full_address gin_trgm_ops);

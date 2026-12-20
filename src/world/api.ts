@@ -509,12 +509,71 @@ export const worldApi = {
       members: Array<{ user_id: string; email: string; display_name: string; org_role: string }>;
     }>('/v1/org/me'),
 
-  updateOrgBranding: (brand_display_name: string) =>
-    fetchJson<{ org_id: string; brand_display_name: string }>('/v1/org/branding', {
+  updateOrgBranding: (payload: {
+    brand_display_name: string;
+    brand_logo_url?: string | null;
+    brand_accent_hex?: string | null;
+  }) =>
+    fetchJson<{
+      org_id: string;
+      brand_display_name: string;
+      brand_logo_url?: string | null;
+      brand_accent_hex?: string | null;
+    }>('/v1/org/branding', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ brand_display_name }),
+      body: JSON.stringify(payload),
     }),
+
+  computeParcelAssembly: (payload: { points?: [number, number][]; parcel_ids?: string[] }) =>
+    fetchJson<import('./types').ParcelAssemblyResult>('/v1/civic/parcel-assembly', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  createSharedDossier: (payload: {
+    title: string;
+    lon: number;
+    lat: number;
+    payload: Record<string, unknown>;
+    brand?: Record<string, unknown>;
+  }) =>
+    fetchJson<import('./types').SharedDossierResponse>('/v1/civic/shared-dossiers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getSharedDossier: (shareId: string) =>
+    fetchJson<import('./types').SharedDossierResponse>(
+      `/v1/civic/shared-dossiers/${encodeURIComponent(shareId)}`
+    ),
+
+  watchSiteRadius: (payload: { lon: number; lat: number; label: string; radius_m?: number; frequency?: 'daily' | 'weekly' }) =>
+    fetchJson<import('./types').WatchRadiusResponse>('/v1/civic/watch-radius', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getGtaSummary: () => fetchJson<import('./types').GtaSummaryResponse>('/v1/gta/summary'),
+
+  getGtaApplications: (params: { municipality?: string; status?: string; q?: string; limit?: number } = {}) => {
+    const usp = new URLSearchParams();
+    if (params.municipality) usp.set('municipality', params.municipality);
+    if (params.status) usp.set('status', params.status);
+    if (params.q) usp.set('q', params.q);
+    if (params.limit) usp.set('limit', String(params.limit));
+    return fetchJson<{ total_matching: number; returned: number; rows: import('./types').GtaApplicationRow[] }>(
+      `/v1/gta/applications?${usp.toString()}`
+    );
+  },
+
+  getTerrainProfile: (lon: number, lat: number, radiusM = 60) =>
+    fetchJson<import('./types').TerrainReliefProfile>(
+      `/v1/terrain/profile?lon=${encodeURIComponent(String(lon))}&lat=${encodeURIComponent(String(lat))}&radius_m=${encodeURIComponent(String(radiusM))}`
+    ),
 
   createOrgInvite: (invited_email?: string) =>
     fetchJson<{ invite_code: string; org_id: string; expires_at: string }>('/v1/org/invites', {

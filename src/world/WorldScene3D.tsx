@@ -80,6 +80,7 @@ interface WorldScene3DProps {
   disabledEdgeIds: number[];
   subsurfaceXray: boolean;
   showBuildings?: boolean;
+  showCitywide3DTiles?: boolean;
   showPermits: boolean;
   showRoadRestrictions: boolean;
   showZoning: boolean;
@@ -94,6 +95,7 @@ interface WorldScene3DProps {
   googleApiKey: string;
   onSelectRenderMode: (mode: RenderMode3D) => void;
   onChangeBasemapMode?: (mode: BasemapMode) => void;
+  onChangeSimSeconds?: (sec: number) => void;
   onSetSessionGoogleKey: (key: string) => void;
   onSelectEntity: (entity: SelectedEntity) => void;
   onPickCoordinate: (lon: number, lat: number) => void;
@@ -108,6 +110,13 @@ const HOME_CAMERA = {
   headingDeg: 0,
   pitchDeg: -38,
 };
+
+function formatSolarClock(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.min(86340, Math.round(totalSeconds)));
+  const hh = Math.floor(clamped / 3600);
+  const mm = Math.floor((clamped % 3600) / 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
 
 function extractRings(geometry: Geometry): number[][][] {
   if (geometry.type === 'Polygon') {
@@ -148,6 +157,7 @@ export function WorldScene3D({
   disabledEdgeIds,
   subsurfaceXray,
   showBuildings = true,
+  showCitywide3DTiles = true,
   showPermits,
   showRoadRestrictions,
   showZoning,
@@ -162,6 +172,7 @@ export function WorldScene3D({
   googleApiKey,
   onSelectRenderMode,
   onChangeBasemapMode,
+  onChangeSimSeconds,
   onSetSessionGoogleKey,
   onSelectEntity,
   onPickCoordinate,
@@ -171,6 +182,7 @@ export function WorldScene3D({
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
   const bldgPrimitiveRef = useRef<Primitive | null>(null);
+  const cityTilesetRef = useRef<Cesium3DTileset | null>(null);
   const tilesetRef = useRef<Cesium3DTileset | null>(null);
   const daylightLayerRef = useRef<ImageryLayer | null>(null);
   const daylightBasemapRef = useRef<BasemapMode | null>(null);
@@ -185,7 +197,7 @@ export function WorldScene3D({
   const [keyInputOpen, setKeyInputOpen] = useState(false);
   const [keyDraft, setKeyDraft] = useState('');
   const [guideOpen, setGuideOpen] = useState(false);
-  const [legendCollapsed, setLegendCollapsed] = useState(false);
+  const [legendCollapsed, setLegendCollapsed] = useState(true);
 
   const isPhotorealActive =
     renderMode === 'photoreal' && (photorealStatus === 'loading' || photorealStatus === 'ready');
@@ -637,7 +649,65 @@ export function WorldScene3D({
     viewer.scene.requestRender();
   }, [ready, renderMode, basemapMode, isPhotorealActive, subsurfaceXray, simSeconds, solarDateIso, solarUtcOffsetHours]);
 
-  // Rebuild batched 3D buildings primitive only when Photoreal 3D Tiles are not active
+  // Citywide OGC 3D Tiles 1.1 streaming (all 428k Toronto 3D buildings)
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!ready || !viewer || viewer.isDestroyed()) return;
+
+    const shouldStream = !isPhotorealActive && showBuildings && showCitywide3DTiles !== false;
+    if (!shouldStream) {
+      if (cityTilesetRef.current) {
+        viewer.scene.primitives.remove(cityTilesetRef.current);
+        cityTilesetRef.current = null;
+        viewer.scene.requestRender();
+      }
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const C = await import('cesium');
+      if (cancelled || viewer.isDestroyed()) return;
+      if (!cityTilesetRef.current) {
+        try {
+          const ts = await C.Cesium3DTileset.fromUrl('/v1/3dtiles/toronto/tileset.json', {
+            maximumScreenSpaceError: 18,
+            skipLevelOfDetail: true,
+            cacheBytes: 134217728,
+            shadows: renderMode === 'architectural' && !subsurfaceXray ? C.ShadowMode.ENABLED : C.ShadowMode.DISABLED,
+          });
+          if (cancelled || viewer.isDestroyed()) return;
+          cityTilesetRef.current = ts;
+          viewer.scene.primitives.add(ts);
+        } catch {
+          return;
+        }
+      }
+      const ts = cityTilesetRef.current;
+      if (ts) {
+        ts.shadows =
+          renderMode === 'architectural' && !subsurfaceXray ? C.ShadowMode.ENABLED : C.ShadowMode.DISABLED;
+        if (renderMode === 'matrix') {
+          ts.style = new C.Cesium3DTileStyle({
+            color: subsurfaceXray ? "color('#065f46', 0.35)" : "color('#0f766e', 0.68)",
+          });
+        } else if (subsurfaceXray) {
+          ts.style = new C.Cesium3DTileStyle({
+            color: "color('#cbd5e1', 0.32)",
+          });
+        } else {
+          ts.style = undefined;
+        }
+        viewer.scene.requestRender();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, isPhotorealActive, showBuildings, showCitywide3DTiles, renderMode, subsurfaceXray]);
+
+  // Rebuild batched highlight 3D buildings primitive (all buildings when 3D Tiles disabled, or highlighted subset otherwise)
   useEffect(() => {
     if (!ready || !viewerRef.current) return;
     let cancelled = false;
@@ -668,6 +738,14 @@ export function WorldScene3D({
 
       for (const feat of buildings.features) {
         const p = feat.properties;
+        const isHighlighted =
+          p.feature_id === selectedBldgId ||
+          changedIds.has(p.feature_id) ||
+          dependentSet.has(p.feature_id) ||
+          (showSubsurface && (p.in_pir || p.in_200m_corridor));
+        if (showCitywide3DTiles !== false && !isHighlighted) {
+          continue;
+        }
         const height = p.max_height_m !== null && p.max_height_m > 0 ? p.max_height_m : 3.5;
         const rings = extractRings(feat.geometry);
 
@@ -763,6 +841,7 @@ export function WorldScene3D({
     renderMode,
     showSubsurface,
     showBuildings,
+    showCitywide3DTiles,
     selectedSitePoint,
   ]);
 
@@ -1589,6 +1668,7 @@ export function WorldScene3D({
     renderMode,
     showSubsurface,
     showBuildings,
+    showCitywide3DTiles,
     selectedSitePoint,
   ]);
 
@@ -1651,7 +1731,7 @@ export function WorldScene3D({
 
   return (
     <div className="viewport-card">
-      <div className="viewport-overlay-bar">
+      <div className="viewport-overlay-bar viewport-overlay-bar-3d">
         <div className="viewport-toolbar-left">
           <div className="segmented-group" role="group" aria-label="3D visual style">
             <button
@@ -1691,6 +1771,29 @@ export function WorldScene3D({
               ))}
             </div>
           )}
+          {renderMode === 'architectural' && onChangeSimSeconds && (
+            <div className="solar-scrubber-pill" data-testid="solar-scrubber-3d" title="Adjust 3D solar shadow time">
+              <span className="solar-clock-tag">{formatSolarClock(simSeconds)}</span>
+              <input
+                type="range"
+                min={21600}
+                max={73800}
+                step={900}
+                value={Math.max(21600, Math.min(73800, simSeconds))}
+                aria-label="Solar time of day"
+                onChange={(e) => onChangeSimSeconds(Number(e.target.value))}
+              />
+              <button type="button" className="mini-btn" onClick={() => onChangeSimSeconds(9 * 3600)}>
+                09:00
+              </button>
+              <button type="button" className="mini-btn" onClick={() => onChangeSimSeconds(12 * 3600)}>
+                12:00
+              </button>
+              <button type="button" className="mini-btn" onClick={() => onChangeSimSeconds(16 * 3600)}>
+                16:00
+              </button>
+            </div>
+          )}
           {placementMode && (
             <span className="placing-pill">{pickModeLabel || 'Click any site on the map to select location'}</span>
           )}
@@ -1701,14 +1804,21 @@ export function WorldScene3D({
             Yonge &amp; Eglinton
           </button>
           <button type="button" className="mini-btn" onClick={() => void resetCamera()}>
-            Reset View
+            Reset
+          </button>
+          <button
+            type="button"
+            className={!legendCollapsed ? 'mini-btn active' : 'mini-btn'}
+            onClick={() => setLegendCollapsed((c) => !c)}
+          >
+            Key
           </button>
           <button
             type="button"
             className={guideOpen ? 'mini-btn active' : 'mini-btn'}
             onClick={() => setGuideOpen((v) => !v)}
           >
-            ? Map Guide
+            ?
           </button>
         </div>
       </div>
@@ -1789,18 +1899,18 @@ export function WorldScene3D({
 
       <div ref={containerRef} className={placementMode ? 'viewport-canvas placing-cursor' : 'viewport-canvas'} />
 
-      <div className="map-key-card" aria-label="Map Key">
-        <div className="map-key-header">
-          <span>MAP KEY</span>
-          <button
-            type="button"
-            className="map-key-toggle"
-            onClick={() => setLegendCollapsed((c) => !c)}
-          >
-            {legendCollapsed ? 'Show' : 'Hide'}
-          </button>
-        </div>
-        {!legendCollapsed && (
+      {!legendCollapsed && (
+        <div className="map-key-card hud-glass" aria-label="Map Key">
+          <div className="map-key-header">
+            <span>MAP KEY</span>
+            <button
+              type="button"
+              className="map-key-toggle"
+              onClick={() => setLegendCollapsed(true)}
+            >
+              Close
+            </button>
+          </div>
           <div className="map-key-list">
             <span><i className="swatch swatch-selected" /> Selected Building</span>
             {showSubsurface && (
@@ -1837,8 +1947,8 @@ export function WorldScene3D({
               </>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

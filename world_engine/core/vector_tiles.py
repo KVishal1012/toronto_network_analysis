@@ -27,6 +27,8 @@ from world_engine.core.civic_workbench import (
 from world_engine.db import get_connection
 
 ALLOWED_TILE_LAYERS: dict[str, int] = {
+    "gta_municipalities": 7,
+    "gta_applications": 9,
     "energy_facilities": 9,
     "neighbourhoods": 9,
     "planning_applications": 10,
@@ -37,6 +39,11 @@ ALLOWED_TILE_LAYERS: dict[str, int] = {
     "buildings": 13,
     "property_parcels": 15,
 }
+
+GTA_WEST = -80.35
+GTA_SOUTH = 43.20
+GTA_EAST = -78.30
+GTA_NORTH = 44.55
 
 
 def validate_tile_coords(z: int, x: int, y: int) -> None:
@@ -70,6 +77,11 @@ def _tile_intersects_toronto(z: int, x: int, y: int) -> bool:
     return not (east < TORONTO_WEST or west > TORONTO_EAST or north < TORONTO_SOUTH or south > TORONTO_NORTH)
 
 
+def _tile_intersects_gta(z: int, x: int, y: int) -> bool:
+    west, south, east, north = tile_to_bbox_4326(z, x, y, pad_ratio=0.05)
+    return not (east < GTA_WEST or west > GTA_EAST or north < GTA_SOUTH or south > GTA_NORTH)
+
+
 def render_vector_tile(
     layer: str,
     z: int,
@@ -87,7 +99,10 @@ def render_vector_tile(
     if layer not in ALLOWED_TILE_LAYERS:
         raise KeyError(f"Unknown vector tile layer '{layer}'.")
     validate_tile_coords(z, x, y)
-    if z < ALLOWED_TILE_LAYERS[layer] or not _tile_intersects_toronto(z, x, y):
+    if z < ALLOWED_TILE_LAYERS[layer]:
+        return b""
+    in_bounds = _tile_intersects_gta(z, x, y) if layer.startswith("gta_") else _tile_intersects_toronto(z, x, y)
+    if not in_bounds:
         return b""
 
     if layer == "buildings":
@@ -311,6 +326,65 @@ def render_vector_tile(
                         WHERE geom_2952 && ST_Transform(ST_TileEnvelope(%s, %s, %s), 2952)
                         ORDER BY hearing_date DESC NULLS LAST
                         LIMIT 2500
+                    ) AS q
+                    WHERE q.geom IS NOT NULL
+                    """,
+                    (z, x, y, z, x, y),
+                )
+            elif layer == "gta_municipalities":
+                cur.execute(
+                    """
+                    SELECT ST_AsMVT(q, 'gta_municipalities', 4096, 'geom') AS mvt
+                    FROM (
+                        SELECT
+                            municipality_id,
+                            name,
+                            region,
+                            area_km2,
+                            app_count,
+                            address_count,
+                            coverage_tier,
+                            lon::float AS lon,
+                            lat::float AS lat,
+                            ST_AsMVTGeom(
+                                ST_Transform(geom_2952, 3857),
+                                ST_TileEnvelope(%s, %s, %s),
+                                4096,
+                                128,
+                                true
+                            ) AS geom
+                        FROM gta_municipalities
+                        WHERE geom_2952 && ST_Transform(ST_TileEnvelope(%s, %s, %s), 2952)
+                    ) AS q
+                    WHERE q.geom IS NOT NULL
+                    """,
+                    (z, x, y, z, x, y),
+                )
+            elif layer == "gta_applications":
+                cur.execute(
+                    """
+                    SELECT ST_AsMVT(q, 'gta_applications', 4096, 'geom') AS mvt
+                    FROM (
+                        SELECT
+                            gta_app_id,
+                            municipality_name,
+                            file_num,
+                            app_type,
+                            status,
+                            address,
+                            date_received,
+                            lon::float AS lon,
+                            lat::float AS lat,
+                            ST_AsMVTGeom(
+                                ST_Transform(geom_2952, 3857),
+                                ST_TileEnvelope(%s, %s, %s),
+                                4096,
+                                128,
+                                true
+                            ) AS geom
+                        FROM gta_planning_applications
+                        WHERE geom_2952 && ST_Transform(ST_TileEnvelope(%s, %s, %s), 2952)
+                        LIMIT 2000
                     ) AS q
                     WHERE q.geom IS NOT NULL
                     """,

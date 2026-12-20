@@ -19,7 +19,14 @@ import {
   impactPillClass,
 } from '../humanize';
 import { printPreAppScreeningMemo, printSiteDossierReport, type ReportBranding } from '../printReport';
-import type { CivicProject, ShadowHousingResult, SiteDossier, WorkspaceUser } from '../types';
+import type {
+  CivicProject,
+  ParcelAssemblyResult,
+  ShadowHousingResult,
+  SiteDossier,
+  WatchRadiusResponse,
+  WorkspaceUser,
+} from '../types';
 
 interface SiteDossierDrawerProps {
   siteDossier: SiteDossier | null;
@@ -29,6 +36,24 @@ interface SiteDossierDrawerProps {
   activeProjectId: string | null;
   shadowHousing?: ShadowHousingResult | null;
   currentUser?: WorkspaceUser | null;
+  assemblyMode?: boolean;
+  parcelAssembly?: ParcelAssemblyResult | null;
+  assemblyLoading?: boolean;
+  onToggleAssemblyMode?: () => void;
+  onClearAssembly?: () => void;
+  onRemoveAssembledParcel?: (parcelId: string) => void;
+  onShareClientLink?: () => Promise<void>;
+  shareLinkUrl?: string | null;
+  sharingLink?: boolean;
+  onWatchRadius?: () => Promise<void>;
+  watchRadiusStatus?: WatchRadiusResponse | null;
+  watchingRadius?: boolean;
+  readOnlyShare?: {
+    shareId: string;
+    sha256: string;
+    createdAt?: string | null;
+    brand?: ReportBranding;
+  } | null;
   onClose: () => void;
   onToggleSaveSite: () => void;
   onSaveSiteToProject: (args: {
@@ -49,6 +74,19 @@ export function SiteDossierDrawer({
   activeProjectId,
   shadowHousing,
   currentUser,
+  assemblyMode = false,
+  parcelAssembly = null,
+  assemblyLoading = false,
+  onToggleAssemblyMode,
+  onClearAssembly,
+  onRemoveAssembledParcel,
+  onShareClientLink,
+  shareLinkUrl = null,
+  sharingLink = false,
+  onWatchRadius,
+  watchRadiusStatus = null,
+  watchingRadius = false,
+  readOnlyShare = null,
   onClose,
   onToggleSaveSite,
   onSaveSiteToProject,
@@ -71,9 +109,11 @@ export function SiteDossierDrawer({
   useEffect(() => {
     if (!siteDossier) return;
     const defaultHeight =
+      parcelAssembly?.max_height_cap_m ??
       siteDossier.zoning.height_cap_m ??
       (siteDossier.building?.max_height_m ? Math.round(siteDossier.building.max_height_m + 12) : 36);
     const defaultLot =
+      parcelAssembly?.combined_area_m2 ??
       siteDossier.parcel?.lot_area_m2 ??
       (siteDossier.building?.footprint_area_m2
         ? Math.max(400, Math.round(siteDossier.building.footprint_area_m2 * 1.45))
@@ -82,7 +122,7 @@ export function SiteDossierDrawer({
     setProposedLotAreaM2(Math.round(defaultLot));
     setCamError(false);
     setCamCacheBust(Date.now());
-  }, [siteDossier]);
+  }, [siteDossier, parcelAssembly]);
 
   const feasibility = useMemo(() => {
     if (!siteDossier) return null;
@@ -112,9 +152,20 @@ export function SiteDossierDrawer({
     });
   }, [siteDossier, proposedHeightM, proposedLotAreaM2, shadowHousing]);
 
-  const reportBranding: ReportBranding | null = currentUser
-    ? { firmName: currentUser.brand_display_name || currentUser.org_name, preparedBy: currentUser.display_name }
-    : null;
+  const reportBranding: ReportBranding | null = readOnlyShare?.brand
+    ? {
+        ...readOnlyShare.brand,
+        shareId: readOnlyShare.shareId,
+        receiptSha256: readOnlyShare.sha256,
+      }
+    : currentUser
+      ? {
+          firmName: currentUser.brand_display_name || currentUser.org_name,
+          preparedBy: currentUser.display_name,
+          logoUrl: currentUser.brand_logo_url,
+          accentHex: currentUser.brand_accent_hex,
+        }
+      : null;
 
   const effectiveProjectId = targetProjectId || activeProjectId || projects[0]?.project_id || '';
   const nearestCam = siteDossier?.nearby_traffic_cameras?.[0] ?? null;
@@ -207,6 +258,57 @@ export function SiteDossierDrawer({
             <button type="button" className="mini-btn active" onClick={() => onRunShadowHousing(siteDossier)}>
               Run Shadow &amp; Yield
             </button>
+            {onToggleAssemblyMode && (
+              <button
+                type="button"
+                data-testid="toggle-assembly-btn"
+                className={assemblyMode ? 'mini-btn active' : 'mini-btn'}
+                onClick={onToggleAssemblyMode}
+              >
+                {assemblyMode ? 'Exit Assembly' : 'Assemble Parcels'}
+              </button>
+            )}
+            {onWatchRadius && (
+              <button
+                type="button"
+                data-testid="watch-radius-btn"
+                className={watchRadiusStatus ? 'mini-btn active' : 'mini-btn'}
+                disabled={watchingRadius}
+                onClick={() => void onWatchRadius()}
+              >
+                {watchingRadius ? 'Subscribing…' : watchRadiusStatus ? 'Watching 500 m' : 'Watch 500 m'}
+              </button>
+            )}
+            {onShareClientLink && (
+              <button
+                type="button"
+                data-testid="share-client-link-btn"
+                className={shareLinkUrl ? 'mini-btn active' : 'mini-btn'}
+                disabled={sharingLink}
+                onClick={() => void onShareClientLink()}
+              >
+                {sharingLink ? 'Sharing…' : 'Share Client Link'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {shareLinkUrl && (
+          <div className="site-verdict-box" data-testid="shared-link-banner" style={{ marginTop: 4 }}>
+            <strong>Shareable Client Dossier Link Ready</strong>
+            <div className="record-meta" style={{ wordBreak: 'break-all' }}>
+              <code>{shareLinkUrl}</code>
+            </div>
+          </div>
+        )}
+
+        {watchRadiusStatus && (
+          <div className="site-verdict-box" data-testid="watch-radius-status" style={{ marginTop: 4 }}>
+            <strong>500 m Weekly Alert Active ({watchRadiusStatus.frequency})</strong>
+            <span className="record-meta">
+              Pinned to <b>Site Alerts (500 m)</b> · {watchRadiusStatus.counts.under_review_apps} under-review apps ·{' '}
+              {watchRadiusStatus.counts.active_permits} permits · {watchRadiusStatus.counts.coa_24m} CoA (24m)
+            </span>
           </div>
         )}
 
@@ -326,7 +428,8 @@ export function SiteDossierDrawer({
                         gfaM2: feasibility.estimatedGfaM2,
                       },
                       shadowHousing,
-                      reportBranding
+                      reportBranding,
+                      parcelAssembly
                     )
                   }
                 >
@@ -348,7 +451,8 @@ export function SiteDossierDrawer({
                           gfaM2: feasibility.estimatedGfaM2,
                         },
                         shadowHousing,
-                        reportBranding
+                        reportBranding,
+                        parcelAssembly
                       ),
                       'text/markdown;charset=utf-8'
                     )
@@ -357,6 +461,106 @@ export function SiteDossierDrawer({
                   Memo (.MD)
                 </button>
               </div>
+            </section>
+          )}
+
+          {(parcelAssembly || assemblyLoading || assemblyMode) && (
+            <section className="feasibility-card" data-testid="parcel-assembly-card" aria-label="Multi-Parcel Assembly">
+              <div className="wb-header-row">
+                <strong>Multi-Parcel Land Assembly</strong>
+                {parcelAssembly && (
+                  <span className={parcelAssembly.is_contiguous ? 'pill pill-emerald' : 'pill pill-amber'}>
+                    {parcelAssembly.parcel_count} Parcels ·{' '}
+                    {parcelAssembly.is_contiguous ? 'Contiguous' : 'Non-Contiguous'}
+                  </span>
+                )}
+              </div>
+              {assemblyMode && (
+                <p className="record-desc" style={{ margin: '2px 0' }}>
+                  Click adjacent parcels on the 2D map to union lot area, frontage, zoning &amp; regulatory flags.
+                </p>
+              )}
+              {assemblyLoading && <span className="record-meta">Computing PostGIS cadastral union…</span>}
+              {parcelAssembly && (
+                <>
+                  <div className="record-meta">
+                    Combined: <strong>{parcelAssembly.combined_area_m2.toLocaleString()} m&sup2;</strong> (
+                    {parcelAssembly.combined_area_sqft.toLocaleString()} sq ft) · Est.{' '}
+                    {parcelAssembly.est_frontage_m} m &times; {parcelAssembly.est_depth_m} m
+                  </div>
+                  {parcelAssembly.zoning_codes.length > 0 && (
+                    <div className="record-meta">
+                      Zones: {parcelAssembly.zoning_codes.join(', ')}
+                      {parcelAssembly.max_height_cap_m !== null
+                        ? ` · Max Height Cap ${parcelAssembly.max_height_cap_m} m`
+                        : ''}
+                    </div>
+                  )}
+                  <div className="assembly-chip-list">
+                    {parcelAssembly.parcels.map((p) => (
+                      <div key={p.parcel_id} className="assembly-chip-row">
+                        <span>
+                          <strong>{p.address || p.parcel_id}</strong> · {p.area_m2.toLocaleString()} m&sup2;
+                        </span>
+                        {onRemoveAssembledParcel && (
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            onClick={() => onRemoveAssembledParcel(p.parcel_id)}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {onClearAssembly && (
+                    <div className="inline-actions" style={{ marginTop: 4 }}>
+                      <button type="button" className="mini-btn" onClick={onClearAssembly}>
+                        Clear Assembly
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {siteDossier.gta_context && (
+            <section className="dossier-section" data-testid="gta-context-card">
+              <h3>GTA Regional Context</h3>
+              <dl className="inspector-dl">
+                <dt>Municipality</dt>
+                <dd>
+                  <strong>{siteDossier.gta_context.name}</strong> ({siteDossier.gta_context.region})
+                </dd>
+                <dt>Coverage Tier</dt>
+                <dd>{siteDossier.gta_context.coverage_tier.replace(/_/g, ' ')}</dd>
+                <dt>Verified Holdings</dt>
+                <dd>
+                  {siteDossier.gta_context.app_count.toLocaleString()} filings ·{' '}
+                  {siteDossier.gta_context.address_count.toLocaleString()} addresses
+                </dd>
+                <dt>Attribution</dt>
+                <dd>{siteDossier.gta_context.licence}</dd>
+              </dl>
+              {siteDossier.gta_context.nearby_gta_applications.length > 0 && (
+                <ul className="mini-list" style={{ marginTop: 8 }}>
+                  {siteDossier.gta_context.nearby_gta_applications.slice(0, 5).map((ga) => (
+                    <li key={ga.gta_app_id}>
+                      <div className="wb-header-row">
+                        <strong>
+                          {ga.file_num} · {ga.app_type || 'Filing'}
+                        </strong>
+                        <span className="pill pill-slate">{ga.status || 'Recorded'}</span>
+                      </div>
+                      <span>
+                        {ga.address || ga.municipality_name} ({Math.round(ga.distance_m ?? 0)} m)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
           )}
 
@@ -422,7 +626,11 @@ export function SiteDossierDrawer({
                     ? `${siteDossier.lidar_elevation.elevation_cgvd2013_m.toFixed(1)} m`
                     : 'Not surveyed'}
                 </strong>
-                <span className="kpi-sub">Above sea level (2023 LiDAR)</span>
+                <span className="kpi-sub">
+                  {siteDossier.terrain_relief?.relief_m !== null && siteDossier.terrain_relief?.relief_m !== undefined
+                    ? `60m relief ${siteDossier.terrain_relief.relief_m} m (~${siteDossier.terrain_relief.avg_slope_pct ?? 0}% grade)`
+                    : 'Above sea level (2023 LiDAR)'}
+                </span>
               </div>
             </div>
             {(siteDossier.parcel || siteDossier.zoning.coverage_pct || siteDossier.zoning.policy_area) && (

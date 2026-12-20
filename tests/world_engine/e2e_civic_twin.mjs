@@ -212,6 +212,83 @@ try {
   await page.waitForSelector('button:has-text("Create Account")', { timeout: 5000 });
   await page.click('.brief-modal button:has-text("Close")');
 
+  // Track 2: Command Palette (Cmd/Ctrl+K) + GTA Search
+  await page.click('[data-testid="open-command-palette-btn"]');
+  await page.waitForSelector('[data-testid="command-palette-modal"]', { timeout: 5000 });
+  await page.fill('.command-palette-input', 'Brampton');
+  await page.waitForSelector('[data-testid="command-palette-modal"] strong:has-text("Brampton")', { timeout: 8000 });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="command-palette-modal"]'), { timeout: 5000 });
+
+  // Track 2 & 4: 3D View + OGC 3D Tiles + Solar Scrubber non-overlap
+  let saw3dTiles = false;
+  const tiles3dPromise = page.waitForResponse(
+    (resp) => resp.url().includes('/v1/3dtiles/toronto/tileset.json') && resp.status() === 200,
+    { timeout: 15000 }
+  );
+  await page.click('header button:has-text("3D")');
+  await page.waitForSelector('[data-testid="solar-scrubber-3d"]', { timeout: 15000 });
+  await tiles3dPromise;
+  saw3dTiles = true;
+  await page.waitForFunction(
+    () => {
+      const bar = document.querySelector('.viewport-overlay-bar-3d');
+      return Boolean(bar && bar.getBoundingClientRect().width > 0);
+    },
+    { timeout: 10000 }
+  );
+  const overlap3d = await page.evaluate(() => {
+    const bar = document.querySelector('.viewport-overlay-bar-3d')?.getBoundingClientRect();
+    const bl = document.querySelector('.hud-bottom-left')?.getBoundingClientRect();
+    const top = document.querySelector('.hud-top-bar')?.getBoundingClientRect();
+    const overlapsBl = bar && bl && !(bar.right <= bl.left + 2 || bar.left >= bl.right - 2 || bar.bottom <= bl.top + 2 || bar.top >= bl.bottom - 2);
+    const overlapsTop = bar && top && bar.top < top.bottom - 2;
+    return { overlapsBl: Boolean(overlapsBl), overlapsTop: Boolean(overlapsTop) };
+  });
+  assert.equal(overlap3d.overlapsBl, false, '3D bottom-right HUD overlapped bottom-left pills');
+  assert.equal(overlap3d.overlapsTop, false, '3D bottom-right HUD overlapped top HUD bar');
+
+  // Track 2: Split View non-overlap
+  await page.click('header button:has-text("Split")');
+  await page.waitForSelector('.viewports-stage.layout-split', { timeout: 10000 });
+  const overlapSplit = await page.evaluate(() => {
+    const bar3d = document.querySelector('.viewport-overlay-bar-3d')?.getBoundingClientRect();
+    const bl = document.querySelector('.hud-bottom-left')?.getBoundingClientRect();
+    const overlapsBl =
+      bar3d && bl && !(bar3d.right <= bl.left + 2 || bar3d.left >= bl.right - 2 || bar3d.bottom <= bl.top + 2 || bar3d.top >= bl.bottom - 2);
+    return Boolean(overlapsBl);
+  });
+  assert.equal(overlapSplit, false, 'Split view 3D toolbar overlapped bottom-left HUD');
+
+  // Return to 2D & test Layers -> GTA toggle + Track 3 (Assembly, Watch 500 m, Share Client Link)
+  await page.click('header button:has-text("2D")');
+  await page.waitForSelector('[data-testid="basemap-switcher"]', { timeout: 10000 });
+  await page.click('button:has-text("Layers")');
+  await page.waitForSelector('[data-testid="toggle-gta-layer"]', { timeout: 5000 });
+  await page.click('[data-testid="toggle-gta-layer"]');
+  await page.click('.layers-popover button:has-text("Done")');
+
+  if ((await page.locator('[data-testid="inspect-active-site-btn"]').count()) > 0) {
+    await page.click('[data-testid="inspect-active-site-btn"]');
+  }
+  await page.waitForSelector('[data-testid="toggle-assembly-btn"]', { timeout: 8000 });
+  await page.click('[data-testid="toggle-assembly-btn"]');
+  await page.waitForSelector('[data-testid="parcel-assembly-card"]', { timeout: 10000 });
+  await page.click('[data-testid="toggle-assembly-btn"]');
+
+  await page.click('[data-testid="watch-radius-btn"]');
+  await page.waitForSelector('[data-testid="watch-radius-status"]', { timeout: 10000 });
+
+  await page.click('[data-testid="share-client-link-btn"]');
+  await page.waitForSelector('[data-testid="shared-link-banner"]', { timeout: 10000 });
+  const sharedUrl = (await page.locator('[data-testid="shared-link-banner"] code').innerText()).trim();
+  assert.ok(sharedUrl.includes('?share=sh-'), `Expected ?share=sh-... URL, got ${sharedUrl}`);
+  assert.ok(saw3dTiles, 'Expected /v1/3dtiles/toronto/tileset.json to load in 3D view');
+
+  // Verify shared read-only snapshot loads cleanly
+  await page.goto(sharedUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForSelector('[data-testid="shared-client-banner"]', { timeout: 15000 });
+
   // 2. Tablet 1024x768 check (ensure top-left & top-right floating HUD never overlap)
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.waitForTimeout(250);

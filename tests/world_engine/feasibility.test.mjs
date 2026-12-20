@@ -257,3 +257,104 @@ test('evaluateBylawCompliance detects coverage exceedance, HCD/Ravine/SASP/Secon
   assert.ok(md.includes('Committee of Adjustment Local Precedents (within 500 m)'));
   assert.ok(md.includes('86.5%'));
 });
+
+test('buildScreeningMemoMarkdown includes Multi-Parcel Land Assembly table when assembled', () => {
+  const res = evaluateBylawCompliance({
+    zoningCode: 'CR',
+    znHolding: null,
+    heightCapM: 60,
+    fsiCap: 5.0,
+    proposedHeightM: 54,
+    proposedLotAreaM2: 3250,
+  });
+  const md = buildScreeningMemoMarkdown(
+    {
+      lon: -79.3984,
+      lat: 43.7068,
+      matched_address: '2180 Yonge St',
+      ward_name: 'Toronto-St. Pauls',
+      zoning: {
+        zn_zone: 'CR',
+        zn_holding: null,
+        fsi_total: 5.0,
+        density: null,
+        units: null,
+        height_cap_m: 60,
+        height_cap_stories: 19,
+        height_label: 'HT 60',
+      },
+      building: null,
+      lidar_elevation: {
+        lon: -79.3984,
+        lat: 43.7068,
+        elevation_cgvd2013_m: 160.2,
+        source: '2023 LiDAR',
+        within_pilot_bounds: true,
+        tool_version: '0.1.0',
+      },
+      building_permits_within_50m: 0,
+      nearby_applications: [],
+      nearby_road_restrictions: [],
+      nearby_civic_facilities: [],
+      energy_benchmark: null,
+      dossier_sha256: 'abc123',
+      markdown: '',
+    },
+    res,
+    { heightM: 54, storeys: 17, lotAreaM2: 3250, gfaM2: 14000 },
+    null,
+    { firmName: 'Northline Urban', preparedBy: 'Jordan', shareId: 'sh-test123' },
+    {
+      parcel_count: 2,
+      parcels: [
+        {
+          parcel_id: 'pb-101',
+          feature_type: 'COMMON',
+          area_m2: 1800,
+          est_frontage_m: 30,
+          est_depth_m: 60,
+          lon: -79.3984,
+          lat: 43.7068,
+          address: '2180 Yonge St',
+        },
+        {
+          parcel_id: 'pb-102',
+          feature_type: 'COMMON',
+          area_m2: 1450,
+          est_frontage_m: 25,
+          est_depth_m: 58,
+          lon: -79.3981,
+          lat: 43.7068,
+          address: '2184 Yonge St',
+        },
+      ],
+      combined_area_m2: 3250,
+      combined_area_sqft: 34982.7,
+      combined_perimeter_m: 230,
+      est_frontage_m: 55,
+      est_depth_m: 59,
+      is_contiguous: true,
+      centroid_lon: -79.3982,
+      centroid_lat: 43.7068,
+      zoning_codes: ['CR'],
+      min_fsi_cap: 5,
+      max_fsi_cap: 5,
+      min_height_cap_m: 60,
+      max_height_cap_m: 60,
+      overlay_flags: {
+        is_heritage: false,
+        in_hcd: false,
+        in_mtsa: true,
+        in_secondary_plan: false,
+        in_sasp: false,
+        in_ravine: false,
+        in_esa: false,
+      },
+      merged_geometry_4326: null,
+      assembly_sha256: 'deadbeefassemblyhash',
+    }
+  );
+  assert.ok(md.includes('## Multi-Parcel Land Assembly'));
+  assert.ok(md.includes('pb-101'));
+  assert.ok(md.includes('Contiguous Union'));
+});

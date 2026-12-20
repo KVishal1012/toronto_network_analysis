@@ -29,6 +29,8 @@ REQUIRED_TABLES = (
     "property_parcels",
     "planning_overlays",
     "coa_decisions",
+    "gta_municipalities",
+    "gta_planning_applications",
 )
 
 GEOMETRY_TABLES = (
@@ -36,6 +38,7 @@ GEOMETRY_TABLES = (
     "planning_overlays",
     "zoning_areas",
     "toronto_neighbourhoods",
+    "gta_municipalities",
 )
 
 REQUIRED_OVERLAY_TYPES = (
