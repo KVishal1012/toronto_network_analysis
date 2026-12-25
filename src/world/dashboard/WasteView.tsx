@@ -65,7 +65,7 @@ export function WasteView({
   return (
     <>
       <div className="cd-kpi-grid-4">
-        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
+        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} pillar="waste" />)}
       </div>
 
       <div className="cd-grid-2">
@@ -79,13 +79,23 @@ export function WasteView({
           <div style={{ width: '100%', height: 270 }}>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={data.sw_311_monthly} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="grad-sw-total" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.45} />
+                    <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.05} />
+                  </linearGradient>
+                  <linearGradient id="grad-sw-open" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#d97706" stopOpacity={0.55} />
+                    <stop offset="95%" stopColor="#d97706" stopOpacity={0.08} />
+                  </linearGradient>
+                </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={18} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Area type="monotone" dataKey="requests" name="Total Requests" stroke="#4f46e5" fill="#c7d2fe" fillOpacity={0.6} />
-                <Area type="monotone" dataKey="open_requests" name="Open/Pending" stroke="#d97706" fill="#fde68a" fillOpacity={0.75} />
+                <Area type="monotone" dataKey="requests" name="Total Requests" stroke="#4f46e5" strokeWidth={2} fill="url(#grad-sw-total)" />
+                <Area type="monotone" dataKey="open_requests" name="Open/Pending" stroke="#d97706" strokeWidth={2} fill="url(#grad-sw-open)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -102,10 +112,10 @@ export function WasteView({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.sw_311_categories.slice(0, 10)} layout="vertical" margin={{ left: 10, right: 16 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} />
+                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <YAxis type="category" dataKey="name" width={190} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip />
-                <Bar dataKey="value" name="Requests" fill="#6366f1" radius={[0, 4, 4, 0]} />
+                <Tooltip {...tooltipStyle} />
+                <Bar dataKey="value" name="Requests" fill="#6366f1" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -156,8 +166,8 @@ export function WasteView({
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
                 <YAxis tick={{ fill: tickFill, fontSize: 11 }} unit="M" />
-                <Tooltip formatter={(v) => [`$${Number(v ?? 0).toFixed(1)}M`, 'Approved Spend']} />
-                <Bar dataKey="cad_millions" name="CAD $M" fill="#0d9488" radius={[5, 5, 0, 0]} />
+                <Tooltip {...tooltipStyle} formatter={(v) => [`$${Number(v ?? 0).toFixed(1)}M`, 'Approved Spend']} />
+                <Bar dataKey="cad_millions" name="CAD $M" fill="#0d9488" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -177,11 +187,12 @@ export function WasteView({
               <BarChart data={data.bins_by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} />
                 <Bar
                   dataKey="waste_bins"
                   name="Litter Bins"
+                  radius={[5, 5, 0, 0]}
                   cursor="pointer"
                   onClick={(entry) => {
                     const p = (entry as { payload?: { ward_number?: number } })?.payload;
@@ -245,11 +256,11 @@ export function WasteView({
                 <BarChart data={data.park_waste_summary.by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                   <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-                  <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                  <Tooltip />
+                  <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                  <Tooltip {...tooltipStyle} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                   <Bar dataKey="litter_bins" stackId="bins" name="Litter Bins" fill="#64748b" />
-                  <Bar dataKey="recycling_bins" stackId="bins" name="Recycling Bins" fill="#10b981" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="recycling_bins" stackId="bins" name="Recycling Bins" fill="#10b981" radius={[5, 5, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

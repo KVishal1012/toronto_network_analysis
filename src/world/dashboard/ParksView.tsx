@@ -17,6 +17,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { formatCompactNumber, getTooltipStyle } from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type { DashboardMeta, DashboardTheme, GeoLevel, ParksResponse } from './dashboardTypes';
@@ -48,6 +49,7 @@ export function ParksView({
 }: ParksViewProps) {
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const tooltipStyle = getTooltipStyle(theme);
 
   const wardMetricValues = useMemo(() => {
     const rec: Record<number, number> = {};
@@ -64,7 +66,7 @@ export function ParksView({
   return (
     <>
       <div className="cd-kpi-grid-4">
-        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
+        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} pillar="parks" />)}
       </div>
 
       <div className="cd-grid-map-side">
@@ -112,7 +114,7 @@ export function ParksView({
                 <Pie data={data.by_class.slice(0, 7)} dataKey="hectares" nameKey="name" innerRadius={56} outerRadius={90} paddingAngle={2}>
                   {data.by_class.slice(0, 7).map((_, i) => <Cell key={i} fill={GREEN_PALETTE[i % GREEN_PALETTE.length]} />)}
                 </Pie>
-                <Tooltip formatter={(v) => [`${Number(v ?? 0).toLocaleString()} ha`, 'Area']} />
+                <Tooltip {...tooltipStyle} formatter={(v) => [`${Number(v ?? 0).toLocaleString()} ha`, 'Area']} />
                 <Legend wrapperStyle={{ fontSize: 10.5 }} />
               </PieChart>
             </ResponsiveContainer>
@@ -132,11 +134,12 @@ export function ParksView({
             <BarChart data={data.by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
               <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
               <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-              <YAxis tick={{ fill: tickFill, fontSize: 11 }} unit=" ha" />
-              <Tooltip />
+              <YAxis tick={{ fill: tickFill, fontSize: 11 }} unit=" ha" tickFormatter={formatCompactNumber} />
+              <Tooltip {...tooltipStyle} />
               <Bar
                 dataKey="parkland_ha"
                 name="Green Space (ha)"
+                radius={[5, 5, 0, 0]}
                 cursor="pointer"
                 onClick={(entry) => {
                   const p = (entry as { payload?: { ward_number?: number } })?.payload;
@@ -165,10 +168,10 @@ export function ParksView({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.top_amenities.slice(0, 12)} layout="vertical" margin={{ left: 10, right: 16 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} />
+                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <YAxis type="category" dataKey="name" width={150} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip />
-                <Bar dataKey="value" name="Locations" fill="#0d9488" radius={[0, 4, 4, 0]} />
+                <Tooltip {...tooltipStyle} />
+                <Bar dataKey="value" name="Locations" fill="#0d9488" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -185,10 +188,10 @@ export function ParksView({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.top_species} layout="vertical" margin={{ left: 10, right: 16 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} />
+                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <YAxis type="category" dataKey="species" width={155} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip />
-                <Bar dataKey="count" name="Trees" fill="#15803d" radius={[0, 4, 4, 0]} />
+                <Tooltip {...tooltipStyle} />
+                <Bar dataKey="count" name="Trees" fill="#15803d" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

@@ -1,5 +1,5 @@
 /**
- * ASTER Twin — Coming Soon Preview Modal for Public Release.
+ * ASTER Twin — Coming Soon Preview Modal.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useEffect } from 'react';
@@ -44,10 +44,32 @@ export function TwinComingSoonModal({ onClose }: TwinComingSoonModalProps) {
       aria-labelledby="twin-coming-soon-title"
       onClick={onClose}
     >
-      <div className="cd-twin-soon-modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="cd-twin-soon-modal"
+        data-testid="twin-coming-soon-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="cd-twin-soon-hero">
+          <svg
+            className="cd-twin-soon-grid-svg"
+            viewBox="0 0 640 180"
+            aria-hidden="true"
+            preserveAspectRatio="xMidYMid slice"
+          >
+            <defs>
+              <pattern id="twin-iso-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+                <path
+                  d="M 32 0 L 0 0 0 32"
+                  fill="none"
+                  stroke="rgba(147, 197, 253, 0.35)"
+                  strokeWidth="1"
+                />
+              </pattern>
+            </defs>
+            <rect width="640" height="180" fill="url(#twin-iso-grid)" />
+          </svg>
           <div className="cd-twin-soon-badge">
-            <Sparkles size={13} /> Coming Soon to Public Release
+            <Sparkles size={13} /> Coming Soon
           </div>
           <button
             type="button"
@@ -65,7 +87,7 @@ export function TwinComingSoonModal({ onClose }: TwinComingSoonModalProps) {
             <div>
               <h2 id="twin-coming-soon-title">ASTER Twin · 3D Urban Explorer</h2>
               <p>
-                Interactive 3D city model for Toronto is currently being prepared for public launch.
+                Interactive 3D city model for Toronto — preview currently in development.
               </p>
             </div>
           </div>
@@ -92,7 +114,7 @@ export function TwinComingSoonModal({ onClose }: TwinComingSoonModalProps) {
               <strong>ASTER Civic</strong>.
             </span>
             <button type="button" className="cd-twin-soon-cta" onClick={onClose}>
-              Back to ASTER Civic
+              Continue Exploring ASTER Civic
             </button>
           </div>
         </div>

@@ -162,7 +162,7 @@ export function HospitalsView({
   return (
     <>
       <div className="cd-kpi-grid-4">
-        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
+        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} pillar="hospitals" />)}
       </div>
 
       {er && er.hospitals_latest.length > 0 && (
@@ -199,7 +199,7 @@ export function HospitalsView({
                     <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                     <XAxis type="number" unit="h" tick={{ fill: tickFill, fontSize: 11 }} />
                     <YAxis type="category" dataKey="short_name" width={168} tick={{ fill: tickFill, fontSize: 10 }} />
-                    <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(1)} hrs`, erInfo.short]} />
+                    <Tooltip {...tooltipStyle} formatter={(v) => [`${Number(v ?? 0).toFixed(1)} hrs`, erInfo.short]} />
                     {benchObj?.mean_hrs != null && (
                       <ReferenceLine
                         x={benchObj.mean_hrs}
@@ -252,7 +252,7 @@ export function HospitalsView({
                     <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                     <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={16} />
                     <YAxis unit="h" tick={{ fill: tickFill, fontSize: 11 }} />
-                    <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(2)} hrs`]} />
+                    <Tooltip {...tooltipStyle} formatter={(v) => [`${Number(v ?? 0).toFixed(2)} hrs`]} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     <Line type="monotone" dataKey={erInfo.torTrendKey} name="Toronto ED Avg" stroke={erInfo.color} strokeWidth={2.4} dot={{ r: 2.5 }} />
                     <Line type="monotone" dataKey={erInfo.onTrendKey} name="Ontario Avg" stroke="#0f766e" strokeWidth={2.2} strokeDasharray="5 3" dot={{ r: 2 }} />
@@ -430,7 +430,7 @@ export function HospitalsView({
                 >
                   {data.by_type.map((_, i) => <Cell key={i} fill={TYPE_COLORS[i % TYPE_COLORS.length]} />)}
                 </Pie>
-                <Tooltip />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
               </PieChart>
             </ResponsiveContainer>
@@ -451,10 +451,11 @@ export function HospitalsView({
               <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
               <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
               <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-              <Tooltip />
+              <Tooltip {...tooltipStyle} />
               <Bar
                 dataKey="total"
                 name="Health Sites"
+                radius={[5, 5, 0, 0]}
                 cursor="pointer"
                 onClick={(entry) => {
                   const p = (entry as { payload?: { ward_number?: number } })?.payload;

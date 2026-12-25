@@ -17,6 +17,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { formatCompactNumber, getTooltipStyle } from './chartFormat';
 import type {
   DashboardPillar,
   DashboardTheme,
@@ -138,6 +139,7 @@ export function YearComparePanel({
 
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const tooltipStyle = getTooltipStyle(theme);
   const activeSeriesInfo = seriesOptions.find((o) => o.key === seriesKey) ?? seriesOptions[0];
   const monthlyData: YearCompareMonthlyPoint[] = activeSeriesInfo
     ? (data?.monthly_series?.[activeSeriesInfo.key] ?? [])
@@ -253,11 +255,11 @@ export function YearComparePanel({
                       <BarChart data={monthlyData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                         <XAxis dataKey="month" tick={{ fill: tickFill, fontSize: 11 }} />
-                        <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                        <Tooltip />
+                        <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                        <Tooltip {...tooltipStyle} />
                         <Legend wrapperStyle={{ fontSize: 11 }} />
-                        <Bar dataKey="value_a" name={String(yearA)} fill="#2563eb" radius={[3, 3, 0, 0]} />
-                        <Bar dataKey="value_b" name={String(yearB)} fill="#14b8a6" radius={[3, 3, 0, 0]} />
+                        <Bar dataKey="value_a" name={String(yearA)} fill="#2563eb" radius={[5, 5, 0, 0]} />
+                        <Bar dataKey="value_b" name={String(yearB)} fill="#14b8a6" radius={[5, 5, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>

@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useMemo, useState } from 'react';
+import { Box, Sparkles } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -15,6 +16,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { formatCompactNumber, getTooltipStyle } from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type {
@@ -60,6 +62,7 @@ interface OverviewViewProps {
   selectedNeighbourhood: string | null;
   onSelectNeighbourhood: (name: string | null) => void;
   onSelectPillar: (pillar: DashboardPillar) => void;
+  onOpenTwinSoon: () => void;
 }
 
 export function OverviewView({
@@ -73,6 +76,7 @@ export function OverviewView({
   selectedNeighbourhood,
   onSelectNeighbourhood,
   onSelectPillar,
+  onOpenTwinSoon,
 }: OverviewViewProps) {
   const [mapMetric, setMapMetric] = useState<MapMetricKey>('ksi_total');
   const [sortKey, setSortKey] = useState<keyof WardScorecardRow>('requests_311');
@@ -87,6 +91,7 @@ export function OverviewView({
 
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const tooltipStyle = getTooltipStyle(theme);
 
   const metricValues = useMemo(() => {
     const rec: Record<number, number> = {};
@@ -299,8 +304,9 @@ export function OverviewView({
                 textAnchor={isNbhdView ? 'end' : 'middle'}
                 interval={0}
               />
-              <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
+              <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
               <Tooltip
+                {...tooltipStyle}
                 formatter={(v) => [`${Number(v ?? 0).toLocaleString()}${activeMetricInfo.unit}`, activeMetricInfo.label]}
                 labelFormatter={(_, payload) => {
                   const p = payload?.[0]?.payload;
@@ -309,7 +315,7 @@ export function OverviewView({
               />
               <Bar
                 dataKey="value"
-                radius={[5, 5, 0, 0]}
+                radius={[6, 6, 0, 0]}
                 cursor="pointer"
                 onClick={(entry) => {
                   const p = (entry as { payload?: { id?: string; ward_number?: number } })?.payload;
@@ -435,6 +441,25 @@ export function OverviewView({
           )}
         </div>
       </ChartCard>
+
+      <section className="cd-twin-banner" data-testid="twin-coming-soon-banner">
+        <div className="cd-twin-banner-copy">
+          <div className="cd-twin-banner-badge">
+            <Sparkles size={12} /> Coming Soon
+          </div>
+          <h3>ASTER Twin — Interactive 3D Toronto Explorer</h3>
+          <p>
+            Explore 1M+ 3D Toronto buildings, sunlight shadows, zoning envelopes, and instant site dossiers right alongside ASTER Civic.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="cd-twin-banner-btn"
+          onClick={onOpenTwinSoon}
+        >
+          <Box size={15} /> Preview What&apos;s Coming
+        </button>
+      </section>
     </>
   );
 }

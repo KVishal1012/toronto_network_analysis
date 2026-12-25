@@ -52,6 +52,12 @@ try {
   await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
   await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
   await page.waitForTimeout(1000);
+  const heroTitle = await page.locator('[data-testid="pillar-hero"]').innerText();
+  assert.ok(heroTitle.includes('Toronto Civic Pulse'), `Expected PillarHero title, got: ${heroTitle}`);
+  const twinBtnText = await page.locator('[data-testid="twin-switch-btn"]').innerText();
+  assert.ok(twinBtnText.includes('ASTER Twin'), `Expected ASTER Twin button, got: ${twinBtnText}`);
+  assert.ok(twinBtnText.toLowerCase().includes('coming soon'), `Expected Coming Soon pill on ASTER Twin button, got: ${twinBtnText}`);
+  assert.ok(await page.locator('[data-testid="twin-coming-soon-banner"]').isVisible(), 'Expected Overview ASTER Twin Coming Soon banner');
   const reportBtn = page.locator('button[aria-label="Export ASTER Civic PDF report"]');
   assert.ok(await reportBtn.isVisible(), 'Expected Export Report button visible');
   assert.ok(await reportBtn.isEnabled(), 'Expected Export Report button enabled');
@@ -235,23 +241,28 @@ try {
   await saveShot(page, 'dash_sync_modal_1440.png');
   await page.click('[role="dialog"] button:has-text("Close")');
 
-  // Switch to ASTER Twin & back to ASTER Civic
-  await page.click('.cd-app-switcher button:has-text("ASTER Twin")');
-  await page.waitForSelector('h1:has-text("Toronto Civic Twin")', { timeout: 25000 });
-  const twinMode = await page.evaluate(() => document.documentElement.dataset.appMode);
-  assert.equal(twinMode, 'twin', `Expected data-app-mode='twin', got ${twinMode}`);
-  await page.click('.hud-switch-dashboard-btn');
-  await page.waitForSelector('h1:has-text("ASTER Civic")', { timeout: 15000 });
-  await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
+  // Verify ASTER Twin Coming Soon modal from header switcher & Overview banner
+  await page.click('.cd-pillar-tabs button:has-text("Overview")');
+  await page.waitForSelector('.cd-kpi-card', { timeout: 10000 });
+  await page.click('[data-testid="twin-switch-btn"]');
+  await page.waitForSelector('[data-testid="twin-coming-soon-modal"]', { timeout: 10000 });
+  const modalText = await page.locator('[data-testid="twin-coming-soon-modal"]').innerText();
+  assert.ok(modalText.includes('ASTER Twin · 3D Urban Explorer'), `Expected modal heading, got: ${modalText}`);
+  assert.ok(modalText.toLowerCase().includes('coming soon'), `Expected Coming Soon badge in modal, got: ${modalText}`);
+  assert.ok(!modalText.toLowerCase().includes('public release'), `Must not promise public release in modal, got: ${modalText}`);
+  await saveShot(page, 'dash_twin_soon_1440.png');
+  await page.click('button:has-text("Continue Exploring ASTER Civic")');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="twin-coming-soon-modal"]'));
+  await page.waitForTimeout(200);
   const dashMode = await page.evaluate(() => document.documentElement.dataset.appMode);
   assert.equal(dashMode, 'dashboard', `Expected data-app-mode='dashboard', got ${dashMode}`);
-  await page.mouse.move(720, 450);
+  await page.mouse.move(300, 320);
   await page.mouse.wheel(0, 700);
   await page.waitForTimeout(300);
   const scrollAfterReturn = await page.evaluate(() => window.scrollY);
   assert.ok(
     scrollAfterReturn > 150,
-    `Expected dashboard scrollable after returning from 3D Twin, got scrollY=${scrollAfterReturn}`
+    `Expected dashboard scrollable after closing ASTER Twin modal, got scrollY=${scrollAfterReturn}`
   );
   await page.evaluate(() => window.scrollTo(0, 0));
 

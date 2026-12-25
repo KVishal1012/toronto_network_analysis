@@ -54,7 +54,7 @@ export function TransitView({ data, theme }: TransitViewProps) {
       )}
 
       <div className="cd-kpi-grid-4">
-        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
+        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} pillar="transit" />)}
       </div>
 
       <ChartCard
@@ -68,15 +68,33 @@ export function TransitView({ data, theme }: TransitViewProps) {
         <div style={{ width: '100%', height: 290 }}>
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={data.monthly_trend} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+              <defs>
+                <linearGradient id="grad-ttc-bus" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.45} />
+                  <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.05} />
+                </linearGradient>
+                <linearGradient id="grad-ttc-streetcar" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#e11d48" stopOpacity={0.5} />
+                  <stop offset="95%" stopColor="#e11d48" stopOpacity={0.08} />
+                </linearGradient>
+                <linearGradient id="grad-ttc-subway" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#2563eb" stopOpacity={0.55} />
+                  <stop offset="95%" stopColor="#2563eb" stopOpacity={0.08} />
+                </linearGradient>
+                <linearGradient id="grad-ttc-lrt" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#9333ea" stopOpacity={0.55} />
+                  <stop offset="95%" stopColor="#9333ea" stopOpacity={0.08} />
+                </linearGradient>
+              </defs>
               <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
               <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={18} />
               <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
               <Tooltip {...tooltipStyle} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
-              <Area type="monotone" dataKey="bus_min" stackId="1" name="Bus (min)" stroke="#0ea5e9" fill="#7dd3fc" fillOpacity={0.55} />
-              <Area type="monotone" dataKey="streetcar_min" stackId="1" name="Streetcar (min)" stroke="#e11d48" fill="#fda4af" fillOpacity={0.65} />
-              <Area type="monotone" dataKey="subway_min" stackId="1" name="Subway (min)" stroke="#2563eb" fill="#93c5fd" fillOpacity={0.7} />
-              <Area type="monotone" dataKey="lrt_min" stackId="1" name="LRT (min)" stroke="#9333ea" fill="#d8b4fe" fillOpacity={0.7} />
+              <Area type="monotone" dataKey="bus_min" stackId="1" name="Bus (min)" stroke="#0ea5e9" strokeWidth={1.8} fill="url(#grad-ttc-bus)" />
+              <Area type="monotone" dataKey="streetcar_min" stackId="1" name="Streetcar (min)" stroke="#e11d48" strokeWidth={1.8} fill="url(#grad-ttc-streetcar)" />
+              <Area type="monotone" dataKey="subway_min" stackId="1" name="Subway (min)" stroke="#2563eb" strokeWidth={1.8} fill="url(#grad-ttc-subway)" />
+              <Area type="monotone" dataKey="lrt_min" stackId="1" name="LRT (min)" stroke="#9333ea" strokeWidth={1.8} fill="url(#grad-ttc-lrt)" />
             </AreaChart>
           </ResponsiveContainer>
         </div>
@@ -101,9 +119,9 @@ export function TransitView({ data, theme }: TransitViewProps) {
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={16} />
                 <YAxis tick={{ fill: tickFill, fontSize: 11 }} unit="M" />
-                <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(2)}M rides`, undefined]} />
+                <Tooltip {...tooltipStyle} formatter={(v) => [`${Number(v ?? 0).toFixed(2)}M rides`, undefined]} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="rides_m" name="Monthly Ridership (M)" fill="#2563eb" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="rides_m" name="Monthly Ridership (M)" fill="#2563eb" radius={[5, 5, 0, 0]} />
                 <Line type="monotone" dataKey="target_m" name="City Target (M)" stroke="#f59e0b" strokeWidth={2} dot={false} />
               </ComposedChart>
             </ResponsiveContainer>
@@ -174,7 +192,7 @@ export function TransitView({ data, theme }: TransitViewProps) {
                 <Pie data={bsPie} dataKey="value" nameKey="name" innerRadius={58} outerRadius={88} paddingAngle={2}>
                   {bsPie.map((slice, i) => <Cell key={i} fill={slice.color} />)}
                 </Pie>
-                <Tooltip />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11.5 }} />
               </PieChart>
             </ResponsiveContainer>

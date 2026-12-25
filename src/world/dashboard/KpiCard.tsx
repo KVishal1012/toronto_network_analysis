@@ -1,20 +1,40 @@
 /**
- * Executive KPI Scorecard with provenance stamp and optional YoY delta pill.
+ * Executive KPI Scorecard with pillar icon badge, provenance stamp, and optional YoY delta pill.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
+import {
+  Activity,
+  Building2,
+  HeartPulse,
+  Route,
+  TrainFront,
+  Trash2,
+  Trees,
+} from 'lucide-react';
 import type { DashboardKpi } from './dashboardTypes';
 
 interface KpiCardProps {
   kpi: DashboardKpi;
+  pillar?: DashboardKpi['pillar'];
   onClick?: () => void;
 }
+
+const PILLAR_ICONS = {
+  roads: Route,
+  transit: TrainFront,
+  waste: Trash2,
+  infrastructure: Building2,
+  hospitals: HeartPulse,
+  parks: Trees,
+} as const;
 
 function formatSyncDate(iso?: string | null): string {
   if (!iso) return '';
   return iso.slice(0, 10);
 }
 
-export function KpiCard({ kpi, onClick }: KpiCardProps) {
+export function KpiCard({ kpi, pillar, onClick }: KpiCardProps) {
+  const effectivePillar = kpi.pillar ?? pillar;
   let deltaClass = 'neutral';
   if (kpi.delta_pct != null) {
     if (kpi.good_direction === 'down') {
@@ -24,10 +44,15 @@ export function KpiCard({ kpi, onClick }: KpiCardProps) {
     }
   }
 
+  const PillarIcon =
+    effectivePillar && effectivePillar in PILLAR_ICONS
+      ? PILLAR_ICONS[effectivePillar as keyof typeof PILLAR_ICONS]
+      : Activity;
+
   return (
     <div
       className={`cd-kpi-card${onClick ? ' clickable' : ''}`}
-      data-pillar={kpi.pillar}
+      data-pillar={effectivePillar}
       onClick={onClick}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
@@ -44,10 +69,15 @@ export function KpiCard({ kpi, onClick }: KpiCardProps) {
       title={kpi.provenance ? `${kpi.provenance.source} — ${kpi.provenance.title}` : undefined}
     >
       <div className="cd-kpi-top">
-        <span className="cd-kpi-label">{kpi.label}</span>
+        <div className="cd-kpi-label-wrap">
+          <span className="cd-kpi-icon" data-pillar={effectivePillar}>
+            <PillarIcon size={13} />
+          </span>
+          <span className="cd-kpi-label">{kpi.label}</span>
+        </div>
         {kpi.delta_pct != null && (
           <span className={`cd-delta-pill ${deltaClass}`}>
-            {kpi.delta_pct > 0 ? `+${kpi.delta_pct}%` : `${kpi.delta_pct}%`}
+            {kpi.delta_pct > 0 ? `↗ +${kpi.delta_pct}%` : kpi.delta_pct < 0 ? `↘ ${kpi.delta_pct}%` : '0%'}
           </span>
         )}
       </div>

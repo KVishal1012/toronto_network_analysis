@@ -59,6 +59,7 @@ export function DashboardHeader({
             <button
               type="button"
               className="cd-switch-btn"
+              data-testid="twin-switch-btn"
               onClick={onSwitchToTwin}
               title={
                 TWIN_COMING_SOON
@@ -67,7 +68,7 @@ export function DashboardHeader({
               }
             >
               <Box size={13} /> ASTER Twin
-              {TWIN_COMING_SOON && <span className="cd-soon-pill">Soon</span>}
+              {TWIN_COMING_SOON && <span className="cd-soon-pill">Coming Soon</span>}
             </button>
           </div>
 
@@ -105,32 +106,32 @@ export function DashboardHeader({
 
       <div className="cd-telemetry-strip">
         <div className="cd-telemetry-inner">
-          <div className="cd-tele-item">
+          <div className="cd-tele-pill">
             <span className={statusDotClass(liveOps?.road_restrictions?.status)} />
-            <span>Road Closures:</span>
+            <span className="cd-tele-label">Road Closures</span>
             <strong>{liveOps?.road_restrictions?.active_total?.toLocaleString() ?? '—'}</strong>
-            <span>({liveOps?.road_restrictions?.high_impact ?? 0} high impact)</span>
+            <span className="cd-tele-meta">{liveOps?.road_restrictions?.high_impact ?? 0} high impact</span>
           </div>
-          <div className="cd-tele-item">
+          <div className="cd-tele-pill">
             <span className={statusDotClass(liveOps?.ttc?.status)} />
-            <span>TTC Live:</span>
+            <span className="cd-tele-label">TTC Live</span>
             <strong>{liveOps?.ttc?.active_vehicles?.toLocaleString() ?? '—'}</strong>
-            <span>vehicles · {liveOps?.ttc?.active_alerts ?? 0} alerts</span>
+            <span className="cd-tele-meta">vehicles · {liveOps?.ttc?.active_alerts ?? 0} alerts</span>
           </div>
-          <div className="cd-tele-item">
+          <div className="cd-tele-pill">
             <span className={statusDotClass(liveOps?.bikeshare?.status)} />
-            <span>Bike Share:</span>
+            <span className="cd-tele-label">Bike Share</span>
             <strong>{liveOps?.bikeshare?.bikes_available?.toLocaleString() ?? '—'}</strong>
-            <span>
+            <span className="cd-tele-meta">
               bikes ({liveOps?.bikeshare?.ebikes_available ?? 0} e-bikes) ·{' '}
               {liveOps?.bikeshare?.stations_total ?? 0} stations
             </span>
           </div>
-          <div className="cd-tele-item">
+          <div className="cd-tele-pill">
             <span className={statusDotClass(liveOps?.traffic_cameras?.status)} />
-            <span>Traffic Cameras:</span>
+            <span className="cd-tele-label">Traffic Cameras</span>
             <strong>{liveOps?.traffic_cameras?.total?.toLocaleString() ?? '—'}</strong>
-            <span>live</span>
+            <span className="cd-tele-meta">live</span>
           </div>
         </div>
       </div>

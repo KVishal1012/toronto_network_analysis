@@ -67,7 +67,7 @@ export function InfrastructureView({
   return (
     <>
       <div className="cd-kpi-grid-4">
-        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
+        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} pillar="infrastructure" />)}
       </div>
 
       <div className="cd-grid-2">
@@ -81,13 +81,23 @@ export function InfrastructureView({
           <div style={{ width: '100%', height: 270 }}>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={data.sr_monthly} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="grad-infra-total" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#2563eb" stopOpacity={0.45} />
+                    <stop offset="95%" stopColor="#2563eb" stopOpacity={0.05} />
+                  </linearGradient>
+                  <linearGradient id="grad-infra-open" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#ea580c" stopOpacity={0.55} />
+                    <stop offset="95%" stopColor="#ea580c" stopOpacity={0.08} />
+                  </linearGradient>
+                </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={18} />
                 <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Area type="monotone" dataKey="total" name="Total 311" stroke="#2563eb" fill="#93c5fd" fillOpacity={0.55} />
-                <Area type="monotone" dataKey="open" name="Open" stroke="#ea580c" fill="#fdba74" fillOpacity={0.7} />
+                <Area type="monotone" dataKey="total" name="Total 311" stroke="#2563eb" strokeWidth={2} fill="url(#grad-infra-total)" />
+                <Area type="monotone" dataKey="open" name="Open" stroke="#ea580c" strokeWidth={2} fill="url(#grad-infra-open)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -160,8 +170,8 @@ export function InfrastructureView({
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis type="number" tick={{ fill: tickFill, fontSize: 10.5 }} unit="M" />
                 <YAxis type="category" dataKey="name" width={155} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip formatter={(v) => [`$${Number(v ?? 0).toLocaleString()}M`, '10-Yr Plan']} />
-                <Bar dataKey="cad_millions" name="CAD $M" fill="#0f766e" radius={[0, 4, 4, 0]} />
+                <Tooltip {...tooltipStyle} formatter={(v) => [`$${Number(v ?? 0).toLocaleString()}M`, '10-Yr Plan']} />
+                <Bar dataKey="cad_millions" name="CAD $M" fill="#0f766e" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -213,9 +223,9 @@ export function InfrastructureView({
               <BarChart data={data.bridges_by_decade}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="decade" tick={{ fill: tickFill, fontSize: 10.5 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
-                <Bar dataKey="count" name="Structures" fill="#64748b" radius={[4, 4, 0, 0]} />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} />
+                <Bar dataKey="count" name="Structures" fill="#64748b" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -239,6 +249,7 @@ export function InfrastructureView({
               <Bar
                 dataKey="requests_311"
                 name="311 Requests"
+                radius={[5, 5, 0, 0]}
                 cursor="pointer"
                 onClick={(entry) => {
                   const p = (entry as { payload?: { ward_number?: number } })?.payload;

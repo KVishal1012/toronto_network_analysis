@@ -95,7 +95,7 @@ export function RoadsView({
   return (
     <>
       <div className="cd-kpi-grid-4">
-        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
+        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} pillar="roads" />)}
       </div>
 
       <div className="cd-grid-2">
@@ -110,13 +110,23 @@ export function RoadsView({
           <div style={{ width: '100%', height: 280 }}>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={seriesData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="grad-roads-nonfatal" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.45} />
+                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.05} />
+                  </linearGradient>
+                  <linearGradient id="grad-roads-fatal" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#dc2626" stopOpacity={0.65} />
+                    <stop offset="95%" stopColor="#dc2626" stopOpacity={0.12} />
+                  </linearGradient>
+                </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey={xKey} tick={{ fill: tickFill, fontSize: 11 }} />
                 <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Area type="monotone" dataKey="non_fatal" stackId="1" name="Non-Fatal Injury" stroke="#3b82f6" fill="#93c5fd" fillOpacity={0.55} />
-                <Area type="monotone" dataKey="fatal" stackId="1" name="Fatal" stroke="#dc2626" fill="#fca5a5" fillOpacity={0.85} />
+                <Area type="monotone" dataKey="non_fatal" stackId="1" name="Non-Fatal Injury" stroke="#3b82f6" strokeWidth={2} fill="url(#grad-roads-nonfatal)" />
+                <Area type="monotone" dataKey="fatal" stackId="1" name="Fatal" stroke="#dc2626" strokeWidth={2} fill="url(#grad-roads-fatal)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -140,7 +150,7 @@ export function RoadsView({
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Bar dataKey="pedestrian" stackId="u" name="Pedestrian" fill="#e11d48" />
                 <Bar dataKey="cyclist" stackId="u" name="Cyclist" fill="#0ea5e9" />
-                <Bar dataKey="motorcycle" stackId="u" name="Motorcycle" fill="#f59e0b" />
+                <Bar dataKey="motorcycle" stackId="u" name="Motorcycle" fill="#f59e0b" radius={[5, 5, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -188,10 +198,10 @@ export function RoadsView({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.restrictions_by_severity} layout="vertical" margin={{ left: 20, right: 16 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} />
+                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <YAxis type="category" dataKey="name" width={90} tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
-                <Bar dataKey="value" fill="#ea580c" radius={[0, 4, 4, 0]} />
+                <Tooltip {...tooltipStyle} />
+                <Bar dataKey="value" fill="#ea580c" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -199,10 +209,10 @@ export function RoadsView({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.restrictions_by_road_class} layout="vertical" margin={{ left: 20, right: 16 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} />
+                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <YAxis type="category" dataKey="name" width={110} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip />
-                <Bar dataKey="value" fill="#2563eb" radius={[0, 4, 4, 0]} />
+                <Tooltip {...tooltipStyle} />
+                <Bar dataKey="value" fill="#2563eb" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -224,12 +234,13 @@ export function RoadsView({
             >
               <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
               <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-              <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-              <Tooltip />
+              <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+              <Tooltip {...tooltipStyle} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
               <Bar
                 dataKey="ksi_count"
                 name="Serious Collisions"
+                radius={[5, 5, 0, 0]}
                 cursor="pointer"
                 onClick={(entry) => {
                   const p = (entry as { payload?: { ward_number?: number } })?.payload;
@@ -241,7 +252,7 @@ export function RoadsView({
                   <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? '#f59e0b' : '#ef4444'} />
                 ))}
               </Bar>
-              <Bar dataKey="ase_cameras" name="Speed Cameras" fill="#0ea5e9" />
+              <Bar dataKey="ase_cameras" name="Speed Cameras" fill="#0ea5e9" radius={[5, 5, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -264,8 +275,8 @@ export function RoadsView({
                     <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                     <XAxis type="number" unit=" km" tick={{ fill: tickFill, fontSize: 11 }} />
                     <YAxis type="category" dataKey="name" width={145} tick={{ fill: tickFill, fontSize: 10.5 }} />
-                    <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(1)} km`, 'Bikeway Length']} />
-                    <Bar dataKey="km" name="Length (km)" fill="#16a34a" radius={[0, 4, 4, 0]} />
+                    <Tooltip {...tooltipStyle} formatter={(v) => [`${Number(v ?? 0).toFixed(1)} km`, 'Bikeway Length']} />
+                    <Bar dataKey="km" name="Length (km)" fill="#16a34a" radius={[0, 6, 6, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

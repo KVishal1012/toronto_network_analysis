@@ -28,6 +28,7 @@ import { HospitalsView } from './HospitalsView';
 import { InfrastructureView } from './InfrastructureView';
 import { OverviewView } from './OverviewView';
 import { ParksView } from './ParksView';
+import { PillarHero } from './PillarHero';
 import { ProvenanceModal } from './ProvenanceModal';
 import { RoadsView } from './RoadsView';
 import { TransitView } from './TransitView';
@@ -324,6 +325,20 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   }, [meta, pillar, pillarYearChoices, selectedYear, compareYear]);
 
   const liveOps = overview?.live_ops || meta?.live_ops || null;
+  const activeWardMeta = meta?.wards.find((w) => w.ward_number === selectedWard);
+  const heroScopeLabel = selectedNeighbourhood
+    ? selectedNeighbourhood
+    : selectedWard != null
+      ? `Ward ${selectedWard}${activeWardMeta ? ` — ${activeWardMeta.ward_name}` : ''}`
+      : 'All Toronto (25 Wards)';
+  const heroTimeLabel =
+    pillar === 'parks' || pillarYearChoices.length === 0
+      ? 'Current Inventory'
+      : selectedYear != null && compareYear != null
+        ? `${selectedYear} vs ${compareYear}`
+        : selectedYear != null
+          ? `Year ${selectedYear}`
+          : `${Math.min(...pillarYearChoices)}–${Math.max(...pillarYearChoices)}`;
   const activeScopeNote =
     pillar === 'overview'
       ? overview?.scope.note
@@ -374,6 +389,14 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
       />
 
       <main className="cd-main">
+        <PillarHero
+          pillar={pillar}
+          scopeLabel={heroScopeLabel}
+          timeLabel={heroTimeLabel}
+          datasetCount={meta?.datasets.length ?? 60}
+          onOpenProvenance={() => setProvenanceOpen(true)}
+        />
+
         {error && <div className="cd-error-banner">{error}</div>}
         {activeScopeNote && (
           <div className="cd-note-banner" data-testid="scope-note-banner">
@@ -418,6 +441,10 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
             selectedNeighbourhood={selectedNeighbourhood}
             onSelectNeighbourhood={handleSelectNeighbourhood}
             onSelectPillar={handleSelectPillar}
+            onOpenTwinSoon={() => {
+              if (TWIN_COMING_SOON) setTwinSoonOpen(true);
+              else onSwitchToTwin();
+            }}
           />
         )}
 

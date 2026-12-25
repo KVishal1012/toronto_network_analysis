@@ -182,7 +182,7 @@ export function DashboardFilterBar({
 
               <button
                 type="button"
-                className="cd-btn"
+                className="cd-btn cd-btn-accent"
                 aria-label="Compare two years"
                 onClick={startCompare}
                 title="Compare metrics between any two years side by side"
