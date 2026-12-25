@@ -63,6 +63,32 @@ try {
   assert.equal(kpiCount, 6, `Expected 6 Overview KPI cards, got ${kpiCount}`);
   await saveShot(page, 'dash_overview_light_1440.png');
 
+  // Verify vertical page scrolling over main content / map and sticky filter bar
+  const scrollHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+  const innerHeight = await page.evaluate(() => window.innerHeight);
+  assert.ok(
+    scrollHeight > innerHeight + 200,
+    `Expected scrollable Overview height (${scrollHeight}) > viewport (${innerHeight}) + 200`
+  );
+  await page.mouse.move(720, 450);
+  await page.mouse.wheel(0, 900);
+  await page.waitForTimeout(300);
+  const scrollAfterWheel = await page.evaluate(() => window.scrollY);
+  assert.ok(scrollAfterWheel > 200, `Expected window.scrollY > 200 after wheel, got ${scrollAfterWheel}`);
+  const filterBarTop = await page.evaluate(
+    () => document.querySelector('.cd-filter-bar')?.getBoundingClientRect().top ?? 999
+  );
+  assert.ok(
+    Math.abs(filterBarTop) <= 2,
+    `Expected sticky .cd-filter-bar pinned near top (<= 2px), got ${filterBarTop}`
+  );
+  await page.click('.cd-pillar-tabs button:has-text("Roads")');
+  await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
+  const scrollAfterPillar = await page.evaluate(() => window.scrollY);
+  assert.equal(scrollAfterPillar, 0, `Expected pillar click to scroll back to top, got ${scrollAfterPillar}`);
+  await page.click('.cd-pillar-tabs button:has-text("Overview")');
+  await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
+
   // Toggle Dark theme
   await page.click('button[aria-label="Toggle dark or light theme"]');
   const themeAfter = await page.getAttribute('.cd-root', 'data-theme');
@@ -128,8 +154,22 @@ try {
   // Switch to 3D Twin & back to Civic Dashboard
   await page.click('.cd-app-switcher button:has-text("3D Twin")');
   await page.waitForSelector('h1:has-text("Toronto Civic Twin")', { timeout: 25000 });
+  const twinMode = await page.evaluate(() => document.documentElement.dataset.appMode);
+  assert.equal(twinMode, 'twin', `Expected data-app-mode='twin', got ${twinMode}`);
   await page.click('.hud-switch-dashboard-btn');
   await page.waitForSelector('h1:has-text("Toronto Civic Operations")', { timeout: 15000 });
+  await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
+  const dashMode = await page.evaluate(() => document.documentElement.dataset.appMode);
+  assert.equal(dashMode, 'dashboard', `Expected data-app-mode='dashboard', got ${dashMode}`);
+  await page.mouse.move(720, 450);
+  await page.mouse.wheel(0, 700);
+  await page.waitForTimeout(300);
+  const scrollAfterReturn = await page.evaluate(() => window.scrollY);
+  assert.ok(
+    scrollAfterReturn > 150,
+    `Expected dashboard scrollable after returning from 3D Twin, got scrollY=${scrollAfterReturn}`
+  );
+  await page.evaluate(() => window.scrollTo(0, 0));
 
   // Laptop 1280x800 quick check
   await page.setViewportSize({ width: 1280, height: 800 });

@@ -35,14 +35,26 @@ body,
   margin: 0;
   padding: 0;
   width: 100%;
-  height: 100%;
-  overflow: hidden;
+  min-height: 100%;
+  height: auto;
+  overflow-x: clip;
+  overflow-y: visible;
   background: var(--bg-app);
   color: var(--text-primary);
   font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   font-size: 14px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+}
+
+html[data-app-mode='twin'],
+html[data-app-mode='twin'] body,
+html[data-app-mode='twin'] #world-root,
+html:has(.civic-shell),
+html:has(.civic-shell) body,
+html:has(.civic-shell) #world-root {
+  height: 100%;
+  overflow: hidden;
 }
 
 .civic-shell {

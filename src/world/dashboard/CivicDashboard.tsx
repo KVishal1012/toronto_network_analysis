@@ -170,6 +170,11 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
     if (n) setGeoLevel('neighbourhood');
   }, []);
 
+  const handleSelectPillar = useCallback((next: DashboardPillar) => {
+    setPillar(next);
+    window.scrollTo(0, 0);
+  }, []);
+
   const handleRefresh = useCallback(() => setRefreshTick((t) => t + 1), []);
   const handleToggleTheme = useCallback(() => setTheme((t) => (t === 'light' ? 'dark' : 'light')), []);
 
@@ -202,7 +207,7 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
 
       <DashboardFilterBar
         activePillar={pillar}
-        onSelectPillar={setPillar}
+        onSelectPillar={handleSelectPillar}
         wards={meta?.wards ?? []}
         neighbourhoods={meta?.neighbourhood_items ?? []}
         selectedWard={selectedWard}
@@ -247,7 +252,7 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
             onSelectWard={handleSelectWard}
             selectedNeighbourhood={selectedNeighbourhood}
             onSelectNeighbourhood={handleSelectNeighbourhood}
-            onSelectPillar={setPillar}
+            onSelectPillar={handleSelectPillar}
           />
         )}
 

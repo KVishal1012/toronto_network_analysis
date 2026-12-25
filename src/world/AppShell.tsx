@@ -38,6 +38,11 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
+    document.documentElement.dataset.appMode = mode;
+    window.scrollTo(0, 0);
+  }, [mode]);
+
+  useEffect(() => {
     const onPopState = () => setMode(resolveInitialAppMode());
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);

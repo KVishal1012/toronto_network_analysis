@@ -195,6 +195,7 @@ export function WardChoroplethMap({
         style,
         center: [-79.3832, 43.71],
         zoom: 10.1,
+        cooperativeGestures: true,
         attributionControl: false,
       });
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-left');
