@@ -13,12 +13,14 @@ import {
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { formatCompactNumber, getTooltipStyle } from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type { DashboardMeta, DashboardTheme, GeoLevel, InfrastructureResponse } from './dashboardTypes';
@@ -48,6 +50,7 @@ export function InfrastructureView({
 }: InfrastructureViewProps) {
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const tooltipStyle = getTooltipStyle(theme);
 
   const wardMetricValues = useMemo(() => {
     const rec: Record<number, number> = {};
@@ -80,8 +83,8 @@ export function InfrastructureView({
               <AreaChart data={data.sr_monthly} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={18} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Area type="monotone" dataKey="total" name="Total 311" stroke="#2563eb" fill="#93c5fd" fillOpacity={0.55} />
                 <Area type="monotone" dataKey="open" name="Open" stroke="#ea580c" fill="#fdba74" fillOpacity={0.7} />
@@ -101,9 +104,9 @@ export function InfrastructureView({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.by_division} layout="vertical" margin={{ left: 10, right: 16 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} />
+                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <YAxis type="category" dataKey="name" width={155} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Bar dataKey="total" name="Total" fill="#2563eb" radius={[0, 4, 4, 0]} />
                 <Bar dataKey="open_cnt" name="Open" fill="#f59e0b" radius={[0, 4, 4, 0]} />
@@ -168,7 +171,11 @@ export function InfrastructureView({
       <div className="cd-grid-2">
         <ChartCard
           title="Historical Watermain Breaks (1990–2016)"
-          subtitle="Historical City of Toronto watermain break records (1990–2016)."
+          subtitle={
+            data.highlighted_watermain_year
+              ? `Historical watermain break trend (1990–2016), highlighting ${data.highlighted_watermain_year}.`
+              : 'Historical City of Toronto watermain break records (1990–2016).'
+          }
           provenance={data.provenance.watermain}
           theme={theme}
           csvRows={data.watermain_trend as unknown as Record<string, unknown>[]}
@@ -178,8 +185,16 @@ export function InfrastructureView({
               <LineChart data={data.watermain_trend}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} />
+                {data.highlighted_watermain_year && (
+                  <ReferenceLine
+                    x={data.highlighted_watermain_year}
+                    stroke="#f59e0b"
+                    strokeDasharray="4 4"
+                    label={{ value: String(data.highlighted_watermain_year), fill: '#d97706', fontSize: 10, position: 'insideTopLeft' }}
+                  />
+                )}
                 <Line type="monotone" dataKey="breaks" name="Breaks" stroke="#0284c7" strokeWidth={2.2} dot={{ r: 2.5 }} />
               </LineChart>
             </ResponsiveContainer>
@@ -219,8 +234,8 @@ export function InfrastructureView({
             <BarChart data={data.by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
               <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
               <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-              <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-              <Tooltip />
+              <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+              <Tooltip {...tooltipStyle} />
               <Bar
                 dataKey="requests_311"
                 name="311 Requests"

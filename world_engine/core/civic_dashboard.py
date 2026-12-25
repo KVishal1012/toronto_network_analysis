@@ -91,6 +91,37 @@ def _merge_notes(base_note: str | None, extra_notes: list[str]) -> str | None:
     return " ".join(parts) if parts else None
 
 
+_TTC_CAUSE_MAP = {
+    "on diversion": "Diversion",
+    "diversion": "Diversion",
+    "other": "Other",
+    "no operator available": "No Operator Available",
+    "used as shuttle bus": "Used as Shuttle Bus",
+    "general delay": "General Delay",
+    "mechanical": "Mechanical",
+    "operations - operator": "Operations - Operator",
+    "investigation": "Investigation",
+    "utilized off route": "Utilized Off Route",
+    "late leaving garage": "Late Leaving Garage",
+    "emergency services": "Emergency Services",
+    "held by": "Held By",
+    "security": "Security",
+    "operations": "Operations",
+    "collision - ttc": "Collision - TTC",
+    "road blocked - non-ttc collision": "Road Blocked - Non-TTC Collision",
+}
+
+
+def _normalize_ttc_cause(raw: str | None) -> str:
+    clean = " ".join(str(raw or "Unspecified").split()).strip()
+    if not clean:
+        return "Unspecified"
+    mapped = _TTC_CAUSE_MAP.get(clean.lower())
+    if mapped:
+        return mapped
+    return clean.title() if clean.isupper() else clean
+
+
 def _num(val: Any, default: float = 0.0) -> float:
     if val is None:
         return default
@@ -681,8 +712,23 @@ def get_dashboard_overview(
                 sr_sub_suffix = ""
                 trees_label = "street trees"
 
-            sum_311 = sum(w["requests_311"] for w in scoped_wards)
-            sum_open_311 = sum(w["open_311"] for w in scoped_wards)
+            if eff_ward is None:
+                cur.execute(
+                    """
+                    SELECT COALESCE(SUM(request_count), 0)::int AS total,
+                           COALESCE(SUM(request_count) FILTER (WHERE status NOT IN ('Completed', 'Closed', 'Cancelled')), 0)::int AS open_cnt
+                    FROM civic_311_monthly_summary
+                    WHERE (%s::int IS NULL OR year >= %s::int)
+                      AND (%s::int IS NULL OR year <= %s::int)
+                    """,
+                    (sr_y0, sr_y0, sr_y1, sr_y1),
+                )
+                sr_city = cur.fetchone() or {"total": 0, "open_cnt": 0}
+                sum_311 = int(sr_city["total"])
+                sum_open_311 = int(sr_city["open_cnt"])
+            else:
+                sum_311 = sum(w["requests_311"] for w in scoped_wards)
+                sum_open_311 = sum(w["open_311"] for w in scoped_wards)
             sum_trees = sum(w["street_trees"] for w in scoped_wards)
 
             # TTC Delays summary (citywide — TTC logs don't include ward polygons)
@@ -698,24 +744,37 @@ def get_dashboard_overview(
                 SELECT line_or_route, SUM(min_delay)::int AS delay_min
                 FROM civic_ttc_delays
                 WHERE mode = 'subway' AND line_or_route IS NOT NULL
+                  AND (%s::int IS NULL OR year >= %s::int)
+                  AND (%s::int IS NULL OR year <= %s::int)
                 GROUP BY line_or_route
                 ORDER BY delay_min DESC
                 LIMIT 1
-                """
+                """,
+                (ttc_y0, ttc_y0, ttc_y1, ttc_y1),
             )
             top_subway_line = cur.fetchone()
 
-            # Latest EMS CTAS 1 response time vs provincial target
+            # Latest / scoped EMS CTAS 1 response time vs provincial target
+            ems_ov_y0, ems_ov_y1, _ = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ems_performance WHERE metric_source = 'response_time_standard' AND year >= %s",
+                year_from,
+                year_to,
+                label="Paramedic response standards",
+            )
             cur.execute(
                 """
                 SELECT year, metric_name, metric_value, target_value
                 FROM civic_ems_performance
                 WHERE metric_source = 'response_time_standard'
                   AND category = 'Land Ambulance Services'
-                  AND metric_name ILIKE 'CTAS 1%'
+                  AND metric_name ILIKE 'CTAS 1%%'
+                  AND (%s::int IS NULL OR year >= %s::int)
+                  AND (%s::int IS NULL OR year <= %s::int)
                 ORDER BY year DESC
                 LIMIT 1
-                """
+                """,
+                (ems_ov_y0, ems_ov_y0, ems_ov_y1, ems_ov_y1),
             )
             latest_ems = cur.fetchone()
 
@@ -970,6 +1029,36 @@ def get_pillar_roads(
             annual_trend = [dict(r) for r in cur.fetchall()]
 
             cur.execute(
+                f"""
+                SELECT month::int AS mo,
+                       COUNT(*) FILTER (WHERE LEFT(LOWER(acclass), 5) = 'fatal')::int AS fatal,
+                       COUNT(*) FILTER (WHERE LEFT(LOWER(acclass), 5) <> 'fatal')::int AS non_fatal,
+                       COUNT(*) FILTER (WHERE involved_pedestrian)::int AS pedestrian,
+                       COUNT(*) FILTER (WHERE involved_cyclist)::int AS cyclist,
+                       COUNT(*) FILTER (WHERE involved_automobile)::int AS automobile,
+                       COUNT(*) FILTER (WHERE involved_motorcycle)::int AS motorcycle
+                FROM civic_ksi_collisions
+                WHERE {w_clause} AND month BETWEEN 1 AND 12
+                GROUP BY month
+                ORDER BY month
+                """,
+                params,
+            )
+            mo_rows = {int(r["mo"]): dict(r) for r in cur.fetchall()}
+            monthly_trend = [
+                {
+                    "month": _MONTH_LABELS[m - 1],
+                    "fatal": int((mo_rows.get(m) or {}).get("fatal", 0)),
+                    "non_fatal": int((mo_rows.get(m) or {}).get("non_fatal", 0)),
+                    "pedestrian": int((mo_rows.get(m) or {}).get("pedestrian", 0)),
+                    "cyclist": int((mo_rows.get(m) or {}).get("cyclist", 0)),
+                    "automobile": int((mo_rows.get(m) or {}).get("automobile", 0)),
+                    "motorcycle": int((mo_rows.get(m) or {}).get("motorcycle", 0)),
+                }
+                for m in range(1, 13)
+            ]
+
+            cur.execute(
                 """
                 SELECT w.ward_number, w.ward_name,
                        COALESCE(k.cnt, 0)::int AS ksi_count,
@@ -1095,7 +1184,7 @@ def get_pillar_roads(
                 WHERE avg_daily_vol IS NOT NULL
                   AND ((%s::text IS NOT NULL AND neighbourhood_name = %s::text)
                     OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int)))
-                ORDER BY avg_daily_vol DESC
+                ORDER BY (avg_speed IS NOT NULL) DESC, avg_daily_vol DESC
                 LIMIT 12
                 """,
                 (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
@@ -1173,6 +1262,7 @@ def get_pillar_roads(
             {"id": "live_closures", "label": "Active Road Closures", "display_value": f"{len(live_items):,}", "sublabel": f"{by_severity.get('High', 0)} high impact · {cam_total} traffic cameras", "provenance": {"dataset_id": "road-restrictions-v3", "source": "City of Toronto Live Feed", "title": "Live Road Restrictions", "coverage": "Live", "synced_at": road_receipt.get("retrieved_at"), "sha256_prefix": str(road_receipt.get("sha256") or "")[:16], "source_url": road_receipt.get("source_url")}},
         ],
         "annual_trend": annual_trend,
+        "monthly_trend": monthly_trend,
         "by_ward": by_ward,
         "by_neighbourhood": by_neighbourhood,
         "cycling_summary": {
@@ -1326,11 +1416,24 @@ def get_pillar_transit(
                 FROM civic_ttc_delays {where}
                 GROUP BY 1, 2
                 ORDER BY delay_min DESC
-                LIMIT 12
+                LIMIT 60
                 """,
                 yp,
             )
-            top_causes = [dict(r) for r in cur.fetchall()]
+            merged_causes: dict[tuple[str, str], dict[str, Any]] = {}
+            for r in cur.fetchall():
+                ncause = _normalize_ttc_cause(r["cause"])
+                ckey = (ncause, str(r["mode"]))
+                if ckey not in merged_causes:
+                    merged_causes[ckey] = {
+                        "cause": ncause,
+                        "mode": str(r["mode"]),
+                        "incidents": 0,
+                        "delay_min": 0,
+                    }
+                merged_causes[ckey]["incidents"] += int(r["incidents"])
+                merged_causes[ckey]["delay_min"] += int(r["delay_min"])
+            top_causes = sorted(merged_causes.values(), key=lambda x: -x["delay_min"])[:12]
 
             cur.execute(
                 f"""
@@ -1531,12 +1634,10 @@ def get_pillar_waste(
                        SUM(green_bin_pickups)::int AS green_bin,
                        SUM(yard_waste_pickups)::int AS yard_waste
                 FROM civic_waste_schedule_summary
-                WHERE (%s::int IS NULL OR year >= %s::int)
-                  AND (%s::int IS NULL OR year <= %s::int)
+                WHERE year >= 2016
                 GROUP BY year
                 ORDER BY year
-                """,
-                (sched_y0, sched_y0, sched_y1, sched_y1),
+                """
             )
             schedule_by_year = [dict(r) for r in cur.fetchall()]
 
@@ -1639,6 +1740,7 @@ def get_pillar_waste(
         "sw_311_monthly": sw_monthly,
         "sw_311_categories": sw_categories,
         "schedule_by_year": schedule_by_year,
+        "highlighted_year": (sched_y1 if year_from is not None and year_from == year_to else None),
         "capital_plan": sw_capital,
         "park_waste_summary": {
             "total_sites": pw_tot["total_sites"],
@@ -1749,30 +1851,28 @@ def get_pillar_infrastructure(
             )
             by_ward = [dict(r) for r in cur.fetchall()]
 
-            # Watermain breaks (1990-2016 archive; keep full historical curve if selected year is outside 1990-2016)
-            wm_cond = (
+            # Watermain breaks (always return full 1990-2016 archive curve so chart is never a single dot;
+            # KPI reflects 2016 count when year=2016 is specifically selected)
+            wm_base_cond = (
                 "((%s::text IS NOT NULL AND neighbourhood_name = %s::text)"
                 " OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int)))"
             )
-            wm_params: list[Any] = [nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number]
-            if (year_from is None or year_from <= 2016) and (year_to is None or year_to >= 1990):
-                if year_from is not None:
-                    wm_cond += " AND break_year >= %s"
-                    wm_params.append(year_from)
-                if year_to is not None:
-                    wm_cond += " AND break_year <= %s"
-                    wm_params.append(year_to)
             cur.execute(
                 f"""
                 SELECT break_year AS year, COUNT(*)::int AS breaks
                 FROM civic_watermain_breaks
-                WHERE {wm_cond}
+                WHERE {wm_base_cond}
                 GROUP BY break_year ORDER BY break_year
                 """,
-                wm_params,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
             )
             wm_trend = [dict(r) for r in cur.fetchall()]
-            wm_total = sum(r["breaks"] for r in wm_trend)
+            if year_from is not None and year_to is not None and year_from == year_to == 2016:
+                wm_total = sum(int(r["breaks"]) for r in wm_trend if int(r["year"]) == 2016)
+                wm_sublabel = "Recorded in 2016 (archive ends 2016)"
+            else:
+                wm_total = sum(int(r["breaks"]) for r in wm_trend)
+                wm_sublabel = "Historical record (1990–2016)"
 
             # Bridges by decade & condition
             cur.execute(
@@ -1881,7 +1981,7 @@ def get_pillar_infrastructure(
         "kpis": [
             {"id": "sr_total", "label": "311 Service Requests", "display_value": f"{sr_tot['total'] or 0:,}", "sublabel": f"{sr_tot['open_cnt'] or 0:,} open · Ward {eff_ward}" if nbhd_name and eff_ward else f"{sr_tot['open_cnt'] or 0:,} open requests", "provenance": _prov(receipts, "toronto-311-requests", "2016–2026")},
             {"id": "cap_plan", "label": "10-Year Capital Budget", "display_value": f"${cap_all_b:.1f}B", "sublabel": f"Top 12 programs: ${cap_total_b:.1f}B (citywide)", "provenance": _prov(receipts, "toronto-capital-budget", "2026–2035")},
-            {"id": "watermain", "label": "Watermain Breaks", "display_value": f"{wm_total:,}", "sublabel": "Historical record (1990–2016)", "provenance": _prov(receipts, "toronto-watermain-breaks", "1990–2016")},
+            {"id": "watermain", "label": "Watermain Breaks", "display_value": f"{wm_total:,}", "sublabel": wm_sublabel, "provenance": _prov(receipts, "toronto-watermain-breaks", "1990–2016")},
             {"id": "bridges", "label": "Bridges & Culverts", "display_value": f"{br_tot['total']:,}", "sublabel": f"{br_tot['good_cnt']} good · {br_tot['fair_cnt']} fair · {br_tot['poor_cnt']} poor", "provenance": _prov(receipts, "toronto-bridges", "Current")},
         ],
         "sr_monthly": sr_monthly,
@@ -1889,6 +1989,7 @@ def get_pillar_infrastructure(
         "by_ward": by_ward,
         "by_neighbourhood": by_neighbourhood,
         "watermain_trend": wm_trend,
+        "highlighted_watermain_year": (2016 if year_from is not None and year_from == year_to == 2016 else None),
         "bridges_by_decade": bridges_by_decade,
         "capital_by_program": cap_by_program,
         "existing_assets": {"active_building_permits": permits_total, "municipal_energy_facilities": energy_total},
@@ -1999,11 +2100,9 @@ def get_pillar_hospitals(
                 FROM civic_ems_performance
                 WHERE metric_source = 'response_time_standard'
                   AND category = 'Land Ambulance Services'
-                  AND (%s::int IS NULL OR year >= %s::int)
-                  AND (%s::int IS NULL OR year <= %s::int)
+                  AND year >= 2016
                 ORDER BY year, metric_name
-                """,
-                (ems_y0, ems_y0, ems_y1, ems_y1),
+                """
             )
             rt_by_yr: dict[int, dict[str, Any]] = {}
             for r in cur.fetchall():
@@ -2029,11 +2128,9 @@ def get_pillar_hospitals(
                 SELECT year, metric_name, metric_value, unit
                 FROM civic_ems_performance
                 WHERE metric_source = 'prehospital_care'
-                  AND (%s::int IS NULL OR year >= %s::int)
-                  AND (%s::int IS NULL OR year <= %s::int)
+                  AND year >= 2016
                 ORDER BY year, metric_name
-                """,
-                (ph_y0, ph_y0, ph_y1, ph_y1),
+                """
             )
             ph_by_yr: dict[int, dict[str, Any]] = {}
             for r in cur.fetchall():
@@ -2048,7 +2145,12 @@ def get_pillar_hospitals(
             prehospital_trend = list(ph_by_yr.values())
 
     er_wait_times = get_er_wait_times_summary(ward_number=ward_number, neighbourhood=neighbourhood, dsn=dsn)
-    latest_rt = ems_rt_trend[-1] if ems_rt_trend else {}
+    latest_rt = (
+        next((row for row in ems_rt_trend if row["year"] == ems_y1), ems_rt_trend[-1])
+        if ems_rt_trend
+        else {}
+    )
+    hlth_highlight_yr = ems_y1 if year_from is not None and year_from == year_to else None
     map_points = [
         {"id": f["facility_id"], "label": f["name"], "category": f["facility_type"], "lon": f["lon"], "lat": f["lat"]}
         for f in facilities_dir
@@ -2075,6 +2177,7 @@ def get_pillar_hospitals(
         "by_neighbourhood": by_neighbourhood,
         "ems_response_trend": ems_rt_trend,
         "prehospital_trend": prehospital_trend,
+        "highlighted_year": hlth_highlight_yr,
         "er_wait_times": er_wait_times,
         "facilities": [f for f in facilities_dir if f["facility_type"] in ("hospital", "ambulance_station", "community_health")][:120],
         "map_points": map_points,

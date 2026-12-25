@@ -254,6 +254,15 @@ export interface RoadsResponse {
     automobile: number;
     motorcycle: number;
   }>;
+  monthly_trend?: Array<{
+    month: string;
+    fatal: number;
+    non_fatal: number;
+    pedestrian: number;
+    cyclist: number;
+    automobile: number;
+    motorcycle: number;
+  }>;
   by_ward: Array<{
     ward_number: number;
     ward_name: string;
@@ -383,6 +392,7 @@ export interface WasteResponse {
     green_bin: number;
     yard_waste: number;
   }>;
+  highlighted_year?: number | null;
   capital_plan: Array<{ year: number; cad_millions: number }>;
   park_waste_summary?: {
     total_sites: number;
@@ -420,6 +430,7 @@ export interface InfrastructureResponse {
     active_permits: number;
   }>;
   watermain_trend: Array<{ year: number; breaks: number }>;
+  highlighted_watermain_year?: number | null;
   bridges_by_decade: Array<{ decade: string; count: number }>;
   capital_by_program: Array<{ name: string; cad_millions: number }>;
   existing_assets: { active_building_permits: number; municipal_energy_facilities: number };
@@ -527,6 +538,7 @@ export interface HospitalsResponse {
     CTAS_3?: number;
   }>;
   prehospital_trend: Array<{ year: number; requests?: number; transports?: number }>;
+  highlighted_year?: number | null;
   er_wait_times?: ErWaitTimesSummary;
   facilities: Array<{
     facility_id: string;

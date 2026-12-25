@@ -192,7 +192,31 @@ try {
       await page.selectOption('select[aria-label="Select year"]', '');
       await page.waitForTimeout(500);
     }
+    if (p.label === 'Roads') {
+      await page.selectOption('select[aria-label="Select year"]', '2024');
+      await page.waitForSelector('h3:has-text("Serious & Fatal Collisions in 2024 (Monthly)")', { timeout: 10000 });
+      await saveShot(page, 'dash_roads_2024_1440.png');
+      await page.selectOption('select[aria-label="Select year"]', '');
+      await page.waitForSelector('h3:has-text("Serious & Fatal Collisions by Year")', { timeout: 10000 });
+    }
+    if (p.label === 'Transit') {
+      await page.selectOption('select[aria-label="Select year"]', '2024');
+      await page.waitForTimeout(700);
+      await page.selectOption('select[aria-label="Select year"]', '');
+      await page.waitForTimeout(500);
+    }
+    if (p.label === 'Waste') {
+      await page.selectOption('select[aria-label="Select year"]', '2024');
+      await page.waitForTimeout(700);
+      await page.selectOption('select[aria-label="Select year"]', '');
+      await page.waitForTimeout(500);
+    }
     if (p.label === 'Hospitals') {
+      await page.selectOption('select[aria-label="Select year"]', '2024');
+      await page.waitForTimeout(700);
+      await saveShot(page, 'dash_hospitals_2024_1440.png');
+      await page.selectOption('select[aria-label="Select year"]', '');
+      await page.waitForTimeout(500);
       await page.waitForSelector('h3:has-text("Toronto Hospital ER Wait Times")', { timeout: 10000 });
       await page.selectOption('select[aria-label="Select ER wait time indicator"]', 'admit_mean_hrs');
       await page.waitForTimeout(300);

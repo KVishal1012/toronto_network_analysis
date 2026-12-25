@@ -20,6 +20,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { formatCompactNumber, getTooltipStyle } from './chartFormat';
 import { KpiCard } from './KpiCard';
 import type { DashboardTheme, TransitResponse } from './dashboardTypes';
 
@@ -38,6 +39,7 @@ const MODE_COLORS: Record<string, string> = {
 export function TransitView({ data, theme }: TransitViewProps) {
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const tooltipStyle = getTooltipStyle(theme);
 
   const bsPie = [
     { name: 'Mechanical Bikes', value: data.bikeshare.summary.mechanical_available ?? Math.max(0, data.bikeshare.summary.bikes_available - data.bikeshare.summary.ebikes_available), color: '#10b981' },
@@ -68,8 +70,8 @@ export function TransitView({ data, theme }: TransitViewProps) {
             <AreaChart data={data.monthly_trend} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
               <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={18} />
-              <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-              <Tooltip />
+              <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+              <Tooltip {...tooltipStyle} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
               <Area type="monotone" dataKey="bus_min" stackId="1" name="Bus (min)" stroke="#0ea5e9" fill="#7dd3fc" fillOpacity={0.55} />
               <Area type="monotone" dataKey="streetcar_min" stackId="1" name="Streetcar (min)" stroke="#e11d48" fill="#fda4af" fillOpacity={0.65} />
@@ -121,9 +123,9 @@ export function TransitView({ data, theme }: TransitViewProps) {
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.top_causes.slice(0, 10)} layout="vertical" margin={{ left: 10, right: 18 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} />
+                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <YAxis type="category" dataKey="cause" width={165} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip />
+                <Tooltip {...tooltipStyle} />
                 <Bar dataKey="delay_min" name="Delay min" radius={[0, 4, 4, 0]}>
                   {data.top_causes.slice(0, 10).map((c, idx) => (
                     <Cell key={idx} fill={MODE_COLORS[c.mode] || '#2563eb'} />
@@ -145,9 +147,9 @@ export function TransitView({ data, theme }: TransitViewProps) {
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.top_routes.slice(0, 12)} layout="vertical" margin={{ left: 10, right: 18 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} />
+                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
                 <YAxis type="category" dataKey="route" width={135} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip />
+                <Tooltip {...tooltipStyle} />
                 <Bar dataKey="delay_min" name="Delay min" radius={[0, 4, 4, 0]}>
                   {data.top_routes.slice(0, 12).map((r, idx) => (
                     <Cell key={idx} fill={MODE_COLORS[r.mode] || '#0ea5e9'} />

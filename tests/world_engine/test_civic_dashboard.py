@@ -249,3 +249,46 @@ def test_year_floor_2016_and_start_year_fallback() -> None:
     h26 = r_h26.json()
     assert len(h26["ems_response_trend"]) >= 1
     assert "2025" in (h26["scope"].get("note") or "")
+
+
+def test_deep_dive_qa_parity_and_single_year_accuracy() -> None:
+    # 1. Overview 311 total must match Infrastructure 311 total (including unmapped 2016-2017 legacy wards)
+    ov_all = client.get("/v1/dashboard/overview").json()
+    in_all = client.get("/v1/dashboard/infrastructure").json()
+    ov_sr = next(k for k in ov_all["kpis"] if k["id"] == "infra_311")["display_value"]
+    in_sr = next(k for k in in_all["kpis"] if k["id"] == "sr_total")["display_value"]
+    assert ov_sr == in_sr
+
+    ov_16 = client.get("/v1/dashboard/overview?year_from=2016&year_to=2016").json()
+    in_16 = client.get("/v1/dashboard/infrastructure?year_from=2016&year_to=2016").json()
+    ov_16_sr = next(k for k in ov_16["kpis"] if k["id"] == "infra_311")["display_value"]
+    in_16_sr = next(k for k in in_16["kpis"] if k["id"] == "sr_total")["display_value"]
+    assert ov_16_sr == in_16_sr == "406,291"
+    assert in_16["highlighted_watermain_year"] == 2016
+    assert next(k for k in in_16["kpis"] if k["id"] == "watermain")["display_value"] == "883"
+    assert len(in_16["watermain_trend"]) >= 25
+
+    # 2. Roads single-year returns 12 monthly points + speed-monitored busiest corridors
+    roads_24 = client.get("/v1/dashboard/roads?year_from=2024&year_to=2024").json()
+    assert len(roads_24["monthly_trend"]) == 12
+    assert sum(m["fatal"] + m["non_fatal"] for m in roads_24["monthly_trend"]) > 0
+    assert roads_24["traffic_volumes"]["busiest_corridors"][0]["avg_speed"] is not None
+
+    # 3. Transit top causes are case/alias deduplicated
+    transit_all = client.get("/v1/dashboard/transit").json()
+    causes = [c["cause"] for c in transit_all["top_causes"]]
+    assert "ON DIVERSION" not in causes
+    assert "OTHER" not in causes
+
+    # 4. Waste collection schedule covers all 11 years 2016-2026 including 2023 & 2024
+    waste_24 = client.get("/v1/dashboard/waste?year_from=2024&year_to=2024").json()
+    sched_years = {int(r["year"]) for r in waste_24["schedule_by_year"]}
+    assert {2016, 2023, 2024, 2025, 2026}.issubset(sched_years)
+    assert waste_24["highlighted_year"] == 2024
+
+    # 5. Hospitals single-year 2024 keeps full trend & reflects 2024 CTAS_1 KPI
+    hosp_24 = client.get("/v1/dashboard/hospitals?year_from=2024&year_to=2024").json()
+    assert len(hosp_24["ems_response_trend"]) >= 9
+    assert hosp_24["highlighted_year"] == 2024
+    ctas_kpi = next(k for k in hosp_24["kpis"] if k["id"] == "ems_ctas1")
+    assert "(2024)" in ctas_kpi["sublabel"]

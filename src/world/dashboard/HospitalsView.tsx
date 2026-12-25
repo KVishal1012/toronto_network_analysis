@@ -21,6 +21,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { formatCompactNumber, getTooltipStyle } from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type { DashboardMeta, DashboardTheme, GeoLevel, HospitalsResponse } from './dashboardTypes';
@@ -110,6 +111,7 @@ export function HospitalsView({
   const [erMetric, setErMetric] = useState<ErMetricKey>('pia_mean_hrs');
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const tooltipStyle = getTooltipStyle(theme);
 
   const wardMetricValues = useMemo(() => {
     const rec: Record<number, number> = {};
@@ -311,7 +313,11 @@ export function HospitalsView({
       <div className="cd-grid-2">
         <ChartCard
           title="911 Ambulance Response On-Time Rate (%)"
-          subtitle="Annual performance (2013–2025) vs Ontario 75% target for life-threatening calls."
+          subtitle={
+            data.highlighted_year
+              ? `Annual compliance (2016–2024) vs 75% target · highlighting ${data.highlighted_year}.`
+              : 'Annual performance (2016–2024) vs Ontario 75% target for life-threatening calls.'
+          }
           provenance={data.provenance.ems_rt}
           theme={theme}
           csvRows={data.ems_response_trend as unknown as Record<string, unknown>[]}
@@ -322,9 +328,12 @@ export function HospitalsView({
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
                 <YAxis domain={[40, 100]} unit="%" tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <ReferenceLine y={75} stroke="#ef4444" strokeDasharray="4 4" label={{ value: '75% Target', fill: '#ef4444', fontSize: 10, position: 'insideBottomLeft' }} />
+                {data.highlighted_year && (
+                  <ReferenceLine x={data.highlighted_year} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: String(data.highlighted_year), fill: '#d97706', fontSize: 10, position: 'top' }} />
+                )}
                 <Line type="monotone" dataKey="CTAS_1" name="Life-Threatening (8 min)" stroke="#dc2626" strokeWidth={2.2} dot={{ r: 2.5 }} />
                 <Line type="monotone" dataKey="CTAS_2" name="Emergency (10 min)" stroke="#2563eb" strokeWidth={2.2} dot={{ r: 2.5 }} />
                 <Line type="monotone" dataKey="SCA" name="Cardiac Arrest (6 min)" stroke="#0d9488" strokeWidth={2.2} dot={{ r: 2.5 }} />
@@ -335,7 +344,11 @@ export function HospitalsView({
 
         <ChartCard
           title="Ambulance Calls & Hospital Transports"
-          subtitle="Annual Toronto Paramedic Services emergency calls and hospital transports."
+          subtitle={
+            data.highlighted_year
+              ? `Annual emergency calls & transports · highlighting ${data.highlighted_year}.`
+              : 'Annual Toronto Paramedic Services emergency calls and hospital transports.'
+          }
           provenance={data.provenance.prehospital}
           theme={theme}
           csvRows={data.prehospital_trend as unknown as Record<string, unknown>[]}
@@ -345,10 +358,20 @@ export function HospitalsView({
               <BarChart data={data.prehospital_trend}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="requests" name="Ambulance Calls" fill="#e11d48" radius={[4, 4, 0, 0]} />
+                {data.highlighted_year && (
+                  <ReferenceLine x={data.highlighted_year} stroke="#f59e0b" strokeDasharray="4 4" />
+                )}
+                <Bar dataKey="requests" name="Ambulance Calls" fill="#e11d48" radius={[4, 4, 0, 0]}>
+                  {data.prehospital_trend.map((entry) => (
+                    <Cell
+                      key={`req-${entry.year}`}
+                      fill={data.highlighted_year && entry.year === data.highlighted_year ? '#f59e0b' : '#e11d48'}
+                    />
+                  ))}
+                </Bar>
                 <Bar dataKey="transports" name="Hospital Transports" fill="#3b82f6" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>

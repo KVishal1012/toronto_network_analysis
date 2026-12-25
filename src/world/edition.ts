@@ -14,3 +14,6 @@ export const IS_ENTERPRISE_UTILITY = APP_EDITION === 'enterprise';
 
 export const SHOW_TWIN_SWITCH =
   import.meta.env?.VITE_SHOW_TWIN_SWITCH !== 'false';
+
+export const TWIN_COMING_SOON =
+  import.meta.env?.VITE_TWIN_COMING_SOON === 'true' || !SHOW_TWIN_SWITCH;

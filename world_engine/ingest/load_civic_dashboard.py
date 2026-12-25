@@ -1019,8 +1019,8 @@ def ingest_waste(conn: Any) -> dict[str, Any]:
             with sp.open("r", encoding="utf-8-sig", errors="replace") as fh:
                 for row in csv.DictReader(fh):
                     norm = {re.sub(r"[^a-z0-9]", "", str(k or "").lower()): v for k, v in row.items()}
-                    cal = str(norm.get("calendar") or "").strip()
-                    dt = _parse_date(norm.get("weekstarting") or norm.get("date"))
+                    cal = str(norm.get("calendar") or norm.get("schedule") or "").strip()
+                    dt = _parse_date(norm.get("weekstarting") or norm.get("collectiondate") or norm.get("date"))
                     if not cal or not dt or dt.year < 2016:
                         continue
                     bucket = sched_agg[(cal, dt.year, dt.month)]
@@ -1028,7 +1028,8 @@ def ingest_waste(conn: Any) -> dict[str, Any]:
                         bucket[0] += 1
                     if str(norm.get("recycling") or "0").strip() not in ("0", "", "None", "False", "false"):
                         bucket[1] += 1
-                    if str(norm.get("greenbin") or "0").strip() not in ("0", "", "None", "False", "false"):
+                    green_val = norm.get("greenbin") if norm.get("greenbin") is not None else norm.get("organics")
+                    if str(green_val or "0").strip() not in ("0", "", "None", "False", "false"):
                         bucket[2] += 1
                     if str(norm.get("yardwaste") or "0").strip() not in ("0", "", "None", "False", "false"):
                         bucket[3] += 1

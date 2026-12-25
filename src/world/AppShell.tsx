@@ -3,6 +3,7 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { TWIN_COMING_SOON } from './edition';
 import { CivicDashboard } from './dashboard/CivicDashboard';
 
 type AppMode = 'dashboard' | 'twin';
@@ -12,6 +13,7 @@ const LazyWorldApp = lazy(() =>
 );
 
 function resolveInitialAppMode(): AppMode {
+  if (TWIN_COMING_SOON) return 'dashboard';
   if (typeof window === 'undefined') return 'dashboard';
   const params = new URLSearchParams(window.location.search);
   const explicit = params.get('app');
@@ -23,6 +25,17 @@ function resolveInitialAppMode(): AppMode {
     return 'twin';
   }
   return 'dashboard';
+}
+
+function hasTwinDeepLink(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return (
+    params.get('app') === 'twin' ||
+    params.has('share') ||
+    params.has('view') ||
+    (params.has('lat') && params.has('lon'))
+  );
 }
 
 export function AppShell() {
@@ -48,7 +61,7 @@ export function AppShell() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  if (mode === 'twin') {
+  if (mode === 'twin' && !TWIN_COMING_SOON) {
     return (
       <Suspense
         fallback={
@@ -63,5 +76,10 @@ export function AppShell() {
     );
   }
 
-  return <CivicDashboard onSwitchToTwin={() => switchMode('twin')} />;
+  return (
+    <CivicDashboard
+      onSwitchToTwin={() => switchMode('twin')}
+      initialShowTwinSoon={TWIN_COMING_SOON && hasTwinDeepLink()}
+    />
+  );
 }

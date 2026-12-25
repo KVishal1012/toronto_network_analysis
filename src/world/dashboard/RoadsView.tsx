@@ -17,6 +17,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { formatCompactNumber, getTooltipStyle } from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type { DashboardMeta, DashboardTheme, GeoLevel, RoadsResponse } from './dashboardTypes';
@@ -47,6 +48,28 @@ export function RoadsView({
   const [search, setSearch] = useState('');
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const tooltipStyle = getTooltipStyle(theme);
+  const singleYear =
+    data.scope.year_from != null &&
+    data.scope.year_to != null &&
+    data.scope.year_from === data.scope.year_to
+      ? data.scope.year_from
+      : null;
+  const useMonthly = Boolean(singleYear && data.monthly_trend && data.monthly_trend.length > 0);
+  const seriesData = useMemo(
+    () =>
+      (useMonthly ? (data.monthly_trend ?? []) : data.annual_trend).map((row) => ({
+        periodLabel: 'month' in row ? row.month : String(row.year),
+        fatal: row.fatal,
+        non_fatal: row.non_fatal,
+        pedestrian: row.pedestrian,
+        cyclist: row.cyclist,
+        automobile: row.automobile,
+        motorcycle: row.motorcycle,
+      })),
+    [useMonthly, data.monthly_trend, data.annual_trend]
+  );
+  const xKey = 'periodLabel';
 
   const wardMetricValues = useMemo(() => {
     const rec: Record<number, number> = {};
@@ -77,20 +100,20 @@ export function RoadsView({
 
       <div className="cd-grid-2">
         <ChartCard
-          title="Serious & Fatal Collisions by Year"
-          subtitle="Annual serious injury and fatal collisions across Toronto."
+          title={singleYear ? `Serious & Fatal Collisions in ${singleYear} (Monthly)` : 'Serious & Fatal Collisions by Year'}
+          subtitle={singleYear ? `Monthly breakdown of serious injury and fatal collisions across Toronto in ${singleYear}.` : 'Annual serious injury and fatal collisions across Toronto.'}
           provenance={data.provenance.ksi}
           theme={theme}
-          csvRows={data.annual_trend as unknown as Record<string, unknown>[]}
-          csvFilename="toronto-ksi-annual-trend.csv"
+          csvRows={seriesData as unknown as Record<string, unknown>[]}
+          csvFilename={singleYear ? `toronto-ksi-${singleYear}-monthly.csv` : 'toronto-ksi-annual-trend.csv'}
         >
           <div style={{ width: '100%', height: 280 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data.annual_trend} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+              <AreaChart data={seriesData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
+                <XAxis dataKey={xKey} tick={{ fill: tickFill, fontSize: 11 }} />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Area type="monotone" dataKey="non_fatal" stackId="1" name="Non-Fatal Injury" stroke="#3b82f6" fill="#93c5fd" fillOpacity={0.55} />
                 <Area type="monotone" dataKey="fatal" stackId="1" name="Fatal" stroke="#dc2626" fill="#fca5a5" fillOpacity={0.85} />
@@ -100,20 +123,20 @@ export function RoadsView({
         </ChartCard>
 
         <ChartCard
-          title="Collisions by Road User Involved"
-          subtitle="Annual count involving pedestrians, cyclists, motorcycles, or automobiles."
+          title={singleYear ? `Road Users Involved in ${singleYear} (Monthly)` : 'Collisions by Road User Involved'}
+          subtitle={singleYear ? `Monthly collisions involving pedestrians, cyclists, or motorcycles in ${singleYear}.` : 'Annual count involving pedestrians, cyclists, motorcycles, or automobiles.'}
           provenance={data.provenance.ksi}
           theme={theme}
-          csvRows={data.annual_trend as unknown as Record<string, unknown>[]}
-          csvFilename="toronto-ksi-road-users.csv"
+          csvRows={seriesData as unknown as Record<string, unknown>[]}
+          csvFilename={singleYear ? `toronto-ksi-road-users-${singleYear}-monthly.csv` : 'toronto-ksi-road-users.csv'}
         >
           <div style={{ width: '100%', height: 280 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.annual_trend} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+              <BarChart data={seriesData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
+                <XAxis dataKey={xKey} tick={{ fill: tickFill, fontSize: 11 }} />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Bar dataKey="pedestrian" stackId="u" name="Pedestrian" fill="#e11d48" />
                 <Bar dataKey="cyclist" stackId="u" name="Cyclist" fill="#0ea5e9" />

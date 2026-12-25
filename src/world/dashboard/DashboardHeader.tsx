@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { BarChart3, Box, FileText, Moon, ShieldCheck, Sun } from 'lucide-react';
-import { SHOW_TWIN_SWITCH } from '../edition';
+import { TWIN_COMING_SOON } from '../edition';
 import type { DashboardTheme, LiveOpsSnapshot } from './dashboardTypes';
 
 interface DashboardHeaderProps {
@@ -52,16 +52,24 @@ export function DashboardHeader({
         </div>
 
         <div className="cd-header-actions">
-          {SHOW_TWIN_SWITCH && (
-            <div className="cd-app-switcher" role="group" aria-label="ASTER suite switcher">
-              <button type="button" className="cd-switch-btn active">
-                <BarChart3 size={13} /> ASTER Civic
-              </button>
-              <button type="button" className="cd-switch-btn" onClick={onSwitchToTwin}>
-                <Box size={13} /> ASTER Twin
-              </button>
-            </div>
-          )}
+          <div className="cd-app-switcher" role="group" aria-label="ASTER suite switcher">
+            <button type="button" className="cd-switch-btn active">
+              <BarChart3 size={13} /> ASTER Civic
+            </button>
+            <button
+              type="button"
+              className="cd-switch-btn"
+              onClick={onSwitchToTwin}
+              title={
+                TWIN_COMING_SOON
+                  ? 'ASTER Twin 3D explorer is coming soon'
+                  : 'Open interactive 3D Toronto Digital Twin'
+              }
+            >
+              <Box size={13} /> ASTER Twin
+              {TWIN_COMING_SOON && <span className="cd-soon-pill">Soon</span>}
+            </button>
+          </div>
 
           <button
             type="button"
@@ -98,30 +106,30 @@ export function DashboardHeader({
       <div className="cd-telemetry-strip">
         <div className="cd-telemetry-inner">
           <div className="cd-tele-item">
-            <span className={statusDotClass(liveOps?.road_restrictions.status)} />
+            <span className={statusDotClass(liveOps?.road_restrictions?.status)} />
             <span>Road Closures:</span>
-            <strong>{liveOps ? liveOps.road_restrictions.active_total.toLocaleString() : '—'}</strong>
-            <span>({liveOps?.road_restrictions.high_impact ?? 0} high impact)</span>
+            <strong>{liveOps?.road_restrictions?.active_total?.toLocaleString() ?? '—'}</strong>
+            <span>({liveOps?.road_restrictions?.high_impact ?? 0} high impact)</span>
           </div>
           <div className="cd-tele-item">
-            <span className={statusDotClass(liveOps?.ttc.status)} />
+            <span className={statusDotClass(liveOps?.ttc?.status)} />
             <span>TTC Live:</span>
-            <strong>{liveOps ? liveOps.ttc.active_vehicles.toLocaleString() : '—'}</strong>
-            <span>vehicles · {liveOps?.ttc.active_alerts ?? 0} alerts</span>
+            <strong>{liveOps?.ttc?.active_vehicles?.toLocaleString() ?? '—'}</strong>
+            <span>vehicles · {liveOps?.ttc?.active_alerts ?? 0} alerts</span>
           </div>
           <div className="cd-tele-item">
-            <span className={statusDotClass(liveOps?.bikeshare.status)} />
+            <span className={statusDotClass(liveOps?.bikeshare?.status)} />
             <span>Bike Share:</span>
-            <strong>{liveOps ? liveOps.bikeshare.bikes_available.toLocaleString() : '—'}</strong>
+            <strong>{liveOps?.bikeshare?.bikes_available?.toLocaleString() ?? '—'}</strong>
             <span>
-              bikes ({liveOps?.bikeshare.ebikes_available ?? 0} e-bikes) ·{' '}
-              {liveOps?.bikeshare.stations_total ?? 0} stations
+              bikes ({liveOps?.bikeshare?.ebikes_available ?? 0} e-bikes) ·{' '}
+              {liveOps?.bikeshare?.stations_total ?? 0} stations
             </span>
           </div>
           <div className="cd-tele-item">
-            <span className={statusDotClass(liveOps?.traffic_cameras.status)} />
+            <span className={statusDotClass(liveOps?.traffic_cameras?.status)} />
             <span>Traffic Cameras:</span>
-            <strong>{liveOps ? liveOps.traffic_cameras.total.toLocaleString() : '—'}</strong>
+            <strong>{liveOps?.traffic_cameras?.total?.toLocaleString() ?? '—'}</strong>
             <span>live</span>
           </div>
         </div>

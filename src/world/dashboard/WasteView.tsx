@@ -11,12 +11,14 @@ import {
   CartesianGrid,
   Cell,
   Legend,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { formatCompactNumber, getTooltipStyle } from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type { DashboardMeta, DashboardTheme, GeoLevel, WasteResponse } from './dashboardTypes';
@@ -46,6 +48,7 @@ export function WasteView({
 }: WasteViewProps) {
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const tooltipStyle = getTooltipStyle(theme);
 
   const wardMetricValues = useMemo(() => {
     const rec: Record<number, number> = {};
@@ -197,7 +200,11 @@ export function WasteView({
 
         <ChartCard
           title="Collection Service Frequency & Curbside Calendar"
-          subtitle="Scheduled pickup cycles across Garbage, Recycling, Green Bin & Yard Waste."
+          subtitle={
+            data.highlighted_year
+              ? `Scheduled pickup cycles across 2016–2026 (highlighting selected year ${data.highlighted_year}).`
+              : 'Scheduled pickup cycles across Garbage, Recycling, Green Bin & Yard Waste.'
+          }
           provenance={data.provenance.schedule}
           theme={theme}
           csvRows={data.schedule_by_year as unknown as Record<string, unknown>[]}
@@ -207,9 +214,12 @@ export function WasteView({
               <BarChart data={data.schedule_by_year}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
+                {data.highlighted_year && (
+                  <ReferenceLine x={data.highlighted_year} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: String(data.highlighted_year), fill: '#d97706', fontSize: 10, position: 'top' }} />
+                )}
                 <Bar dataKey="garbage" name="Garbage" fill="#475569" />
                 <Bar dataKey="recycling" name="Blue Bin" fill="#2563eb" />
                 <Bar dataKey="green_bin" name="Green Bin" fill="#16a34a" />

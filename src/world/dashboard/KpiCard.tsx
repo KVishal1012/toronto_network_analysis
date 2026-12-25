@@ -27,6 +27,7 @@ export function KpiCard({ kpi, onClick }: KpiCardProps) {
   return (
     <div
       className={`cd-kpi-card${onClick ? ' clickable' : ''}`}
+      data-pillar={kpi.pillar}
       onClick={onClick}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}

@@ -4,10 +4,12 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { TWIN_COMING_SOON } from '../edition';
 import { dashboardApi } from './dashboardApi';
 import { DashboardFilterBar } from './DashboardFilterBar';
 import { DashboardHeader } from './DashboardHeader';
 import { printCivicDashboardReport } from './dashboardReport';
+import { TwinComingSoonModal } from './TwinComingSoonModal';
 import type {
   DashboardMeta,
   DashboardPillar,
@@ -71,9 +73,10 @@ function readInitialUrl() {
 
 interface CivicDashboardProps {
   onSwitchToTwin: () => void;
+  initialShowTwinSoon?: boolean;
 }
 
-export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
+export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: CivicDashboardProps) {
   const init = readInitialUrl();
   const [theme, setTheme] = useState<DashboardTheme>(init.theme);
   const [pillar, setPillar] = useState<DashboardPillar>(init.pillar);
@@ -83,6 +86,7 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
   const [selectedYear, setSelectedYear] = useState<number | null>(init.selectedYear);
   const [compareYear, setCompareYear] = useState<number | null>(init.compareYear);
   const [provenanceOpen, setProvenanceOpen] = useState(false);
+  const [twinSoonOpen, setTwinSoonOpen] = useState(initialShowTwinSoon);
 
   const [meta, setMeta] = useState<DashboardMeta | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
@@ -340,7 +344,10 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
       <DashboardHeader
         theme={theme}
         onToggleTheme={handleToggleTheme}
-        onSwitchToTwin={onSwitchToTwin}
+        onSwitchToTwin={() => {
+          if (TWIN_COMING_SOON) setTwinSoonOpen(true);
+          else onSwitchToTwin();
+        }}
         onOpenProvenance={() => setProvenanceOpen(true)}
         onExportReport={handleExportReport}
         liveOps={liveOps}
@@ -487,11 +494,28 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
         )}
       </main>
 
+      <footer className="cd-footer">
+        <div className="cd-footer-inner">
+          <span>
+            <strong>ASTER Civic</strong> · Open Government Licence – Toronto &amp; Ontario Health Public Reporting
+          </span>
+          <button
+            type="button"
+            className="cd-btn cd-btn-sm"
+            onClick={() => setProvenanceOpen(true)}
+          >
+            Verified across {meta?.datasets.length ?? 60} official datasets
+          </button>
+        </div>
+      </footer>
+
       <ProvenanceModal
         open={provenanceOpen}
         datasets={meta?.datasets ?? []}
         onClose={() => setProvenanceOpen(false)}
       />
+
+      {twinSoonOpen && <TwinComingSoonModal onClose={() => setTwinSoonOpen(false)} />}
     </div>
   );
 }
