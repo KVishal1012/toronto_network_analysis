@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { dashboardApi } from './dashboardApi';
 import { DashboardFilterBar } from './DashboardFilterBar';
 import { DashboardHeader } from './DashboardHeader';
+import { printCivicDashboardReport } from './dashboardReport';
 import type {
   DashboardMeta,
   DashboardPillar,
@@ -235,6 +236,66 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
   const handleRefresh = useCallback(() => setRefreshTick((t) => t + 1), []);
   const handleToggleTheme = useCallback(() => setTheme((t) => (t === 'light' ? 'dark' : 'light')), []);
 
+  const handleExportReport = useCallback(() => {
+    const activeKpis =
+      pillar === 'overview'
+        ? (overview?.kpis ?? [])
+        : pillar === 'roads'
+          ? (roads?.kpis ?? [])
+          : pillar === 'transit'
+            ? (transit?.kpis ?? [])
+            : pillar === 'waste'
+              ? (waste?.kpis ?? [])
+              : pillar === 'infrastructure'
+                ? (infra?.kpis ?? [])
+                : pillar === 'hospitals'
+                  ? (hospitals?.kpis ?? [])
+                  : (parks?.kpis ?? []);
+    const wardObj = meta?.wards.find((w) => w.ward_number === selectedWard);
+    const scopeLabel = selectedNeighbourhood
+      ? selectedNeighbourhood
+      : selectedWard != null
+        ? `Ward ${selectedWard}${wardObj ? ` — ${wardObj.ward_name}` : ''}`
+        : 'All Toronto (25 Wards)';
+    const yearLabel =
+      selectedYear != null && compareYear != null
+        ? `${selectedYear} vs ${compareYear}`
+        : selectedYear != null
+          ? String(selectedYear)
+          : 'All Available Years';
+
+    printCivicDashboardReport({
+      pillar,
+      scopeLabel,
+      yearLabel,
+      kpis: activeKpis,
+      compareData,
+      overview,
+      roads,
+      transit,
+      waste,
+      infra,
+      hospitals,
+      parks,
+      datasetCount: meta?.datasets.length ?? 0,
+    });
+  }, [
+    pillar,
+    overview,
+    roads,
+    transit,
+    waste,
+    infra,
+    hospitals,
+    parks,
+    meta,
+    selectedWard,
+    selectedNeighbourhood,
+    selectedYear,
+    compareYear,
+    compareData,
+  ]);
+
   const pillarYearChoices =
     meta?.pillar_years?.[pillar]?.length
       ? meta.pillar_years[pillar]!
@@ -263,6 +324,7 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
         onToggleTheme={handleToggleTheme}
         onSwitchToTwin={onSwitchToTwin}
         onOpenProvenance={() => setProvenanceOpen(true)}
+        onExportReport={handleExportReport}
         liveOps={liveOps}
         datasetCount={meta?.datasets.length ?? 0}
       />

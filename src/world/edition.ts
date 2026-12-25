@@ -11,3 +11,6 @@ export const APP_EDITION: AppEdition =
   import.meta.env?.VITE_EDITION === 'enterprise' ? 'enterprise' : 'planning';
 
 export const IS_ENTERPRISE_UTILITY = APP_EDITION === 'enterprise';
+
+export const SHOW_TWIN_SWITCH =
+  import.meta.env?.VITE_SHOW_TWIN_SWITCH !== 'false';

@@ -5,7 +5,7 @@
 import { useRef, type ReactNode } from 'react';
 import { Download, Image as ImageIcon } from 'lucide-react';
 import { exportRowsToCsv } from '../csvExport';
-import { exportChartAsPng, exportChartAsSvg, sanitizeFilename } from './chartExport';
+import { exportChartAsPng, exportChartAsSvg, prefixExportFilename, sanitizeFilename } from './chartExport';
 import type { DashboardTheme, ProvenanceBadge } from './dashboardTypes';
 
 interface ChartCardProps {
@@ -73,7 +73,8 @@ export function ChartCard({
               title="Export underlying data as CSV"
               onClick={() => {
                 const cols = Object.keys(csvRows[0] ?? {}).map((k) => ({ key: k, header: k }));
-                exportRowsToCsv(csvFilename || `${sanitizeFilename(title)}.csv`, cols, csvRows);
+                const fname = prefixExportFilename(csvFilename || `${sanitizeFilename(title)}.csv`);
+                exportRowsToCsv(fname, cols, csvRows);
               }}
             >
               <Download size={12} /> CSV

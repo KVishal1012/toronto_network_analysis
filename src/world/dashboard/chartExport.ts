@@ -12,6 +12,11 @@ export function sanitizeFilename(name: string): string {
   );
 }
 
+export function prefixExportFilename(name: string): string {
+  const clean = name.trim();
+  return clean.startsWith('aster-civic-') ? clean : `aster-civic-${clean}`;
+}
+
 export function exportChartAsSvg(container: HTMLElement | null, title: string): void {
   if (!container) return;
   const svg = container.querySelector('svg.recharts-surface') as SVGSVGElement | null;
@@ -23,7 +28,7 @@ export function exportChartAsSvg(container: HTMLElement | null, title: string): 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${sanitizeFilename(title)}.svg`;
+  a.download = `${prefixExportFilename(sanitizeFilename(title))}.svg`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -63,7 +68,7 @@ export function exportChartAsPng(
       const pngUrl = canvas.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = pngUrl;
-      a.download = `${sanitizeFilename(title)}.png`;
+      a.download = `${prefixExportFilename(sanitizeFilename(title))}.png`;
       a.click();
     }
     URL.revokeObjectURL(url);

@@ -48,10 +48,13 @@ try {
   });
 
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await page.waitForSelector('h1:has-text("Toronto Civic Operations")', { timeout: 20000 });
+  await page.waitForSelector('h1:has-text("ASTER Civic")', { timeout: 20000 });
   await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
   await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
   await page.waitForTimeout(1000);
+  const reportBtn = page.locator('button[aria-label="Export ASTER Civic PDF report"]');
+  assert.ok(await reportBtn.isVisible(), 'Expected Export Report button visible');
+  assert.ok(await reportBtn.isEnabled(), 'Expected Export Report button enabled');
 
   const overflow1440 = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -183,13 +186,13 @@ try {
   await saveShot(page, 'dash_sync_modal_1440.png');
   await page.click('[role="dialog"] button:has-text("Close")');
 
-  // Switch to 3D Twin & back to Civic Dashboard
-  await page.click('.cd-app-switcher button:has-text("3D Twin")');
+  // Switch to ASTER Twin & back to ASTER Civic
+  await page.click('.cd-app-switcher button:has-text("ASTER Twin")');
   await page.waitForSelector('h1:has-text("Toronto Civic Twin")', { timeout: 25000 });
   const twinMode = await page.evaluate(() => document.documentElement.dataset.appMode);
   assert.equal(twinMode, 'twin', `Expected data-app-mode='twin', got ${twinMode}`);
   await page.click('.hud-switch-dashboard-btn');
-  await page.waitForSelector('h1:has-text("Toronto Civic Operations")', { timeout: 15000 });
+  await page.waitForSelector('h1:has-text("ASTER Civic")', { timeout: 15000 });
   await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
   const dashMode = await page.evaluate(() => document.documentElement.dataset.appMode);
   assert.equal(dashMode, 'dashboard', `Expected data-app-mode='dashboard', got ${dashMode}`);

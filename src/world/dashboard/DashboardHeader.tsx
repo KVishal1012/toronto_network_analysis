@@ -1,9 +1,10 @@
 /**
- * Dark Ops Command Header with App Mode Switcher (Dashboard ↔ 3D Twin),
- * Live Telemetry Ticker Strip, Theme Toggle, and Provenance Modal trigger.
+ * ASTER Civic — Dark Ops Command Header with Parent/Sub-Brand Lockup,
+ * Optional Suite Switcher (ASTER Civic ↔ ASTER Twin), Export Report, Theme Toggle & Data Sources.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
-import { BarChart3, Box, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { BarChart3, Box, FileText, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { SHOW_TWIN_SWITCH } from '../edition';
 import type { DashboardTheme, LiveOpsSnapshot } from './dashboardTypes';
 
 interface DashboardHeaderProps {
@@ -11,6 +12,7 @@ interface DashboardHeaderProps {
   onToggleTheme: () => void;
   onSwitchToTwin: () => void;
   onOpenProvenance: () => void;
+  onExportReport: () => void;
   liveOps?: LiveOpsSnapshot | null;
   datasetCount: number;
 }
@@ -27,6 +29,7 @@ export function DashboardHeader({
   onToggleTheme,
   onSwitchToTwin,
   onOpenProvenance,
+  onExportReport,
   liveOps,
   datasetCount,
 }: DashboardHeaderProps) {
@@ -38,7 +41,10 @@ export function DashboardHeader({
             <BarChart3 size={18} />
           </div>
           <div>
-            <h1>Toronto Civic Operations</h1>
+            <h1 className="cd-brand-title">
+              <span className="cd-brand-parent">ASTER</span>{' '}
+              <span className="cd-brand-subproduct">Civic</span>
+            </h1>
             <div className="cd-brand-sub">
               Toronto Public Data · 25 Wards · 158 Neighbourhoods
             </div>
@@ -46,14 +52,26 @@ export function DashboardHeader({
         </div>
 
         <div className="cd-header-actions">
-          <div className="cd-app-switcher" role="group" aria-label="Workspace mode switcher">
-            <button type="button" className="cd-switch-btn active">
-              <BarChart3 size={13} /> Civic Dashboard
-            </button>
-            <button type="button" className="cd-switch-btn" onClick={onSwitchToTwin}>
-              <Box size={13} /> 3D Twin
-            </button>
-          </div>
+          {SHOW_TWIN_SWITCH && (
+            <div className="cd-app-switcher" role="group" aria-label="ASTER suite switcher">
+              <button type="button" className="cd-switch-btn active">
+                <BarChart3 size={13} /> ASTER Civic
+              </button>
+              <button type="button" className="cd-switch-btn" onClick={onSwitchToTwin}>
+                <Box size={13} /> ASTER Twin
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="cd-hdr-icon-btn"
+            onClick={onExportReport}
+            aria-label="Export ASTER Civic PDF report"
+            title="Open a printable ASTER Civic summary report (Save as PDF)"
+          >
+            <FileText size={13} /> Export Report
+          </button>
 
           <button
             type="button"

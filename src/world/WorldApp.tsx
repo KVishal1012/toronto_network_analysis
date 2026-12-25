@@ -1816,7 +1816,7 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
                     type="button"
                     className="hud-switch-dashboard-btn"
                     onClick={onSwitchToDashboard}
-                    title="Switch to Civic Operations Dashboard"
+                    title="Switch to ASTER Civic Dashboard"
                     style={{
                       marginLeft: 8,
                       padding: '3px 10px',
@@ -1830,7 +1830,7 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    ← Civic Dashboard
+                    ← ASTER Civic
                   </button>
                 )}
                 {showSubsurface && (
