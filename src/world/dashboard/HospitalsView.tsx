@@ -21,12 +21,27 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
-import { formatCompactNumber, getTooltipStyle } from './chartFormat';
+import {
+  formatCompactNumber,
+  FUTURISTIC_COLORS,
+  getAxisTick,
+  getBarCursor,
+  getGridStroke,
+  getLineCursor,
+  getTooltipStyle,
+} from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type { DashboardMeta, DashboardTheme, GeoLevel, HospitalsResponse } from './dashboardTypes';
 
-const TYPE_COLORS = ['#dc2626', '#2563eb', '#0d9488', '#d97706', '#7c3aed', '#64748b'];
+const TYPE_COLORS = [
+  FUTURISTIC_COLORS.crimson,
+  FUTURISTIC_COLORS.cyan,
+  FUTURISTIC_COLORS.teal,
+  FUTURISTIC_COLORS.amber,
+  FUTURISTIC_COLORS.violet,
+  '#64748b',
+];
 
 const FACILITY_LABELS: Record<string, string> = {
   hospital: 'Hospital',
@@ -56,7 +71,7 @@ const ER_METRICS: Record<
     benchmarkKey: 'PIA',
     torTrendKey: 'toronto_pia',
     onTrendKey: 'ontario_pia',
-    color: '#dc2626',
+    color: FUTURISTIC_COLORS.crimson,
   },
   low_mean_hrs: {
     label: 'Minor Visits Total Stay (4h Target)',
@@ -64,7 +79,7 @@ const ER_METRICS: Record<
     benchmarkKey: 'L',
     torTrendKey: 'toronto_l',
     onTrendKey: 'ontario_l',
-    color: '#0284c7',
+    color: FUTURISTIC_COLORS.cyan,
   },
   nah_mean_hrs: {
     label: 'Urgent Visits Total Stay (8h Target)',
@@ -72,7 +87,7 @@ const ER_METRICS: Record<
     benchmarkKey: 'NAH',
     torTrendKey: 'toronto_nah',
     onTrendKey: 'ontario_nah',
-    color: '#d97706',
+    color: FUTURISTIC_COLORS.amber,
   },
   admit_mean_hrs: {
     label: 'Admitted Patients Total Stay (8h Target)',
@@ -80,7 +95,7 @@ const ER_METRICS: Record<
     benchmarkKey: 'A',
     torTrendKey: 'toronto_a',
     onTrendKey: 'ontario_a',
-    color: '#7c3aed',
+    color: FUTURISTIC_COLORS.violet,
   },
 };
 
@@ -109,8 +124,11 @@ export function HospitalsView({
 }: HospitalsViewProps) {
   const [search, setSearch] = useState('');
   const [erMetric, setErMetric] = useState<ErMetricKey>('pia_mean_hrs');
-  const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
-  const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const gridStroke = getGridStroke(theme);
+  const axisTick = getAxisTick(theme, 11);
+  const axisTickSmall = getAxisTick(theme, 10);
+  const barCursor = getBarCursor(theme);
+  const lineCursor = getLineCursor(theme);
   const tooltipStyle = getTooltipStyle(theme);
 
   const wardMetricValues = useMemo(() => {
@@ -196,18 +214,18 @@ export function HospitalsView({
               <div style={{ width: '100%', height: 360 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={erBarData} layout="vertical" margin={{ left: 10, right: 20, top: 22, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                    <XAxis type="number" unit="h" tick={{ fill: tickFill, fontSize: 11 }} />
-                    <YAxis type="category" dataKey="short_name" width={168} tick={{ fill: tickFill, fontSize: 10 }} />
-                    <Tooltip {...tooltipStyle} formatter={(v) => [`${Number(v ?? 0).toFixed(1)} hrs`, erInfo.short]} />
+                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={gridStroke} />
+                    <XAxis type="number" unit="h" tick={axisTick} axisLine={false} tickLine={false} />
+                    <YAxis type="category" dataKey="short_name" width={168} tick={axisTickSmall} axisLine={false} tickLine={false} />
+                    <Tooltip {...tooltipStyle} cursor={barCursor} formatter={(v) => [`${Number(v ?? 0).toFixed(1)} hrs`, erInfo.short]} />
                     {benchObj?.mean_hrs != null && (
                       <ReferenceLine
                         x={benchObj.mean_hrs}
-                        stroke={theme === 'dark' ? '#2dd4bf' : '#0f766e'}
+                        stroke={theme === 'dark' ? '#22d3ee' : '#0f766e'}
                         strokeDasharray="4 4"
                         label={{
                           value: `Ontario Avg ${benchObj.mean_hrs}h`,
-                          fill: theme === 'dark' ? '#2dd4bf' : '#0f766e',
+                          fill: theme === 'dark' ? '#22d3ee' : '#0f766e',
                           fontSize: 10.5,
                           fontWeight: 600,
                           position: 'top',
@@ -218,7 +236,7 @@ export function HospitalsView({
                     <Bar
                       dataKey="val"
                       name={erInfo.short}
-                      radius={[0, 4, 4, 0]}
+                      radius={[0, 6, 6, 0]}
                       cursor="pointer"
                       onClick={(entry) => {
                         const p = (entry as { payload?: { ward_number?: number | null } })?.payload;
@@ -229,7 +247,7 @@ export function HospitalsView({
                       {erBarData.map((row) => (
                         <Cell
                           key={row.org_id}
-                          fill={selectedWard === row.ward_number ? '#f59e0b' : erInfo.color}
+                          fill={selectedWard === row.ward_number ? FUTURISTIC_COLORS.amber : erInfo.color}
                         />
                       ))}
                     </Bar>
@@ -249,13 +267,22 @@ export function HospitalsView({
               <div style={{ width: '100%', height: 360 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={er.monthly_trend} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                    <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={16} />
-                    <YAxis unit="h" tick={{ fill: tickFill, fontSize: 11 }} />
-                    <Tooltip {...tooltipStyle} formatter={(v) => [`${Number(v ?? 0).toFixed(2)} hrs`]} />
+                    <defs>
+                      <filter id="glow-hosp-er" x="-15%" y="-15%" width="130%" height="130%">
+                        <feGaussianBlur stdDeviation="2.2" result="blur" />
+                        <feMerge>
+                          <feMergeNode in="blur" />
+                          <feMergeNode in="SourceGraphic" />
+                        </feMerge>
+                      </filter>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                    <XAxis dataKey="period" tick={axisTickSmall} axisLine={{ stroke: gridStroke }} tickLine={false} minTickGap={16} />
+                    <YAxis unit="h" tick={axisTick} axisLine={false} tickLine={false} />
+                    <Tooltip {...tooltipStyle} cursor={lineCursor} formatter={(v) => [`${Number(v ?? 0).toFixed(2)} hrs`]} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Line type="monotone" dataKey={erInfo.torTrendKey} name="Toronto ED Avg" stroke={erInfo.color} strokeWidth={2.4} dot={{ r: 2.5 }} />
-                    <Line type="monotone" dataKey={erInfo.onTrendKey} name="Ontario Avg" stroke="#0f766e" strokeWidth={2.2} strokeDasharray="5 3" dot={{ r: 2 }} />
+                    <Line type="monotone" dataKey={erInfo.torTrendKey} name="Toronto ED Avg" stroke={erInfo.color} strokeWidth={2.6} dot={{ r: 2.5 }} activeDot={{ r: 5, stroke: '#ffffff', strokeWidth: 1.5 }} filter={theme === 'dark' ? 'url(#glow-hosp-er)' : undefined} />
+                    <Line type="monotone" dataKey={erInfo.onTrendKey} name="Ontario Avg" stroke={FUTURISTIC_COLORS.teal} strokeWidth={2.2} strokeDasharray="5 3" dot={{ r: 2 }} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -325,18 +352,27 @@ export function HospitalsView({
           <div style={{ width: '100%', height: 280 }}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={data.ems_response_trend} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis domain={[40, 100]} unit="%" tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip {...tooltipStyle} />
+                <defs>
+                  <filter id="glow-hosp-ems" x="-15%" y="-15%" width="130%" height="130%">
+                    <feGaussianBlur stdDeviation="2.2" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey="year" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                <YAxis domain={[40, 100]} unit="%" tick={axisTick} axisLine={false} tickLine={false} />
+                <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <ReferenceLine y={75} stroke="#ef4444" strokeDasharray="4 4" label={{ value: '75% Target', fill: '#ef4444', fontSize: 10, position: 'insideBottomLeft' }} />
+                <ReferenceLine y={75} stroke={FUTURISTIC_COLORS.crimson} strokeDasharray="4 4" label={{ value: '75% Target', fill: FUTURISTIC_COLORS.crimson, fontSize: 10, position: 'insideBottomLeft' }} />
                 {data.highlighted_year && (
-                  <ReferenceLine x={data.highlighted_year} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: String(data.highlighted_year), fill: '#d97706', fontSize: 10, position: 'top' }} />
+                  <ReferenceLine x={data.highlighted_year} stroke={FUTURISTIC_COLORS.amber} strokeDasharray="4 4" label={{ value: String(data.highlighted_year), fill: FUTURISTIC_COLORS.amber, fontSize: 10, position: 'top' }} />
                 )}
-                <Line type="monotone" dataKey="CTAS_1" name="Life-Threatening (8 min)" stroke="#dc2626" strokeWidth={2.2} dot={{ r: 2.5 }} />
-                <Line type="monotone" dataKey="CTAS_2" name="Emergency (10 min)" stroke="#2563eb" strokeWidth={2.2} dot={{ r: 2.5 }} />
-                <Line type="monotone" dataKey="SCA" name="Cardiac Arrest (6 min)" stroke="#0d9488" strokeWidth={2.2} dot={{ r: 2.5 }} />
+                <Line type="monotone" dataKey="CTAS_1" name="Life-Threatening (8 min)" stroke={FUTURISTIC_COLORS.crimson} strokeWidth={2.4} dot={{ r: 2.5 }} activeDot={{ r: 5, stroke: '#ffffff', strokeWidth: 1.5 }} filter={theme === 'dark' ? 'url(#glow-hosp-ems)' : undefined} />
+                <Line type="monotone" dataKey="CTAS_2" name="Emergency (10 min)" stroke={FUTURISTIC_COLORS.cyan} strokeWidth={2.2} dot={{ r: 2.5 }} activeDot={{ r: 5, stroke: '#ffffff', strokeWidth: 1.5 }} />
+                <Line type="monotone" dataKey="SCA" name="Cardiac Arrest (6 min)" stroke={FUTURISTIC_COLORS.teal} strokeWidth={2.2} dot={{ r: 2.5 }} activeDot={{ r: 5, stroke: '#ffffff', strokeWidth: 1.5 }} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -356,23 +392,33 @@ export function HospitalsView({
           <div style={{ width: '100%', height: 280 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.prehospital_trend}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <Tooltip {...tooltipStyle} />
+                <defs>
+                  <linearGradient id="holo-hosp-calls" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={FUTURISTIC_COLORS.crimson} stopOpacity={0.96} />
+                    <stop offset="100%" stopColor="#9f1239" stopOpacity={0.5} />
+                  </linearGradient>
+                  <linearGradient id="holo-hosp-trans" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={FUTURISTIC_COLORS.cyan} stopOpacity={0.96} />
+                    <stop offset="100%" stopColor="#1d4ed8" stopOpacity={0.5} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey="year" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 {data.highlighted_year && (
-                  <ReferenceLine x={data.highlighted_year} stroke="#f59e0b" strokeDasharray="4 4" />
+                  <ReferenceLine x={data.highlighted_year} stroke={FUTURISTIC_COLORS.amber} strokeDasharray="4 4" />
                 )}
-                <Bar dataKey="requests" name="Ambulance Calls" fill="#e11d48" radius={[4, 4, 0, 0]}>
+                <Bar dataKey="requests" name="Ambulance Calls" fill="url(#holo-hosp-calls)" radius={[6, 6, 0, 0]}>
                   {data.prehospital_trend.map((entry) => (
                     <Cell
                       key={`req-${entry.year}`}
-                      fill={data.highlighted_year && entry.year === data.highlighted_year ? '#f59e0b' : '#e11d48'}
+                      fill={data.highlighted_year && entry.year === data.highlighted_year ? FUTURISTIC_COLORS.amber : 'url(#holo-hosp-calls)'}
                     />
                   ))}
                 </Bar>
-                <Bar dataKey="transports" name="Hospital Transports" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="transports" name="Hospital Transports" fill="url(#holo-hosp-trans)" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -424,9 +470,10 @@ export function HospitalsView({
                   data={data.by_type.map((d) => ({ ...d, displayName: FACILITY_LABELS[d.name] || d.name }))}
                   dataKey="value"
                   nameKey="displayName"
-                  innerRadius={58}
-                  outerRadius={92}
-                  paddingAngle={2}
+                  innerRadius={60}
+                  outerRadius={94}
+                  paddingAngle={3}
+                  stroke="none"
                 >
                   {data.by_type.map((_, i) => <Cell key={i} fill={TYPE_COLORS[i % TYPE_COLORS.length]} />)}
                 </Pie>
@@ -448,14 +495,20 @@ export function HospitalsView({
         <div style={{ width: '100%', height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data.by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
-              <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-              <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-              <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-              <Tooltip {...tooltipStyle} />
+              <defs>
+                <linearGradient id="holo-hosp-ward" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={FUTURISTIC_COLORS.rose} stopOpacity={0.96} />
+                  <stop offset="100%" stopColor="#9f1239" stopOpacity={0.5} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+              <XAxis dataKey="label" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+              <YAxis tick={axisTick} axisLine={false} tickLine={false} />
+              <Tooltip {...tooltipStyle} cursor={barCursor} />
               <Bar
                 dataKey="total"
                 name="Health Sites"
-                radius={[5, 5, 0, 0]}
+                radius={[6, 6, 0, 0]}
                 cursor="pointer"
                 onClick={(entry) => {
                   const p = (entry as { payload?: { ward_number?: number } })?.payload;
@@ -464,7 +517,7 @@ export function HospitalsView({
                 }}
               >
                 {data.by_ward.map((w) => (
-                  <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? '#f59e0b' : '#ec4899'} />
+                  <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? FUTURISTIC_COLORS.amber : 'url(#holo-hosp-ward)'} />
                 ))}
               </Bar>
             </BarChart>

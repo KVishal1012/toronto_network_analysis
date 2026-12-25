@@ -209,7 +209,12 @@ export function WardChoroplethMap({
           source: 'cd-wards',
           paint: {
             'fill-color': ['get', 'fill_color'],
-            'fill-opacity': ['case', ['==', ['get', 'is_selected'], 1], 0.84, 0.56],
+            'fill-opacity': [
+              'case',
+              ['==', ['get', 'is_selected'], 1],
+              theme === 'dark' ? 0.9 : 0.84,
+              theme === 'dark' ? 0.66 : 0.56,
+            ],
           },
         });
         map.addLayer({
@@ -220,24 +225,34 @@ export function WardChoroplethMap({
             'line-color': [
               'case',
               ['==', ['get', 'is_selected'], 1],
-              theme === 'dark' ? '#ffffff' : '#0f172a',
-              theme === 'dark' ? '#64748b' : '#475569',
+              theme === 'dark' ? '#22d3ee' : '#0f172a',
+              theme === 'dark' ? 'rgba(56, 189, 248, 0.36)' : '#475569',
             ],
-            'line-width': ['case', ['==', ['get', 'is_selected'], 1], 2.8, 0.8],
+            'line-width': ['case', ['==', ['get', 'is_selected'], 1], 3.2, 0.9],
           },
         });
 
         map.addSource('cd-points', { type: 'geojson', data: pointsGeoJson });
         map.addLayer({
+          id: 'cd-points-halo',
+          type: 'circle',
+          source: 'cd-points',
+          paint: {
+            'circle-radius': 9,
+            'circle-color': theme === 'dark' ? '#22d3ee' : '#f43f5e',
+            'circle-opacity': theme === 'dark' ? 0.22 : 0.16,
+          },
+        });
+        map.addLayer({
           id: 'cd-points-layer',
           type: 'circle',
           source: 'cd-points',
           paint: {
-            'circle-radius': 4.5,
-            'circle-color': theme === 'dark' ? '#fbbf24' : '#dc2626',
-            'circle-stroke-color': '#ffffff',
-            'circle-stroke-width': 1.2,
-            'circle-opacity': 0.85,
+            'circle-radius': 4.4,
+            'circle-color': theme === 'dark' ? '#fbbf24' : '#e11d48',
+            'circle-stroke-color': theme === 'dark' ? '#06b6d4' : '#ffffff',
+            'circle-stroke-width': 1.4,
+            'circle-opacity': 0.92,
           },
         });
 

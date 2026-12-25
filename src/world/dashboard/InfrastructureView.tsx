@@ -20,7 +20,15 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
-import { formatCompactNumber, getTooltipStyle } from './chartFormat';
+import {
+  formatCompactNumber,
+  FUTURISTIC_COLORS,
+  getAxisTick,
+  getBarCursor,
+  getGridStroke,
+  getLineCursor,
+  getTooltipStyle,
+} from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type { DashboardMeta, DashboardTheme, GeoLevel, InfrastructureResponse } from './dashboardTypes';
@@ -48,8 +56,11 @@ export function InfrastructureView({
   selectedNeighbourhood,
   onSelectNeighbourhood,
 }: InfrastructureViewProps) {
-  const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
-  const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const gridStroke = getGridStroke(theme);
+  const axisTick = getAxisTick(theme, 11);
+  const axisTickSmall = getAxisTick(theme, 10);
+  const barCursor = getBarCursor(theme);
+  const lineCursor = getLineCursor(theme);
   const tooltipStyle = getTooltipStyle(theme);
 
   const wardMetricValues = useMemo(() => {
@@ -82,22 +93,29 @@ export function InfrastructureView({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={data.sr_monthly} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <defs>
+                  <filter id="glow-infra" x="-15%" y="-15%" width="130%" height="130%">
+                    <feGaussianBlur stdDeviation="2.2" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
                   <linearGradient id="grad-infra-total" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2563eb" stopOpacity={0.45} />
-                    <stop offset="95%" stopColor="#2563eb" stopOpacity={0.05} />
+                    <stop offset="5%" stopColor={FUTURISTIC_COLORS.sky} stopOpacity={0.55} />
+                    <stop offset="95%" stopColor={FUTURISTIC_COLORS.sky} stopOpacity={0.04} />
                   </linearGradient>
                   <linearGradient id="grad-infra-open" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#ea580c" stopOpacity={0.55} />
-                    <stop offset="95%" stopColor="#ea580c" stopOpacity={0.08} />
+                    <stop offset="5%" stopColor={FUTURISTIC_COLORS.amber} stopOpacity={0.6} />
+                    <stop offset="95%" stopColor={FUTURISTIC_COLORS.amber} stopOpacity={0.06} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={18} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <Tooltip {...tooltipStyle} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey="period" tick={axisTickSmall} axisLine={{ stroke: gridStroke }} tickLine={false} minTickGap={18} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Area type="monotone" dataKey="total" name="Total 311" stroke="#2563eb" strokeWidth={2} fill="url(#grad-infra-total)" />
-                <Area type="monotone" dataKey="open" name="Open" stroke="#ea580c" strokeWidth={2} fill="url(#grad-infra-open)" />
+                <Area type="monotone" dataKey="total" name="Total 311" stroke={FUTURISTIC_COLORS.sky} strokeWidth={2.2} fill="url(#grad-infra-total)" filter={theme === 'dark' ? 'url(#glow-infra)' : undefined} />
+                <Area type="monotone" dataKey="open" name="Open" stroke={FUTURISTIC_COLORS.amber} strokeWidth={2} fill="url(#grad-infra-open)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -113,13 +131,13 @@ export function InfrastructureView({
           <div style={{ width: '100%', height: 270 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.by_division} layout="vertical" margin={{ left: 10, right: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <YAxis type="category" dataKey="name" width={155} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip {...tooltipStyle} />
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={gridStroke} />
+                <XAxis type="number" tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <YAxis type="category" dataKey="name" width={155} tick={axisTickSmall} axisLine={false} tickLine={false} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="total" name="Total" fill="#2563eb" radius={[0, 4, 4, 0]} />
-                <Bar dataKey="open_cnt" name="Open" fill="#f59e0b" radius={[0, 4, 4, 0]} />
+                <Bar dataKey="total" name="Total" fill={FUTURISTIC_COLORS.sky} radius={[0, 6, 6, 0]} />
+                <Bar dataKey="open_cnt" name="Open" fill={FUTURISTIC_COLORS.amber} radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -167,11 +185,17 @@ export function InfrastructureView({
           <div style={{ width: '100%', height: 340 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.capital_by_program.slice(0, 10)} layout="vertical" margin={{ left: 10, right: 18 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 10.5 }} unit="M" />
-                <YAxis type="category" dataKey="name" width={155} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip {...tooltipStyle} formatter={(v) => [`$${Number(v ?? 0).toLocaleString()}M`, '10-Yr Plan']} />
-                <Bar dataKey="cad_millions" name="CAD $M" fill="#0f766e" radius={[0, 6, 6, 0]} />
+                <defs>
+                  <linearGradient id="holo-infra-cap" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stopColor="#0f766e" stopOpacity={0.65} />
+                    <stop offset="100%" stopColor={FUTURISTIC_COLORS.teal} stopOpacity={0.98} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={gridStroke} />
+                <XAxis type="number" tick={axisTick} axisLine={false} tickLine={false} unit="M" />
+                <YAxis type="category" dataKey="name" width={155} tick={axisTickSmall} axisLine={false} tickLine={false} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} formatter={(v) => [`$${Number(v ?? 0).toLocaleString()}M`, '10-Yr Plan']} />
+                <Bar dataKey="cad_millions" name="CAD $M" fill="url(#holo-infra-cap)" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -193,19 +217,37 @@ export function InfrastructureView({
           <div style={{ width: '100%', height: 250 }}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={data.watermain_trend}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <Tooltip {...tooltipStyle} />
+                <defs>
+                  <filter id="glow-infra-line" x="-15%" y="-15%" width="130%" height="130%">
+                    <feGaussianBlur stdDeviation="2.2" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey="year" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 {data.highlighted_watermain_year && (
                   <ReferenceLine
                     x={data.highlighted_watermain_year}
-                    stroke="#f59e0b"
+                    stroke={FUTURISTIC_COLORS.amber}
                     strokeDasharray="4 4"
-                    label={{ value: String(data.highlighted_watermain_year), fill: '#d97706', fontSize: 10, position: 'insideTopLeft' }}
+                    label={{ value: String(data.highlighted_watermain_year), fill: FUTURISTIC_COLORS.amber, fontSize: 10, position: 'insideTopLeft' }}
                   />
                 )}
-                <Line type="monotone" dataKey="breaks" name="Breaks" stroke="#0284c7" strokeWidth={2.2} dot={{ r: 2.5 }} />
+                <Line
+                  type="monotone"
+                  dataKey="breaks"
+                  name="Breaks"
+                  stroke={FUTURISTIC_COLORS.cyan}
+                  strokeWidth={2.5}
+                  dot={{ r: 2.5, fill: FUTURISTIC_COLORS.cyan }}
+                  activeDot={{ r: 5, stroke: '#ffffff', strokeWidth: 1.5 }}
+                  filter={theme === 'dark' ? 'url(#glow-infra-line)' : undefined}
+                />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -221,11 +263,17 @@ export function InfrastructureView({
           <div style={{ width: '100%', height: 250 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.bridges_by_decade}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="decade" tick={{ fill: tickFill, fontSize: 10.5 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <Tooltip {...tooltipStyle} />
-                <Bar dataKey="count" name="Structures" fill="#64748b" radius={[6, 6, 0, 0]} />
+                <defs>
+                  <linearGradient id="holo-infra-bridges" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#94a3b8" stopOpacity={0.95} />
+                    <stop offset="100%" stopColor="#475569" stopOpacity={0.5} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey="decade" tick={axisTickSmall} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} />
+                <Bar dataKey="count" name="Structures" fill="url(#holo-infra-bridges)" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -242,14 +290,20 @@ export function InfrastructureView({
         <div style={{ width: '100%', height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data.by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
-              <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-              <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-              <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-              <Tooltip {...tooltipStyle} />
+              <defs>
+                <linearGradient id="holo-infra-ward" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={FUTURISTIC_COLORS.cyan} stopOpacity={0.95} />
+                  <stop offset="100%" stopColor="#1d4ed8" stopOpacity={0.48} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+              <XAxis dataKey="label" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+              <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+              <Tooltip {...tooltipStyle} cursor={barCursor} />
               <Bar
                 dataKey="requests_311"
                 name="311 Requests"
-                radius={[5, 5, 0, 0]}
+                radius={[6, 6, 0, 0]}
                 cursor="pointer"
                 onClick={(entry) => {
                   const p = (entry as { payload?: { ward_number?: number } })?.payload;
@@ -258,7 +312,7 @@ export function InfrastructureView({
                 }}
               >
                 {data.by_ward.map((w) => (
-                  <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? '#f59e0b' : '#2563eb'} />
+                  <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? FUTURISTIC_COLORS.amber : 'url(#holo-infra-ward)'} />
                 ))}
               </Bar>
             </BarChart>

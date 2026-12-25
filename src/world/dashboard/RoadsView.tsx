@@ -17,7 +17,15 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
-import { formatCompactNumber, getTooltipStyle } from './chartFormat';
+import {
+  formatCompactNumber,
+  FUTURISTIC_COLORS,
+  getAxisTick,
+  getBarCursor,
+  getGridStroke,
+  getLineCursor,
+  getTooltipStyle,
+} from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type { DashboardMeta, DashboardTheme, GeoLevel, RoadsResponse } from './dashboardTypes';
@@ -46,8 +54,11 @@ export function RoadsView({
   onSelectNeighbourhood,
 }: RoadsViewProps) {
   const [search, setSearch] = useState('');
-  const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
-  const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const gridStroke = getGridStroke(theme);
+  const axisTick = getAxisTick(theme, 11);
+  const axisTickSmall = getAxisTick(theme, 10);
+  const barCursor = getBarCursor(theme);
+  const lineCursor = getLineCursor(theme);
   const tooltipStyle = getTooltipStyle(theme);
   const singleYear =
     data.scope.year_from != null &&
@@ -111,22 +122,48 @@ export function RoadsView({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={seriesData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <defs>
+                  <filter id="glow-roads" x="-15%" y="-15%" width="130%" height="130%">
+                    <feGaussianBlur stdDeviation="2.2" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
                   <linearGradient id="grad-roads-nonfatal" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.45} />
-                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.05} />
+                    <stop offset="5%" stopColor={FUTURISTIC_COLORS.cyan} stopOpacity={0.48} />
+                    <stop offset="95%" stopColor={FUTURISTIC_COLORS.cyan} stopOpacity={0.03} />
                   </linearGradient>
                   <linearGradient id="grad-roads-fatal" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#dc2626" stopOpacity={0.65} />
-                    <stop offset="95%" stopColor="#dc2626" stopOpacity={0.12} />
+                    <stop offset="5%" stopColor={FUTURISTIC_COLORS.crimson} stopOpacity={0.62} />
+                    <stop offset="95%" stopColor={FUTURISTIC_COLORS.crimson} stopOpacity={0.08} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey={xKey} tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <Tooltip {...tooltipStyle} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey={xKey} tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Area type="monotone" dataKey="non_fatal" stackId="1" name="Non-Fatal Injury" stroke="#3b82f6" strokeWidth={2} fill="url(#grad-roads-nonfatal)" />
-                <Area type="monotone" dataKey="fatal" stackId="1" name="Fatal" stroke="#dc2626" strokeWidth={2} fill="url(#grad-roads-fatal)" />
+                <Area
+                  type="monotone"
+                  dataKey="non_fatal"
+                  stackId="1"
+                  name="Non-Fatal Injury"
+                  stroke={FUTURISTIC_COLORS.cyan}
+                  strokeWidth={2.4}
+                  fill="url(#grad-roads-nonfatal)"
+                  activeDot={{ r: 5, stroke: '#ffffff', strokeWidth: 1.5 }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="fatal"
+                  stackId="1"
+                  name="Fatal"
+                  stroke={FUTURISTIC_COLORS.crimson}
+                  strokeWidth={2.4}
+                  fill="url(#grad-roads-fatal)"
+                  filter={theme === 'dark' ? 'url(#glow-roads)' : undefined}
+                  activeDot={{ r: 5, stroke: '#ffffff', strokeWidth: 1.5 }}
+                />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -143,14 +180,14 @@ export function RoadsView({
           <div style={{ width: '100%', height: 280 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={seriesData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey={xKey} tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <Tooltip {...tooltipStyle} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey={xKey} tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="pedestrian" stackId="u" name="Pedestrian" fill="#e11d48" />
-                <Bar dataKey="cyclist" stackId="u" name="Cyclist" fill="#0ea5e9" />
-                <Bar dataKey="motorcycle" stackId="u" name="Motorcycle" fill="#f59e0b" radius={[5, 5, 0, 0]} />
+                <Bar dataKey="pedestrian" stackId="u" name="Pedestrian" fill={FUTURISTIC_COLORS.crimson} />
+                <Bar dataKey="cyclist" stackId="u" name="Cyclist" fill={FUTURISTIC_COLORS.cyan} />
+                <Bar dataKey="motorcycle" stackId="u" name="Motorcycle" fill={FUTURISTIC_COLORS.amber} radius={[5, 5, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -197,22 +234,34 @@ export function RoadsView({
           <div style={{ width: '100%', height: 180 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.restrictions_by_severity} layout="vertical" margin={{ left: 20, right: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <YAxis type="category" dataKey="name" width={90} tick={{ fill: tickFill, fontSize: 11 }} />
-                <Tooltip {...tooltipStyle} />
-                <Bar dataKey="value" fill="#ea580c" radius={[0, 6, 6, 0]} />
+                <defs>
+                  <linearGradient id="holo-roads-sev" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stopColor="#ea580c" stopOpacity={0.65} />
+                    <stop offset="100%" stopColor="#fbbf24" stopOpacity={0.98} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={gridStroke} />
+                <XAxis type="number" tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <YAxis type="category" dataKey="name" width={90} tick={axisTick} axisLine={false} tickLine={false} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} />
+                <Bar dataKey="value" fill="url(#holo-roads-sev)" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
           <div style={{ width: '100%', height: 160, marginTop: 8 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.restrictions_by_road_class} layout="vertical" margin={{ left: 20, right: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <YAxis type="category" dataKey="name" width={110} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip {...tooltipStyle} />
-                <Bar dataKey="value" fill="#2563eb" radius={[0, 6, 6, 0]} />
+                <defs>
+                  <linearGradient id="holo-roads-class" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stopColor="#2563eb" stopOpacity={0.65} />
+                    <stop offset="100%" stopColor="#22d3ee" stopOpacity={0.98} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={gridStroke} />
+                <XAxis type="number" tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <YAxis type="category" dataKey="name" width={110} tick={axisTickSmall} axisLine={false} tickLine={false} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} />
+                <Bar dataKey="value" fill="url(#holo-roads-class)" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -232,15 +281,25 @@ export function RoadsView({
               data={data.by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}
               margin={{ top: 8, right: 16, left: 0, bottom: 0 }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-              <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-              <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-              <Tooltip {...tooltipStyle} />
+              <defs>
+                <linearGradient id="holo-roads-ward-bar" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={FUTURISTIC_COLORS.crimson} stopOpacity={0.96} />
+                  <stop offset="100%" stopColor="#9f1239" stopOpacity={0.55} />
+                </linearGradient>
+                <linearGradient id="holo-roads-ward-cam" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={FUTURISTIC_COLORS.cyan} stopOpacity={0.96} />
+                  <stop offset="100%" stopColor="#0369a1" stopOpacity={0.55} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+              <XAxis dataKey="label" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+              <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+              <Tooltip {...tooltipStyle} cursor={barCursor} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
               <Bar
                 dataKey="ksi_count"
                 name="Serious Collisions"
-                radius={[5, 5, 0, 0]}
+                radius={[6, 6, 0, 0]}
                 cursor="pointer"
                 onClick={(entry) => {
                   const p = (entry as { payload?: { ward_number?: number } })?.payload;
@@ -249,10 +308,13 @@ export function RoadsView({
                 }}
               >
                 {data.by_ward.map((w) => (
-                  <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? '#f59e0b' : '#ef4444'} />
+                  <Cell
+                    key={w.ward_number}
+                    fill={selectedWard === w.ward_number ? FUTURISTIC_COLORS.amber : 'url(#holo-roads-ward-bar)'}
+                  />
                 ))}
               </Bar>
-              <Bar dataKey="ase_cameras" name="Speed Cameras" fill="#0ea5e9" radius={[5, 5, 0, 0]} />
+              <Bar dataKey="ase_cameras" name="Speed Cameras" fill="url(#holo-roads-ward-cam)" radius={[6, 6, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -272,11 +334,17 @@ export function RoadsView({
               <div style={{ width: '100%', height: 270 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={data.cycling_summary.by_type.slice(0, 8)} layout="vertical" margin={{ left: 16, right: 20 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                    <XAxis type="number" unit=" km" tick={{ fill: tickFill, fontSize: 11 }} />
-                    <YAxis type="category" dataKey="name" width={145} tick={{ fill: tickFill, fontSize: 10.5 }} />
-                    <Tooltip {...tooltipStyle} formatter={(v) => [`${Number(v ?? 0).toFixed(1)} km`, 'Bikeway Length']} />
-                    <Bar dataKey="km" name="Length (km)" fill="#16a34a" radius={[0, 6, 6, 0]} />
+                    <defs>
+                      <linearGradient id="holo-roads-cycling" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor="#059669" stopOpacity={0.62} />
+                        <stop offset="100%" stopColor="#34d399" stopOpacity={0.98} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={gridStroke} />
+                    <XAxis type="number" unit=" km" tick={axisTick} axisLine={false} tickLine={false} />
+                    <YAxis type="category" dataKey="name" width={145} tick={axisTickSmall} axisLine={false} tickLine={false} />
+                    <Tooltip {...tooltipStyle} cursor={barCursor} formatter={(v) => [`${Number(v ?? 0).toFixed(1)} km`, 'Bikeway Length']} />
+                    <Bar dataKey="km" name="Length (km)" fill="url(#holo-roads-cycling)" radius={[0, 6, 6, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

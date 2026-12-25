@@ -37,6 +37,8 @@ export function ChartCard({
 
   return (
     <section className={`cd-card ${className}`}>
+      <span className="cd-hud-corner-tl" aria-hidden="true" />
+      <span className="cd-hud-corner-tr" aria-hidden="true" />
       <div className="cd-card-header">
         <div style={{ minWidth: 0 }}>
           <h3 className="cd-card-title">{title}</h3>
@@ -51,7 +53,7 @@ export function ChartCard({
                 className="cd-btn cd-btn-sm"
                 title="Download chart as PNG"
                 onClick={() =>
-                  exportChartAsPng(bodyRef.current, title, theme === 'dark' ? '#11192c' : '#ffffff')
+                  exportChartAsPng(bodyRef.current, title, theme === 'dark' ? '#060d1f' : '#ffffff')
                 }
               >
                 <ImageIcon size={12} /> PNG

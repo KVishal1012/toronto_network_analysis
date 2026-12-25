@@ -17,7 +17,14 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
-import { formatCompactNumber, getTooltipStyle } from './chartFormat';
+import {
+  formatCompactNumber,
+  FUTURISTIC_COLORS,
+  getAxisTick,
+  getBarCursor,
+  getGridStroke,
+  getTooltipStyle,
+} from './chartFormat';
 import type {
   DashboardPillar,
   DashboardTheme,
@@ -137,8 +144,9 @@ export function YearComparePanel({
     );
   }, [scopedMetrics, activePillar]);
 
-  const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
-  const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const gridStroke = getGridStroke(theme);
+  const axisTick = getAxisTick(theme, 11);
+  const barCursor = getBarCursor(theme);
   const tooltipStyle = getTooltipStyle(theme);
   const activeSeriesInfo = seriesOptions.find((o) => o.key === seriesKey) ?? seriesOptions[0];
   const monthlyData: YearCompareMonthlyPoint[] = activeSeriesInfo
@@ -253,13 +261,23 @@ export function YearComparePanel({
                   <div style={{ width: '100%', height: 250 }}>
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={monthlyData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                        <XAxis dataKey="month" tick={{ fill: tickFill, fontSize: 11 }} />
-                        <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                        <Tooltip {...tooltipStyle} />
+                        <defs>
+                          <linearGradient id="holo-cmp-a" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={FUTURISTIC_COLORS.cyan} stopOpacity={0.96} />
+                            <stop offset="100%" stopColor="#1d4ed8" stopOpacity={0.5} />
+                          </linearGradient>
+                          <linearGradient id="holo-cmp-b" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={FUTURISTIC_COLORS.violet} stopOpacity={0.96} />
+                            <stop offset="100%" stopColor="#6366f1" stopOpacity={0.5} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                        <XAxis dataKey="month" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                        <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                        <Tooltip {...tooltipStyle} cursor={barCursor} />
                         <Legend wrapperStyle={{ fontSize: 11 }} />
-                        <Bar dataKey="value_a" name={String(yearA)} fill="#2563eb" radius={[5, 5, 0, 0]} />
-                        <Bar dataKey="value_b" name={String(yearB)} fill="#14b8a6" radius={[5, 5, 0, 0]} />
+                        <Bar dataKey="value_a" name={String(yearA)} fill="url(#holo-cmp-a)" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="value_b" name={String(yearB)} fill="url(#holo-cmp-b)" radius={[6, 6, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>

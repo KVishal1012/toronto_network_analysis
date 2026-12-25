@@ -18,7 +18,15 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
-import { formatCompactNumber, getTooltipStyle } from './chartFormat';
+import {
+  formatCompactNumber,
+  FUTURISTIC_COLORS,
+  getAxisTick,
+  getBarCursor,
+  getGridStroke,
+  getLineCursor,
+  getTooltipStyle,
+} from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type { DashboardMeta, DashboardTheme, GeoLevel, WasteResponse } from './dashboardTypes';
@@ -46,8 +54,11 @@ export function WasteView({
   selectedNeighbourhood,
   onSelectNeighbourhood,
 }: WasteViewProps) {
-  const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
-  const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const gridStroke = getGridStroke(theme);
+  const axisTick = getAxisTick(theme, 11);
+  const axisTickSmall = getAxisTick(theme, 10);
+  const barCursor = getBarCursor(theme);
+  const lineCursor = getLineCursor(theme);
   const tooltipStyle = getTooltipStyle(theme);
 
   const wardMetricValues = useMemo(() => {
@@ -80,22 +91,29 @@ export function WasteView({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={data.sw_311_monthly} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <defs>
+                  <filter id="glow-waste" x="-15%" y="-15%" width="130%" height="130%">
+                    <feGaussianBlur stdDeviation="2.2" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
                   <linearGradient id="grad-sw-total" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.45} />
-                    <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.05} />
+                    <stop offset="5%" stopColor={FUTURISTIC_COLORS.indigo} stopOpacity={0.55} />
+                    <stop offset="95%" stopColor={FUTURISTIC_COLORS.indigo} stopOpacity={0.04} />
                   </linearGradient>
                   <linearGradient id="grad-sw-open" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#d97706" stopOpacity={0.55} />
-                    <stop offset="95%" stopColor="#d97706" stopOpacity={0.08} />
+                    <stop offset="5%" stopColor={FUTURISTIC_COLORS.amber} stopOpacity={0.58} />
+                    <stop offset="95%" stopColor={FUTURISTIC_COLORS.amber} stopOpacity={0.06} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={18} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <Tooltip {...tooltipStyle} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey="period" tick={axisTickSmall} axisLine={{ stroke: gridStroke }} tickLine={false} minTickGap={18} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Area type="monotone" dataKey="requests" name="Total Requests" stroke="#4f46e5" strokeWidth={2} fill="url(#grad-sw-total)" />
-                <Area type="monotone" dataKey="open_requests" name="Open/Pending" stroke="#d97706" strokeWidth={2} fill="url(#grad-sw-open)" />
+                <Area type="monotone" dataKey="requests" name="Total Requests" stroke={FUTURISTIC_COLORS.indigo} strokeWidth={2.2} fill="url(#grad-sw-total)" filter={theme === 'dark' ? 'url(#glow-waste)' : undefined} />
+                <Area type="monotone" dataKey="open_requests" name="Open/Pending" stroke={FUTURISTIC_COLORS.amber} strokeWidth={2} fill="url(#grad-sw-open)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -111,11 +129,17 @@ export function WasteView({
           <div style={{ width: '100%', height: 310 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.sw_311_categories.slice(0, 10)} layout="vertical" margin={{ left: 10, right: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <YAxis type="category" dataKey="name" width={190} tick={{ fill: tickFill, fontSize: 10 }} />
-                <Tooltip {...tooltipStyle} />
-                <Bar dataKey="value" name="Requests" fill="#6366f1" radius={[0, 6, 6, 0]} />
+                <defs>
+                  <linearGradient id="holo-waste-cat" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stopColor="#4f46e5" stopOpacity={0.62} />
+                    <stop offset="100%" stopColor={FUTURISTIC_COLORS.indigo} stopOpacity={0.98} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={gridStroke} />
+                <XAxis type="number" tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <YAxis type="category" dataKey="name" width={190} tick={axisTickSmall} axisLine={false} tickLine={false} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} />
+                <Bar dataKey="value" name="Requests" fill="url(#holo-waste-cat)" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -163,11 +187,17 @@ export function WasteView({
           <div style={{ width: '100%', height: 320 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.capital_plan} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} unit="M" />
-                <Tooltip {...tooltipStyle} formatter={(v) => [`$${Number(v ?? 0).toFixed(1)}M`, 'Approved Spend']} />
-                <Bar dataKey="cad_millions" name="CAD $M" fill="#0d9488" radius={[6, 6, 0, 0]} />
+                <defs>
+                  <linearGradient id="holo-waste-cap" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={FUTURISTIC_COLORS.teal} stopOpacity={0.96} />
+                    <stop offset="100%" stopColor="#0f766e" stopOpacity={0.48} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey="year" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} unit="M" />
+                <Tooltip {...tooltipStyle} cursor={barCursor} formatter={(v) => [`$${Number(v ?? 0).toFixed(1)}M`, 'Approved Spend']} />
+                <Bar dataKey="cad_millions" name="CAD $M" fill="url(#holo-waste-cap)" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -185,10 +215,16 @@ export function WasteView({
           <div style={{ width: '100%', height: 250 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.bins_by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <Tooltip {...tooltipStyle} />
+                <defs>
+                  <linearGradient id="holo-waste-bins" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={FUTURISTIC_COLORS.indigo} stopOpacity={0.96} />
+                    <stop offset="100%" stopColor="#4338ca" stopOpacity={0.5} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey="label" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} />
                 <Bar
                   dataKey="waste_bins"
                   name="Litter Bins"
@@ -201,7 +237,7 @@ export function WasteView({
                   }}
                 >
                   {data.bins_by_ward.map((w) => (
-                    <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? '#f59e0b' : '#4f46e5'} />
+                    <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? FUTURISTIC_COLORS.amber : 'url(#holo-waste-bins)'} />
                   ))}
                 </Bar>
               </BarChart>
@@ -223,18 +259,18 @@ export function WasteView({
           <div style={{ width: '100%', height: 250 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.schedule_by_year}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
-                <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                <Tooltip {...tooltipStyle} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                <XAxis dataKey="year" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                <Tooltip {...tooltipStyle} cursor={barCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 {data.highlighted_year && (
-                  <ReferenceLine x={data.highlighted_year} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: String(data.highlighted_year), fill: '#d97706', fontSize: 10, position: 'top' }} />
+                  <ReferenceLine x={data.highlighted_year} stroke={FUTURISTIC_COLORS.amber} strokeDasharray="4 4" label={{ value: String(data.highlighted_year), fill: FUTURISTIC_COLORS.amber, fontSize: 10, position: 'top' }} />
                 )}
-                <Bar dataKey="garbage" name="Garbage" fill="#475569" />
-                <Bar dataKey="recycling" name="Blue Bin" fill="#2563eb" />
-                <Bar dataKey="green_bin" name="Green Bin" fill="#16a34a" />
-                <Bar dataKey="yard_waste" name="Yard Waste" fill="#ca8a04" />
+                <Bar dataKey="garbage" name="Garbage" fill="#64748b" />
+                <Bar dataKey="recycling" name="Blue Bin" fill={FUTURISTIC_COLORS.cyan} />
+                <Bar dataKey="green_bin" name="Green Bin" fill={FUTURISTIC_COLORS.emerald} />
+                <Bar dataKey="yard_waste" name="Yard Waste" fill={FUTURISTIC_COLORS.amber} radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -254,13 +290,13 @@ export function WasteView({
             <div style={{ width: '100%', height: 260 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data.park_waste_summary.by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                  <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
-                  <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
-                  <Tooltip {...tooltipStyle} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                  <XAxis dataKey="label" tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />
+                  <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
+                  <Tooltip {...tooltipStyle} cursor={barCursor} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                   <Bar dataKey="litter_bins" stackId="bins" name="Litter Bins" fill="#64748b" />
-                  <Bar dataKey="recycling_bins" stackId="bins" name="Recycling Bins" fill="#10b981" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="recycling_bins" stackId="bins" name="Recycling Bins" fill={FUTURISTIC_COLORS.emerald} radius={[5, 5, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

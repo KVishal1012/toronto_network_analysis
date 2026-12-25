@@ -16,7 +16,13 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
-import { formatCompactNumber, getTooltipStyle } from './chartFormat';
+import {
+  formatCompactNumber,
+  getAxisTick,
+  getBarCursor,
+  getGridStroke,
+  getTooltipStyle,
+} from './chartFormat';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type {
@@ -42,13 +48,13 @@ const METRIC_META: Record<
   MapMetricKey,
   { label: string; unit: string; ramp: [string, string, string]; nbhdSupported: boolean }
 > = {
-  ksi_total: { label: 'Serious & Fatal Collisions', unit: '', ramp: ['#fee2e2', '#ef4444', '#7f1d1d'], nbhdSupported: true },
-  requests_311: { label: '311 Requests', unit: '', ramp: ['#dbeafe', '#3b82f6', '#1e3a8a'], nbhdSupported: false },
-  open_311: { label: 'Open 311 Requests', unit: '', ramp: ['#fef3c7', '#f59e0b', '#92400e'], nbhdSupported: false },
-  parkland_pct: { label: 'Green Space %', unit: '%', ramp: ['#dcfce7', '#22c55e', '#14532d'], nbhdSupported: true },
-  waste_bins: { label: 'Public Litter Bins', unit: '', ramp: ['#e0e7ff', '#6366f1', '#312e81'], nbhdSupported: true },
-  health_facilities: { label: 'Health Facilities', unit: '', ramp: ['#fce7f3', '#ec4899', '#831843'], nbhdSupported: true },
-  street_trees: { label: 'Street Trees', unit: '', ramp: ['#d1fae5', '#10b981', '#064e3b'], nbhdSupported: false },
+  ksi_total: { label: 'Serious & Fatal Collisions', unit: '', ramp: ['#3b0a22', '#fb3767', '#fda4af'], nbhdSupported: true },
+  requests_311: { label: '311 Requests', unit: '', ramp: ['#0c2d5e', '#22d3ee', '#a5f3fc'], nbhdSupported: false },
+  open_311: { label: 'Open 311 Requests', unit: '', ramp: ['#451a03', '#fbbf24', '#fef08a'], nbhdSupported: false },
+  parkland_pct: { label: 'Green Space %', unit: '%', ramp: ['#052e16', '#10b981', '#a7f3d0'], nbhdSupported: true },
+  waste_bins: { label: 'Public Litter Bins', unit: '', ramp: ['#1e1b4b', '#818cf8', '#c7d2fe'], nbhdSupported: true },
+  health_facilities: { label: 'Health Facilities', unit: '', ramp: ['#4c0519', '#f43f5e', '#fecdd3'], nbhdSupported: true },
+  street_trees: { label: 'Street Trees', unit: '', ramp: ['#042f2e', '#14b8a6', '#99f6e4'], nbhdSupported: false },
 };
 
 interface OverviewViewProps {
@@ -89,8 +95,10 @@ export function OverviewView({
   const isNbhdView = geoLevel === 'neighbourhood' && Boolean(data.neighbourhood_scorecard?.length);
   const activeMetricInfo = isNbhdView ? METRIC_META[effectiveNbhdMetric] : mInfo;
 
-  const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
-  const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+  const gridStroke = getGridStroke(theme);
+  const axisTick = getAxisTick(theme, 11);
+  const axisTickSmall = getAxisTick(theme, 10);
+  const barCursor = getBarCursor(theme);
   const tooltipStyle = getTooltipStyle(theme);
 
   const metricValues = useMemo(() => {
@@ -296,17 +304,30 @@ export function OverviewView({
         <div style={{ width: '100%', height: 290 }}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rankedData} margin={{ top: 8, right: 16, left: 8, bottom: isNbhdView ? 42 : 8 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+              <defs>
+                <linearGradient id="holo-overview-bar" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={activeMetricInfo.ramp[1]} stopOpacity={0.96} />
+                  <stop offset="100%" stopColor={activeMetricInfo.ramp[0]} stopOpacity={0.55} />
+                </linearGradient>
+                <linearGradient id="holo-overview-bar-active" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#fbbf24" stopOpacity={1} />
+                  <stop offset="100%" stopColor="#d97706" stopOpacity={0.65} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
               <XAxis
                 dataKey="label"
-                tick={{ fill: tickFill, fontSize: isNbhdView ? 10 : 11 }}
+                tick={isNbhdView ? axisTickSmall : axisTick}
+                axisLine={{ stroke: gridStroke }}
+                tickLine={false}
                 angle={isNbhdView ? -28 : 0}
                 textAnchor={isNbhdView ? 'end' : 'middle'}
                 interval={0}
               />
-              <YAxis tick={{ fill: tickFill, fontSize: 11 }} tickFormatter={formatCompactNumber} />
+              <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
               <Tooltip
                 {...tooltipStyle}
+                cursor={barCursor}
                 formatter={(v) => [`${Number(v ?? 0).toLocaleString()}${activeMetricInfo.unit}`, activeMetricInfo.label]}
                 labelFormatter={(_, payload) => {
                   const p = payload?.[0]?.payload;
@@ -334,7 +355,7 @@ export function OverviewView({
                   return (
                     <Cell
                       key={row.id}
-                      fill={active ? '#f59e0b' : activeMetricInfo.ramp[1]}
+                      fill={active ? 'url(#holo-overview-bar-active)' : 'url(#holo-overview-bar)'}
                     />
                   );
                 })}

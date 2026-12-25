@@ -67,10 +67,13 @@ try {
   );
   assert.ok(overflow1440 <= 2, `Horizontal overflow at 1440x900: ${overflow1440}px`);
 
-  // Verify 6 KPI cards on Overview
+  // Verify 6 KPI cards on Overview & default Futuristic Dark theme
+  const initialTheme = await page.getAttribute('.cd-root', 'data-theme');
+  assert.equal(initialTheme, 'dark', `Expected dark theme by default, got ${initialTheme}`);
   const kpiCount = await page.locator('.cd-kpi-card').count();
   assert.equal(kpiCount, 6, `Expected 6 Overview KPI cards, got ${kpiCount}`);
-  await saveShot(page, 'dash_overview_light_1440.png');
+  await page.waitForTimeout(800);
+  await saveShot(page, 'dash_overview_dark_1440.png');
 
   // Verify vertical page scrolling over main content / map and sticky filter bar
   const scrollHeight = await page.evaluate(() => document.documentElement.scrollHeight);
@@ -79,9 +82,10 @@ try {
     scrollHeight > innerHeight + 200,
     `Expected scrollable Overview height (${scrollHeight}) > viewport (${innerHeight}) + 200`
   );
-  await page.mouse.move(720, 450);
-  await page.mouse.wheel(0, 900);
   await page.waitForTimeout(300);
+  await page.mouse.move(250, 220);
+  await page.mouse.wheel(0, 900);
+  await page.waitForTimeout(400);
   const scrollAfterWheel = await page.evaluate(() => window.scrollY);
   assert.ok(scrollAfterWheel > 200, `Expected window.scrollY > 200 after wheel, got ${scrollAfterWheel}`);
   const filterBarTop = await page.evaluate(
@@ -98,13 +102,15 @@ try {
   await page.click('.cd-pillar-tabs button:has-text("Overview")');
   await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
 
-  // Toggle Dark theme
+  // Toggle Light theme and back to Dark default
   await page.click('button[aria-label="Toggle dark or light theme"]');
   const themeAfter = await page.getAttribute('.cd-root', 'data-theme');
-  assert.equal(themeAfter, 'dark', 'Expected dark theme after toggle');
-  await saveShot(page, 'dash_overview_dark_1440.png');
+  assert.equal(themeAfter, 'light', 'Expected light theme after toggle');
+  await page.waitForTimeout(900);
+  await saveShot(page, 'dash_overview_light_1440.png');
   await page.click('button[aria-label="Toggle dark or light theme"]');
-  assert.equal(await page.getAttribute('.cd-root', 'data-theme'), 'light');
+  assert.equal(await page.getAttribute('.cd-root', 'data-theme'), 'dark');
+  await page.waitForTimeout(700);
 
   // Verify Ward filter dropdown cross-filters & displays active chip
   await page.selectOption('select[aria-label="Filter by Toronto Ward"]', '10');
@@ -243,6 +249,7 @@ try {
 
   // Verify ASTER Twin Coming Soon modal from header switcher & Overview banner
   await page.click('.cd-pillar-tabs button:has-text("Overview")');
+  await page.waitForSelector('.cd-pillar-hero:has-text("Toronto Civic Pulse")', { timeout: 10000 });
   await page.waitForSelector('.cd-kpi-card', { timeout: 10000 });
   await page.click('[data-testid="twin-switch-btn"]');
   await page.waitForSelector('[data-testid="twin-coming-soon-modal"]', { timeout: 10000 });
@@ -253,13 +260,24 @@ try {
   await saveShot(page, 'dash_twin_soon_1440.png');
   await page.click('button:has-text("Continue Exploring ASTER Civic")');
   await page.waitForFunction(() => !document.querySelector('[data-testid="twin-coming-soon-modal"]'));
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(300);
   const dashMode = await page.evaluate(() => document.documentElement.dataset.appMode);
   assert.equal(dashMode, 'dashboard', `Expected data-app-mode='dashboard', got ${dashMode}`);
-  await page.mouse.move(300, 320);
+  await page.click('.cd-pillar-hero-title');
   await page.mouse.wheel(0, 700);
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(400);
   const scrollAfterReturn = await page.evaluate(() => window.scrollY);
+  if (scrollAfterReturn <= 150) {
+    const dbg = await page.evaluate(() => ({
+      scrollY: window.scrollY,
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+      bodyScrollY: document.body.scrollTop,
+      htmlScrollTop: document.documentElement.scrollTop,
+      activeEl: document.activeElement?.tagName + '.' + document.activeElement?.className,
+    }));
+    console.error('SCROLL DEBUG:', JSON.stringify(dbg));
+  }
   assert.ok(
     scrollAfterReturn > 150,
     `Expected dashboard scrollable after closing ASTER Twin modal, got scrollY=${scrollAfterReturn}`

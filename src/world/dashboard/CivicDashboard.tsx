@@ -66,7 +66,7 @@ function readInitialUrl() {
     ward: !nbhdRaw && wardNum && wardNum >= 1 && wardNum <= 25 ? wardNum : null,
     neighbourhood: nbhdRaw ? nbhdRaw.trim() : null,
     geoLevel: (geoRaw === 'neighbourhood' || nbhdRaw ? 'neighbourhood' : 'ward') as GeoLevel,
-    theme: themeRaw === 'dark' ? ('dark' as DashboardTheme) : ('light' as DashboardTheme),
+    theme: themeRaw === 'light' ? ('light' as DashboardTheme) : ('dark' as DashboardTheme),
     selectedYear: validYear,
     compareYear: validCompare,
   };
