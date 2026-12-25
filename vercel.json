@@ -6,7 +6,7 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 60,
-      "excludeFiles": "{data/**,docs/**,scripts/**,tests/**,src/**,public/**,dist/**,dist-world/**,legacy_3d/**,node_modules/**}"
+      "excludeFiles": "{data/**,docs/**,design/**,scripts/**,server/**,tests/**,src/**,public/**,dist/**,dist-world/**,legacy_3d/**,node_modules/**}"
     }
   },
   "rewrites": [
