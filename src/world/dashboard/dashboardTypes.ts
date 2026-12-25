@@ -156,9 +156,17 @@ export interface YearCompareResponse {
   metrics: YearCompareMetric[];
   monthly_series: {
     roads: YearCompareMonthlyPoint[];
+    roads_fatal?: YearCompareMonthlyPoint[];
+    roads_ped?: YearCompareMonthlyPoint[];
+    roads_cyc?: YearCompareMonthlyPoint[];
     transit: YearCompareMonthlyPoint[];
+    transit_subway?: YearCompareMonthlyPoint[];
+    transit_bus?: YearCompareMonthlyPoint[];
+    transit_streetcar?: YearCompareMonthlyPoint[];
     waste: YearCompareMonthlyPoint[];
     infrastructure: YearCompareMonthlyPoint[];
+    infrastructure_open?: YearCompareMonthlyPoint[];
+    hospitals_er?: YearCompareMonthlyPoint[];
   };
 }
 

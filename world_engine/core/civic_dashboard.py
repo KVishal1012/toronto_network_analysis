@@ -1993,6 +1993,9 @@ def get_year_comparison(
                 y: {"total": 0, "fatal": 0, "ped": 0, "cyc": 0} for y in years
             }
             roads_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            roads_fatal_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            roads_ped_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            roads_cyc_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
             cur.execute(
                 """
                 SELECT year::int AS yr,
@@ -2019,12 +2022,18 @@ def get_year_comparison(
                 mo = int(r["mo"]) if r.get("mo") is not None else 0
                 if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
                     roads_monthly[mo][y] += int(r["total"])
+                    roads_fatal_monthly[mo][y] += int(r["fatal"])
+                    roads_ped_monthly[mo][y] += int(r["ped"])
+                    roads_cyc_monthly[mo][y] += int(r["cyc"])
 
             # 3. Transit (TTC delays, citywide)
             ttc_agg: dict[int, dict[str, int]] = {
                 y: {"delay_min": 0, "incidents": 0, "subway": 0, "bus": 0, "streetcar": 0} for y in years
             }
             transit_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            transit_subway_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            transit_bus_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            transit_streetcar_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
             cur.execute(
                 """
                 SELECT year::int AS yr, month::int AS mo, mode,
@@ -2038,20 +2047,27 @@ def get_year_comparison(
             )
             for r in cur.fetchall():
                 y = int(r["yr"])
+                mode = str(r["mode"] or "")
+                dmin = int(r["delay_min"])
                 if y in ttc_agg:
-                    dmin = int(r["delay_min"])
                     ttc_agg[y]["delay_min"] += dmin
                     ttc_agg[y]["incidents"] += int(r["incidents"])
-                    mode = str(r["mode"] or "")
                     if mode in ttc_agg[y]:
                         ttc_agg[y][mode] += dmin
                 mo = int(r["mo"]) if r.get("mo") is not None else 0
                 if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
-                    transit_monthly[mo][y] += int(r["delay_min"])
+                    transit_monthly[mo][y] += dmin
+                    if mode == "subway":
+                        transit_subway_monthly[mo][y] += dmin
+                    elif mode == "bus":
+                        transit_bus_monthly[mo][y] += dmin
+                    elif mode == "streetcar":
+                        transit_streetcar_monthly[mo][y] += dmin
 
             # 4. 311 Infrastructure & Solid Waste (ward / citywide)
             sr_agg: dict[int, dict[str, int]] = {y: {"total": 0, "open": 0, "waste": 0} for y in years}
             infra_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            infra_open_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
             waste_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
             cur.execute(
                 """
@@ -2076,6 +2092,7 @@ def get_year_comparison(
                 mo = int(r["mo"]) if r.get("mo") is not None else 0
                 if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
                     infra_monthly[mo][y] += int(r["total"])
+                    infra_open_monthly[mo][y] += int(r["open_cnt"])
                     waste_monthly[mo][y] += int(r["waste_cnt"])
 
             # 5. Watermain breaks (1990-2016)
@@ -2129,8 +2146,9 @@ def get_year_comparison(
                     elif "transport" in low:
                         ems_agg[y]["transports"] = val
 
-            # 7. Ontario Health ED PIA mean wait times
+            # 7. Ontario Health ED PIA mean wait times (yearly + monthly)
             er_agg: dict[int, float | None] = {y: None for y in years}
+            er_monthly: dict[int, dict[int, float | None]] = {m: {int(year_a): None, int(year_b): None} for m in range(1, 13)}
             cur.execute(
                 """
                 SELECT LEFT(period_key, 4)::int AS yr,
@@ -2146,6 +2164,26 @@ def get_year_comparison(
             )
             for r in cur.fetchall():
                 er_agg[int(r["yr"])] = _safe_float_opt(r["avg_pia"])
+
+            cur.execute(
+                """
+                SELECT LEFT(period_key, 4)::int AS yr,
+                       SUBSTRING(period_key, 6, 2)::int AS mo,
+                       ROUND(AVG(wait_mean_hrs)::numeric, 2)::float AS avg_pia
+                FROM civic_er_wait_times
+                WHERE org_id <> 0
+                  AND result_type = 'PIA'
+                  AND period_key ~ '^[0-9]{4}-[0-9]{2}'
+                  AND LEFT(period_key, 4)::int = ANY(%s)
+                GROUP BY 1, 2
+                """,
+                (yr_list,),
+            )
+            for r in cur.fetchall():
+                y = int(r["yr"])
+                mo = int(r["mo"]) if r.get("mo") is not None else 0
+                if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
+                    er_monthly[mo][y] = _safe_float_opt(r["avg_pia"])
 
     metrics = [
         _compare_metric(
@@ -2317,8 +2355,23 @@ def get_year_comparison(
         "metrics": metrics,
         "monthly_series": {
             "roads": _build_monthly(roads_monthly, cov_ksi),
+            "roads_fatal": _build_monthly(roads_fatal_monthly, cov_ksi),
+            "roads_ped": _build_monthly(roads_ped_monthly, cov_ksi),
+            "roads_cyc": _build_monthly(roads_cyc_monthly, cov_ksi),
             "transit": _build_monthly(transit_monthly, cov_ttc),
+            "transit_subway": _build_monthly(transit_subway_monthly, cov_ttc),
+            "transit_bus": _build_monthly(transit_bus_monthly, cov_ttc),
+            "transit_streetcar": _build_monthly(transit_streetcar_monthly, cov_ttc),
             "waste": _build_monthly(waste_monthly, cov_311),
             "infrastructure": _build_monthly(infra_monthly, cov_311),
+            "infrastructure_open": _build_monthly(infra_open_monthly, cov_311),
+            "hospitals_er": [
+                {
+                    "month": _MONTH_LABELS[m - 1],
+                    "value_a": er_monthly[m][year_a] if year_a in cov_er else None,
+                    "value_b": er_monthly[m][year_b] if year_b in cov_er else None,
+                }
+                for m in range(1, 13)
+            ],
         },
     }

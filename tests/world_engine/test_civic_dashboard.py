@@ -132,7 +132,13 @@ def test_meta_available_years_and_compare_years_endpoint() -> None:
         assert payload["year_b"] == 2024
         assert len(payload["metrics"]) >= 10
         assert len(payload["monthly_series"]["roads"]) == 12
+        assert len(payload["monthly_series"]["roads_fatal"]) == 12
+        assert len(payload["monthly_series"]["roads_ped"]) == 12
+        assert len(payload["monthly_series"]["roads_cyc"]) == 12
         assert len(payload["monthly_series"]["transit"]) == 12
+        assert len(payload["monthly_series"]["transit_subway"]) == 12
+        assert len(payload["monthly_series"]["infrastructure_open"]) == 12
+        assert len(payload["monthly_series"]["hospitals_er"]) == 12
 
     # Comparing 2025 vs 2022 must mark 311 requests (2024+ only) as null for 2022
     r_gap = client.get("/v1/dashboard/compare-years?year_a=2025&year_b=2022")

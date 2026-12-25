@@ -123,6 +123,16 @@ try {
   await saveShot(page, 'dash_compare_years_1440.png');
   await page.selectOption('select[aria-label="Select second comparison year"]', '2023');
   await page.waitForSelector('h2:has-text("Year Comparison: 2025 vs 2023")', { timeout: 10000 });
+  // Switch to Roads tab and verify Year Comparison panel scopes strictly to Roads
+  await page.click('.cd-pillar-tabs button:has-text("Roads")');
+  await page.waitForSelector('h2:has-text("Roads Year Comparison: 2025 vs 2023")', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="year-compare-panel"] button:has-text("Pedestrians")', { timeout: 10000 });
+  const roadsCmpText = await page.locator('[data-testid="year-compare-panel"]').innerText();
+  assert.ok(!roadsCmpText.includes('TTC Delay Minutes'), 'Roads comparison should not list Transit rows');
+  assert.ok(!roadsCmpText.includes('Waste 311'), 'Roads comparison should not show Waste 311 option');
+  await saveShot(page, 'dash_roads_compare_1440.png');
+  await page.click('.cd-pillar-tabs button:has-text("Overview")');
+  await page.waitForSelector('h2:has-text("Year Comparison: 2025 vs 2023")', { timeout: 10000 });
   await page.click('button[aria-label="Close year comparison"]');
   await page.waitForFunction(() => !document.querySelector('[data-testid="year-compare-panel"]'));
   await page.selectOption('select[aria-label="Select year"]', '');

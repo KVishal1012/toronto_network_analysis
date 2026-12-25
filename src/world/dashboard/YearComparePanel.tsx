@@ -1,5 +1,7 @@
 /**
- * Side-by-Side Year Comparison Panel — KPI Cards, Monthly Comparison Chart & Full Summary Table.
+ * Side-by-Side Year Comparison Panel — Pillar-Scoped KPI Cards, Monthly Comparison Chart & Summary Table.
+ * Overview shows cross-city metrics across all domains; specific tabs (Roads, Transit, Waste,
+ * Infrastructure, Hospitals) show strictly metrics and monthly charts for that active tab.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -15,16 +17,63 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
-import type { DashboardPillar, DashboardTheme, YearCompareResponse } from './dashboardTypes';
+import type {
+  DashboardPillar,
+  DashboardTheme,
+  YearCompareMonthlyPoint,
+  YearCompareResponse,
+} from './dashboardTypes';
 
-type MonthlySeriesKey = 'roads' | 'transit' | 'waste' | 'infrastructure';
+type MonthlySeriesKey = keyof YearCompareResponse['monthly_series'];
 
-const MONTHLY_OPTIONS: Array<{ key: MonthlySeriesKey; label: string; short: string; unit: string }> = [
-  { key: 'roads', label: 'Serious Collisions', short: 'Collisions', unit: 'collisions' },
-  { key: 'transit', label: 'TTC Delay Minutes', short: 'Transit', unit: 'min' },
-  { key: 'infrastructure', label: '311 Service Requests', short: '311 Requests', unit: 'requests' },
-  { key: 'waste', label: 'Solid Waste 311 Requests', short: 'Waste 311', unit: 'requests' },
-];
+interface SeriesOption {
+  key: MonthlySeriesKey;
+  label: string;
+  short: string;
+  unit: string;
+}
+
+const SERIES_BY_PILLAR: Record<DashboardPillar, SeriesOption[]> = {
+  overview: [
+    { key: 'roads', label: 'Serious Collisions', short: 'Collisions', unit: 'collisions' },
+    { key: 'transit', label: 'TTC Delay Minutes', short: 'Transit', unit: 'min' },
+    { key: 'infrastructure', label: '311 Service Requests', short: '311 Requests', unit: 'requests' },
+    { key: 'waste', label: 'Solid Waste 311 Requests', short: 'Waste 311', unit: 'requests' },
+  ],
+  roads: [
+    { key: 'roads', label: 'Serious & Fatal Collisions', short: 'All Serious', unit: 'collisions' },
+    { key: 'roads_fatal', label: 'Fatal Collisions', short: 'Fatal', unit: 'collisions' },
+    { key: 'roads_ped', label: 'Pedestrians Involved', short: 'Pedestrians', unit: 'collisions' },
+    { key: 'roads_cyc', label: 'Cyclists Involved', short: 'Cyclists', unit: 'collisions' },
+  ],
+  transit: [
+    { key: 'transit', label: 'All TTC Delay Minutes', short: 'All TTC', unit: 'min' },
+    { key: 'transit_subway', label: 'Subway Delay Minutes', short: 'Subway', unit: 'min' },
+    { key: 'transit_bus', label: 'Bus Delay Minutes', short: 'Bus', unit: 'min' },
+    { key: 'transit_streetcar', label: 'Streetcar Delay Minutes', short: 'Streetcar', unit: 'min' },
+  ],
+  waste: [
+    { key: 'waste', label: 'Solid Waste 311 Requests', short: 'Waste 311', unit: 'requests' },
+  ],
+  infrastructure: [
+    { key: 'infrastructure', label: 'Total 311 Requests', short: 'Total 311', unit: 'requests' },
+    { key: 'infrastructure_open', label: 'Open 311 Requests', short: 'Open 311', unit: 'requests' },
+  ],
+  hospitals: [
+    { key: 'hospitals_er', label: 'Avg ER Doctor Wait Time', short: 'ER Doctor Wait', unit: 'hrs' },
+  ],
+  parks: [],
+};
+
+const PILLAR_HEADING_PREFIX: Record<DashboardPillar, string> = {
+  overview: 'Year Comparison',
+  roads: 'Roads Year Comparison',
+  transit: 'Transit Year Comparison',
+  waste: 'Waste Year Comparison',
+  infrastructure: 'Infrastructure Year Comparison',
+  hospitals: 'Hospitals & Paramedics Year Comparison',
+  parks: 'Parks & Green Space Year Comparison',
+};
 
 interface YearComparePanelProps {
   activePillar: DashboardPillar;
@@ -52,60 +101,46 @@ export function YearComparePanel({
   onSwapYears,
   onClose,
 }: YearComparePanelProps) {
-  const defaultSeries: MonthlySeriesKey =
-    activePillar === 'transit'
-      ? 'transit'
-      : activePillar === 'waste'
-        ? 'waste'
-        : activePillar === 'infrastructure'
-          ? 'infrastructure'
-          : 'roads';
+  const seriesOptions = SERIES_BY_PILLAR[activePillar];
+  const [seriesKey, setSeriesKey] = useState<MonthlySeriesKey>(
+    seriesOptions[0]?.key ?? 'roads'
+  );
 
-  const [seriesKey, setSeriesKey] = useState<MonthlySeriesKey>(defaultSeries);
-
+  // Reset selected sub-series whenever the user switches top pillar tabs
   useEffect(() => {
-    if (
-      activePillar === 'roads' ||
-      activePillar === 'transit' ||
-      activePillar === 'waste' ||
-      activePillar === 'infrastructure'
-    ) {
-      setSeriesKey(activePillar);
-    }
+    const opts = SERIES_BY_PILLAR[activePillar];
+    setSeriesKey(opts[0]?.key ?? 'roads');
   }, [activePillar]);
 
-  const orderedMetrics = useMemo(() => {
+  // Metrics strictly scoped to active tab (or all pillars on Overview)
+  const scopedMetrics = useMemo(() => {
     if (!data?.metrics) return [];
-    if (activePillar === 'overview' || activePillar === 'parks') {
-      return data.metrics;
-    }
-    const matching = data.metrics.filter((m) => m.pillar === activePillar);
-    const others = data.metrics.filter((m) => m.pillar !== activePillar);
-    return [...matching, ...others];
+    if (activePillar === 'overview') return data.metrics;
+    return data.metrics.filter((m) => m.pillar === activePillar);
   }, [data, activePillar]);
 
   const featuredMetrics = useMemo(() => {
-    if (activePillar === 'overview' || activePillar === 'parks') {
-      return orderedMetrics.filter((m) =>
-        [
-          'roads_ksi',
-          'roads_fatal',
-          'transit_delay_min',
-          'infra_311_total',
-          'waste_311',
-          'hospitals_ems_ctas1',
-          'hospitals_ambulance_calls',
-          'hospitals_er_pia',
-        ].includes(m.id)
-      );
-    }
-    return orderedMetrics.filter((m) => m.pillar === activePillar);
-  }, [orderedMetrics, activePillar]);
+    if (activePillar !== 'overview') return scopedMetrics;
+    return scopedMetrics.filter((m) =>
+      [
+        'roads_ksi',
+        'roads_fatal',
+        'transit_delay_min',
+        'infra_311_total',
+        'waste_311',
+        'hospitals_ems_ctas1',
+        'hospitals_ambulance_calls',
+        'hospitals_er_pia',
+      ].includes(m.id)
+    );
+  }, [scopedMetrics, activePillar]);
 
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
-  const activeSeriesInfo = MONTHLY_OPTIONS.find((o) => o.key === seriesKey) ?? MONTHLY_OPTIONS[0];
-  const monthlyData = data?.monthly_series?.[seriesKey] ?? [];
+  const activeSeriesInfo = seriesOptions.find((o) => o.key === seriesKey) ?? seriesOptions[0];
+  const monthlyData: YearCompareMonthlyPoint[] = activeSeriesInfo
+    ? (data?.monthly_series?.[activeSeriesInfo.key] ?? [])
+    : [];
   const hasMonthlyValues = monthlyData.some((p) => p.value_a != null || p.value_b != null);
 
   return (
@@ -114,12 +149,16 @@ export function YearComparePanel({
         <div>
           <div className="cd-compare-title-row">
             <h2>
-              Year Comparison: {yearA} vs {yearB}
+              {PILLAR_HEADING_PREFIX[activePillar]}: {yearA} vs {yearB}
             </h2>
             {data?.scope.label && <span className="cd-badge info">{data.scope.label}</span>}
           </div>
           <p className="cd-card-subtitle">
-            Side-by-side comparison across Toronto and Ontario public records. Metrics only show years with published data.
+            {activePillar === 'overview'
+              ? 'Side-by-side comparison across Toronto and Ontario public records. Metrics only show years with published data.'
+              : activePillar === 'parks'
+                ? 'Parks and street trees are tracked as current city inventories rather than annual time series.'
+                : `Side-by-side ${PILLAR_HEADING_PREFIX[activePillar].replace(' Year Comparison', '').toLowerCase()} comparison for years with published records.`}
           </p>
         </div>
         <div className="cd-card-actions">
@@ -132,7 +171,11 @@ export function YearComparePanel({
         </div>
       </div>
 
-      {loading && !data ? (
+      {activePillar === 'parks' ? (
+        <div className="cd-note-banner">
+          Parks, green space coverage, and street trees come from current municipal asset inventories without year-over-year snapshots. Switch to Overview, Roads, Transit, Waste, Infrastructure, or Hospitals to compare {yearA} vs {yearB}.
+        </div>
+      ) : loading && !data ? (
         <div style={{ padding: 14, fontSize: 13, color: 'var(--cd-text-subtle)' }}>
           Loading {yearA} vs {yearB} comparison…
         </div>
@@ -179,54 +222,66 @@ export function YearComparePanel({
           </div>
 
           <div className="cd-grid-2" style={{ marginTop: 12 }}>
-            <ChartCard
-              title={`Monthly Comparison: ${activeSeriesInfo.label} (${yearA} vs ${yearB})`}
-              subtitle={`Month-by-month ${activeSeriesInfo.unit} side by side.`}
-              theme={theme}
-              csvRows={monthlyData as unknown as Record<string, unknown>[]}
-              csvFilename={`compare-${seriesKey}-${yearA}-vs-${yearB}.csv`}
-              headerRight={
-                <div className="cd-seg-toggle" role="group" aria-label="Monthly comparison metric">
-                  {MONTHLY_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      className={`cd-seg-btn${seriesKey === opt.key ? ' active' : ''}`}
-                      onClick={() => setSeriesKey(opt.key)}
-                    >
-                      {opt.short}
-                    </button>
-                  ))}
-                </div>
-              }
-            >
-              {hasMonthlyValues ? (
-                <div style={{ width: '100%', height: 250 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={monthlyData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                      <XAxis dataKey="month" tick={{ fill: tickFill, fontSize: 11 }} />
-                      <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
-                      <Tooltip />
-                      <Legend wrapperStyle={{ fontSize: 11 }} />
-                      <Bar dataKey="value_a" name={String(yearA)} fill="#2563eb" radius={[3, 3, 0, 0]} />
-                      <Bar dataKey="value_b" name={String(yearB)} fill="#14b8a6" radius={[3, 3, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              ) : (
-                <div style={{ padding: 24, fontSize: 12.5, color: 'var(--cd-text-subtle)' }}>
-                  No monthly data published for {activeSeriesInfo.label} in {yearA} or {yearB}.
-                </div>
-              )}
-            </ChartCard>
+            {activeSeriesInfo && (
+              <ChartCard
+                title={`Monthly Comparison: ${activeSeriesInfo.label} (${yearA} vs ${yearB})`}
+                subtitle={`Month-by-month ${activeSeriesInfo.unit} side by side.`}
+                theme={theme}
+                csvRows={monthlyData as unknown as Record<string, unknown>[]}
+                csvFilename={`compare-${activeSeriesInfo.key}-${yearA}-vs-${yearB}.csv`}
+                headerRight={
+                  seriesOptions.length > 1 ? (
+                    <div className="cd-seg-toggle" role="group" aria-label="Monthly comparison metric">
+                      {seriesOptions.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className={`cd-seg-btn${seriesKey === opt.key ? ' active' : ''}`}
+                          onClick={() => setSeriesKey(opt.key)}
+                        >
+                          {opt.short}
+                        </button>
+                      ))}
+                    </div>
+                  ) : undefined
+                }
+              >
+                {hasMonthlyValues ? (
+                  <div style={{ width: '100%', height: 250 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={monthlyData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                        <XAxis dataKey="month" tick={{ fill: tickFill, fontSize: 11 }} />
+                        <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
+                        <Tooltip />
+                        <Legend wrapperStyle={{ fontSize: 11 }} />
+                        <Bar dataKey="value_a" name={String(yearA)} fill="#2563eb" radius={[3, 3, 0, 0]} />
+                        <Bar dataKey="value_b" name={String(yearB)} fill="#14b8a6" radius={[3, 3, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <div style={{ padding: 24, fontSize: 12.5, color: 'var(--cd-text-subtle)' }}>
+                    No monthly data published for {activeSeriesInfo.label} in {yearA} or {yearB}.
+                  </div>
+                )}
+              </ChartCard>
+            )}
 
             <ChartCard
-              title={`All Metrics Comparison (${yearA} vs ${yearB})`}
-              subtitle="Complete cross-city summary table across available records."
+              title={
+                activePillar === 'overview'
+                  ? `All Metrics Comparison (${yearA} vs ${yearB})`
+                  : `${PILLAR_HEADING_PREFIX[activePillar]} Summary (${yearA} vs ${yearB})`
+              }
+              subtitle={
+                activePillar === 'overview'
+                  ? 'Complete cross-city summary table across available records.'
+                  : 'Summary comparison for this category.'
+              }
               showImageExport={false}
-              csvRows={orderedMetrics as unknown as Record<string, unknown>[]}
-              csvFilename={`toronto-compare-${yearA}-vs-${yearB}.csv`}
+              csvRows={scopedMetrics as unknown as Record<string, unknown>[]}
+              csvFilename={`toronto-compare-${activePillar}-${yearA}-vs-${yearB}.csv`}
             >
               <div className="cd-table-wrap" style={{ maxHeight: 250 }}>
                 <table className="cd-table">
@@ -239,7 +294,7 @@ export function YearComparePanel({
                     </tr>
                   </thead>
                   <tbody>
-                    {orderedMetrics.map((m) => (
+                    {scopedMetrics.map((m) => (
                       <tr key={m.id}>
                         <td style={{ fontWeight: 600 }}>{m.label}</td>
                         <td className="cd-num">{formatMetricVal(m.value_a, m.unit)}</td>
