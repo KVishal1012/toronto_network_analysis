@@ -665,17 +665,18 @@ def _load_ttc_codes(resources: list[dict[str, Any]], dataset_id: str) -> dict[st
 def _parse_ttc_rows_from_dict(mode: str, row_iter: Any, code_map: dict[str, str]) -> list[tuple[Any, ...]]:
     batch: list[tuple[Any, ...]] = []
     for row in row_iter:
-        dt = _parse_date(row.get("Date") or row.get("Report Date"))
-        if not dt or dt.year < 2023:
+        norm = {str(k or "").strip().lower(): v for k, v in row.items()}
+        dt = _parse_date(norm.get("date") or norm.get("report date"))
+        if not dt or dt.year < 2016:
             continue
-        code = str(row.get("Code") or row.get("Incident") or "").strip().upper()
-        desc = code_map.get(code) or str(row.get("Incident") or code or "Unspecified").strip()
-        min_delay = max(0, _safe_int(row.get("Min Delay"), 0))
-        min_gap = max(0, _safe_int(row.get("Min Gap"), 0))
-        line = str(row.get("Line") or row.get("Route") or "").strip()[:120] or None
-        station = str(row.get("Station") or row.get("Location") or "").strip()[:160] or None
-        day = str(row.get("Day") or dt.strftime("%A")).strip()[:16]
-        bound = str(row.get("Bound") or row.get("Direction") or "").strip()[:16] or None
+        code = str(norm.get("code") or norm.get("incident") or "").strip().upper()
+        desc = code_map.get(code) or str(norm.get("incident") or code or "Unspecified").strip()
+        min_delay = max(0, _safe_int(norm.get("min delay") if norm.get("min delay") is not None else norm.get("delay"), 0))
+        min_gap = max(0, _safe_int(norm.get("min gap") if norm.get("min gap") is not None else norm.get("gap"), 0))
+        line = str(norm.get("line") or norm.get("route") or "").strip()[:120] or None
+        station = str(norm.get("station") or norm.get("location") or "").strip()[:160] or None
+        day = str(norm.get("day") or dt.strftime("%A")).strip()[:16]
+        bound = str(norm.get("bound") or norm.get("direction") or "").strip()[:16] or None
         batch.append((mode, dt, dt.year, dt.month, day, line, station, code[:32] or None, desc[:180], min_delay, min_gap, bound))
     return batch
 
@@ -698,40 +699,57 @@ def ingest_transit(conn: Any) -> dict[str, Any]:
         last_sha = ""
         last_url = ""
 
-        # Historical 2023 & 2024 XLSX files
-        for yr in ("2023", "2024"):
-            xr = _pick_resource(resources, fmt="XLSX", name_contains=yr)
+        # Historical 2016–2024 XLSX files (varying archive naming per TTC mode)
+        if mode == "subway":
+            xlsx_targets: list[tuple[str, str, str | None]] = [
+                ("2014-apr-2017", "jan-2014-april-2017", None),
+                ("may-dec-2017", "may-december-2017", None),
+                *[(str(y), str(y), None) for y in range(2018, 2025)],
+            ]
+        elif mode == "streetcar":
+            xlsx_targets = [
+                *[(str(y), str(y), "2020.xlsx" if y == 2020 else None) for y in range(2016, 2025)],
+            ]
+        else:
+            xlsx_targets = [(str(y), str(y), None) for y in range(2016, 2025)]
+
+        for tag, name_q, url_q in xlsx_targets:
+            xr = _pick_resource(resources, fmt="XLSX", name_contains=name_q, url_contains=url_q)
             if not xr:
+                log.warning("TTC %s missing XLSX resource for %s", mode, tag)
                 continue
-            path, sha = _download_cached(ds_id, f"{mode}-{yr}.xlsx", xr["url"])
-            last_sha, last_url = sha, xr["url"]
-            wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-            batch: list[tuple[Any, ...]] = []
-            for sn in wb.sheetnames:
-                ws = wb[sn]
-                it = ws.iter_rows(values_only=True)
-                header = next(it, None)
-                if not header:
-                    continue
-                keys = [str(h or "").strip() for h in header]
-                dict_iter = (dict(zip(keys, vals)) for vals in it)
-                batch.extend(_parse_ttc_rows_from_dict(mode, dict_iter, code_map))
-            wb.close()
-            if batch:
-                with conn.cursor() as cur:
-                    cur.executemany(
-                        """
-                        INSERT INTO civic_ttc_delays (
-                            mode, report_date, year, month, day_of_week,
-                            line_or_route, station_or_location, incident_code, incident_desc,
-                            min_delay, min_gap, bound
+            try:
+                path, sha = _download_cached(ds_id, f"{mode}-{tag}.xlsx", xr["url"])
+                last_sha, last_url = sha, xr["url"]
+                wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+                batch: list[tuple[Any, ...]] = []
+                for sn in wb.sheetnames:
+                    ws = wb[sn]
+                    it = ws.iter_rows(values_only=True)
+                    header = next(it, None)
+                    if not header:
+                        continue
+                    keys = [str(h or "").strip() for h in header]
+                    dict_iter = (dict(zip(keys, vals)) for vals in it)
+                    batch.extend(_parse_ttc_rows_from_dict(mode, dict_iter, code_map))
+                wb.close()
+                if batch:
+                    with conn.cursor() as cur:
+                        cur.executemany(
+                            """
+                            INSERT INTO civic_ttc_delays (
+                                mode, report_date, year, month, day_of_week,
+                                line_or_route, station_or_location, incident_code, incident_desc,
+                                min_delay, min_gap, bound
+                            )
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                            """,
+                            batch,
                         )
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                        """,
-                        batch,
-                    )
-                conn.commit()
-                mode_rows += len(batch)
+                    conn.commit()
+                    mode_rows += len(batch)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("TTC %s XLSX ingest failed for %s: %s", mode, tag, exc)
 
         # Since 2025 CSV
         cr = _pick_resource(resources, fmt="CSV", name_contains="since 2025")
@@ -760,12 +778,12 @@ def ingest_transit(conn: Any) -> dict[str, Any]:
             conn,
             dataset_id=ds_id,
             provider="City of Toronto / TTC Open Data",
-            title=f"TTC {mode.title()} Delay Data (2023–present)",
+            title=f"TTC {mode.title()} Delay Data (2016–present)",
             source_url=last_url or f"https://open.toronto.ca/dataset/{slug}/",
             license_name="Open Government Licence – Toronto",
             content_sha256=last_sha or "missing",
             source_crs="non-spatial",
-            quality_notes=f"{mode_rows} delay incidents loaded (2023–present)",
+            quality_notes=f"{mode_rows} delay incidents loaded (2016–present)",
         )
         conn.commit()
         out[mode] = mode_rows
@@ -983,32 +1001,39 @@ def ingest_waste(conn: Any) -> dict[str, Any]:
         )
     out["waste_assets"] = len(asset_rows)
 
-    # 4c. Solid Waste Pickup Schedule (2023–2026 CSV)
+    # 4c. Solid Waste Pickup Schedule (2016–2026 CSV)
     sched_resources = _ckan_package_resources("solid-waste-pickup-schedule")
     sched_agg: dict[tuple[str, int, int], list[int]] = defaultdict(lambda: [0, 0, 0, 0])
     last_sha = ""
     last_url = ""
-    for yr in ("2023", "2024", "2025", "2026"):
+    for yr in tuple(str(y) for y in range(2016, 2027)):
         sr = _pick_resource(sched_resources, fmt="CSV", name_contains=f"pickup-schedule-{yr}.csv")
         if not sr:
+            sr = _pick_resource(sched_resources, fmt="CSV", name_contains=f"pickup-schedule-{yr}")
+        if not sr:
+            log.warning("Waste schedule missing CSV resource for %s", yr)
             continue
-        sp, ssha = _download_cached("toronto-waste-schedule", f"pickup-{yr}.csv", sr["url"])
-        last_sha, last_url = ssha, sr["url"]
-        with sp.open("r", encoding="utf-8-sig", errors="replace") as fh:
-            for row in csv.DictReader(fh):
-                cal = str(row.get("Calendar") or "").strip()
-                dt = _parse_date(row.get("WeekStarting"))
-                if not cal or not dt:
-                    continue
-                bucket = sched_agg[(cal, dt.year, dt.month)]
-                if str(row.get("Garbage") or "0").strip() not in ("0", "", "None"):
-                    bucket[0] += 1
-                if str(row.get("Recycling") or "0").strip() not in ("0", "", "None"):
-                    bucket[1] += 1
-                if str(row.get("GreenBin") or "0").strip() not in ("0", "", "None"):
-                    bucket[2] += 1
-                if str(row.get("YardWaste") or "0").strip() not in ("0", "", "None"):
-                    bucket[3] += 1
+        try:
+            sp, ssha = _download_cached("toronto-waste-schedule", f"pickup-{yr}.csv", sr["url"])
+            last_sha, last_url = ssha, sr["url"]
+            with sp.open("r", encoding="utf-8-sig", errors="replace") as fh:
+                for row in csv.DictReader(fh):
+                    norm = {re.sub(r"[^a-z0-9]", "", str(k or "").lower()): v for k, v in row.items()}
+                    cal = str(norm.get("calendar") or "").strip()
+                    dt = _parse_date(norm.get("weekstarting") or norm.get("date"))
+                    if not cal or not dt or dt.year < 2016:
+                        continue
+                    bucket = sched_agg[(cal, dt.year, dt.month)]
+                    if str(norm.get("garbage") or "0").strip() not in ("0", "", "None", "False", "false"):
+                        bucket[0] += 1
+                    if str(norm.get("recycling") or "0").strip() not in ("0", "", "None", "False", "false"):
+                        bucket[1] += 1
+                    if str(norm.get("greenbin") or "0").strip() not in ("0", "", "None", "False", "false"):
+                        bucket[2] += 1
+                    if str(norm.get("yardwaste") or "0").strip() not in ("0", "", "None", "False", "false"):
+                        bucket[3] += 1
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Waste schedule CSV ingest failed for %s: %s", yr, exc)
 
     sched_rows = [(cal, yr, mo, v[0], v[1], v[2], v[3]) for (cal, yr, mo), v in sorted(sched_agg.items())]
     with conn.cursor() as cur:
@@ -1026,12 +1051,12 @@ def ingest_waste(conn: Any) -> dict[str, Any]:
         conn,
         dataset_id="toronto-waste-schedule",
         provider="City of Toronto Open Data",
-        title="Solid Waste Collection Schedule (2023–2026)",
+        title="Solid Waste Collection Schedule (2016–2026)",
         source_url=last_url or "https://open.toronto.ca/dataset/solid-waste-pickup-schedule/",
         license_name="Open Government Licence – Toronto",
         content_sha256=last_sha or "missing",
         source_crs="non-spatial",
-        quality_notes=f"{len(sched_rows)} calendar-month summaries",
+        quality_notes=f"{len(sched_rows)} calendar-month summaries (2016–2026)",
     )
     conn.commit()
     out["waste_schedule_rows"] = len(sched_rows)
@@ -1106,44 +1131,55 @@ def ingest_waste(conn: Any) -> dict[str, Any]:
 def ingest_infra(conn: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
 
-    # 5a. 311 Customer Initiated (2024, 2025, 2026 ZIPs streamed & aggregated in Python)
+    # 5a. 311 Customer Initiated (2016–2026 ZIPs streamed & aggregated in Python)
     sr_resources = _ckan_package_resources("311-service-requests-customer-initiated")
     agg_311: dict[tuple[int, int, int, str, str, str], list[Any]] = {}
     last_sha = ""
     last_url = ""
-    for yr in ("2024", "2025", "2026"):
+    _closed_statuses = {"completed", "closed", "cancelled", "canceled", "closed/resolved"}
+    for yr in tuple(str(y) for y in range(2016, 2027)):
         zr = _pick_resource(sr_resources, fmt="ZIP", name_contains=yr)
         if not zr:
+            log.warning("311 requests missing ZIP resource for %s", yr)
             continue
-        zp, zsha = _download_cached("toronto-311", f"sr{yr}.zip", zr["url"])
-        last_sha, last_url = zsha, zr["url"]
-        with zipfile.ZipFile(zp) as zf:
-            csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
-            if not csv_names:
-                continue
-            with zf.open(csv_names[0]) as raw:
-                reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig", errors="replace"))
-                for row in reader:
-                    cdate = str(row.get("Creation Date") or "").strip()
-                    if len(cdate) < 7:
-                        continue
-                    try:
-                        y = int(cdate[:4])
-                        m = int(cdate[5:7])
-                    except ValueError:
-                        continue
-                    if not (1 <= m <= 12):
-                        continue
-                    ward_raw = str(row.get("Ward") or "").strip()
-                    wnum = _parse_ward_number(ward_raw) or 0
-                    division = str(row.get("Division") or "Unspecified").strip()[:100] or "Unspecified"
-                    sr_type = str(row.get("Service Request Type") or "Other").strip()[:140] or "Other"
-                    status = str(row.get("Status") or "Unknown").strip()[:40] or "Unknown"
-                    key = (y, m, wnum, division, sr_type, status)
-                    if key in agg_311:
-                        agg_311[key][1] += 1
-                    else:
-                        agg_311[key] = [ward_raw or "Citywide", 1]
+        try:
+            zp, zsha = _download_cached("toronto-311", f"sr{yr}.zip", zr["url"])
+            last_sha, last_url = zsha, zr["url"]
+            with zipfile.ZipFile(zp) as zf:
+                csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
+                if not csv_names:
+                    log.warning("311 ZIP sr%s.zip contained no CSV files", yr)
+                    continue
+                with zf.open(csv_names[0]) as raw:
+                    reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig", errors="replace"))
+                    for row in reader:
+                        norm = {str(k or "").strip().lower(): v for k, v in row.items()}
+                        cdate = str(norm.get("creation date") or "").strip()
+                        y: int | None = None
+                        m: int | None = None
+                        if len(cdate) >= 7 and cdate[:4].isdigit() and cdate[5:7].isdigit():
+                            y = int(cdate[:4])
+                            m = int(cdate[5:7])
+                        else:
+                            dt = _parse_date(cdate)
+                            if dt:
+                                y, m = dt.year, dt.month
+                        if y is None or m is None or not (2016 <= y <= 2026) or not (1 <= m <= 12):
+                            continue
+                        ward_raw = str(norm.get("ward") or "").strip()
+                        wnum = _parse_ward_number(ward_raw) or 0
+                        wlabel = f"Ward {wnum}" if wnum else "Citywide"
+                        division = str(norm.get("division") or "Unspecified").strip()[:100] or "Unspecified"
+                        sr_type = str(norm.get("service request type") or "Other").strip()[:140] or "Other"
+                        raw_status = str(norm.get("status") or "Unknown").strip().lower()
+                        status = "Closed" if raw_status in _closed_statuses else "Open"
+                        key = (y, m, wnum, division, sr_type, status)
+                        if key in agg_311:
+                            agg_311[key][1] += 1
+                        else:
+                            agg_311[key] = [wlabel, 1]
+        except Exception as exc:  # noqa: BLE001
+            log.warning("311 ingest failed for %s: %s", yr, exc)
 
     rows_311 = [(k[0], k[1], k[2], v[0], k[3], k[4], k[5], v[1]) for k, v in agg_311.items()]
     with conn.cursor() as cur:
@@ -1163,12 +1199,12 @@ def ingest_infra(conn: Any) -> dict[str, Any]:
         conn,
         dataset_id="toronto-311-requests",
         provider="City of Toronto Open Data",
-        title="311 Service Requests — Customer Initiated (2024–2026)",
+        title="311 Service Requests — Customer Initiated (2016–2026)",
         source_url=last_url or "https://open.toronto.ca/dataset/311-service-requests-customer-initiated/",
         license_name="Open Government Licence – Toronto",
         content_sha256=last_sha or "missing",
         source_crs="non-spatial (Ward-keyed)",
-        quality_notes=f"{len(rows_311)} monthly aggregated cells; total={sum(r[7] for r in rows_311):,} requests",
+        quality_notes=f"{len(rows_311)} monthly aggregated cells (2016–2026); total={sum(r[7] for r in rows_311):,} requests",
     )
     out["311_summary_rows"] = len(rows_311)
     out["311_total_requests"] = sum(r[7] for r in rows_311)

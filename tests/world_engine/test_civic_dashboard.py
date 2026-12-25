@@ -140,15 +140,19 @@ def test_meta_available_years_and_compare_years_endpoint() -> None:
         assert len(payload["monthly_series"]["infrastructure_open"]) == 12
         assert len(payload["monthly_series"]["hospitals_er"]) == 12
 
-    # Comparing 2025 vs 2022 must mark 311 requests (2024+ only) as null for 2022
+    # Comparing 2025 vs 2022 now includes backfilled 311 requests in 2022, while ER wait times (2025+) remain null for 2022
     r_gap = client.get("/v1/dashboard/compare-years?year_a=2025&year_b=2022")
     assert r_gap.status_code == 200
     gap = r_gap.json()
     json.dumps(gap, allow_nan=False)
     sr_metric = next(m for m in gap["metrics"] if m["id"] == "infra_311_total")
     assert sr_metric["value_a"] is not None
-    assert sr_metric["value_b"] is None
-    assert sr_metric["has_both"] is False
+    assert sr_metric["value_b"] is not None and sr_metric["value_b"] > 100_000
+    assert sr_metric["has_both"] is True
+    er_metric = next(m for m in gap["metrics"] if m["id"] == "hospitals_er_pia")
+    assert er_metric["value_a"] is not None
+    assert er_metric["value_b"] is None
+    assert er_metric["has_both"] is False
     rider_metric = next(m for m in gap["metrics"] if m["id"] == "transit_ridership")
     assert rider_metric["value_a"] is not None
     assert len(gap["monthly_series"]["transit_ridership"]) == 12
@@ -201,3 +205,47 @@ def test_vercel_api_entrypoint_health_and_routes(monkeypatch) -> None:
     assert unconf["status"] == "ok"
     assert unconf["database_configured"] is False
     assert unconf["database_connected"] is False
+
+
+def test_year_floor_2016_and_start_year_fallback() -> None:
+    r_meta = client.get("/v1/dashboard/meta")
+    assert r_meta.status_code == 200
+    meta = r_meta.json()
+    assert min(meta["available_years"]) >= 2016
+    assert meta["pillar_years"]["parks"] == []
+    for pname, yrs in meta["pillar_years"].items():
+        assert all(int(y) >= 2016 for y in yrs), f"Pre-2016 year leaked in {pname}: {yrs}"
+
+    # Year 2016 must have real non-zero records for Roads, Transit, Waste, Infrastructure (311), Hospitals
+    for path in (
+        "/v1/dashboard/roads?year_from=2016&year_to=2016",
+        "/v1/dashboard/transit?year_from=2016&year_to=2016",
+        "/v1/dashboard/waste?year_from=2016&year_to=2016",
+        "/v1/dashboard/infrastructure?year_from=2016&year_to=2016",
+        "/v1/dashboard/hospitals?year_from=2016&year_to=2016",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 200, f"{path} failed: {resp.text}"
+        payload = resp.json()
+        json.dumps(payload, allow_nan=False)
+        if path.startswith("/v1/dashboard/infrastructure"):
+            assert len(payload["sr_monthly"]) >= 6
+            assert int(payload["kpis"][0]["display_value"].replace(",", "")) > 0
+        if path.startswith("/v1/dashboard/transit"):
+            assert int(payload["kpis"][0]["display_value"].replace(",", "")) > 0
+        if path.startswith("/v1/dashboard/waste"):
+            assert len(payload["sw_311_monthly"]) >= 6
+
+    # Requesting 2010 must fall back to the start year (>= 2016) instead of returning empty charts
+    r_old = client.get("/v1/dashboard/infrastructure?year_from=2010&year_to=2010")
+    assert r_old.status_code == 200
+    old_infra = r_old.json()
+    assert len(old_infra["sr_monthly"]) >= 6
+    assert "starts in 2016" in (old_infra["scope"].get("note") or "").lower()
+
+    # Hospitals requested in 2026 must fall back cleanly to 2025 for EMS metrics with a note
+    r_h26 = client.get("/v1/dashboard/hospitals?year_from=2026&year_to=2026")
+    assert r_h26.status_code == 200
+    h26 = r_h26.json()
+    assert len(h26["ems_response_trend"]) >= 1
+    assert "2025" in (h26["scope"].get("note") or "")

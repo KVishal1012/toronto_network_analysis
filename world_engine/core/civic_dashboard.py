@@ -49,6 +49,47 @@ _DASHBOARD_DATASET_IDS = (
     "toronto-street-trees",
 )
 
+MIN_DASHBOARD_YEAR = 2016
+
+
+def _resolve_dataset_years(
+    cur: Any,
+    bounds_sql: str,
+    year_from: int | None,
+    year_to: int | None,
+    *,
+    label: str = "Dataset",
+    min_floor: int = MIN_DASHBOARD_YEAR,
+) -> tuple[int | None, int | None, str | None]:
+    """Clamp queries to MIN_DASHBOARD_YEAR and fall back to a dataset's start/end year when empty."""
+    cur.execute(bounds_sql, (min_floor,))
+    row = cur.fetchone() or {}
+    mn, mx = row.get("mn"), row.get("mx")
+    if mn is None:
+        return year_from, year_to, None
+    ds_min = max(int(min_floor), int(mn))
+    ds_max = int(mx) if mx is not None else ds_min
+    if year_from is None and year_to is None:
+        return ds_min, None, None
+    eff_from = max(int(year_from), min_floor) if year_from is not None else ds_min
+    eff_to = int(year_to) if year_to is not None else ds_max
+    if eff_to < ds_min:
+        return ds_min, ds_min, f"{label} starts in {ds_min} — showing {ds_min}."
+    if eff_from > ds_max:
+        return ds_max, ds_max, f"{label} is published through {ds_max} — showing {ds_max}."
+    return max(eff_from, ds_min), min(eff_to, ds_max), None
+
+
+def _merge_notes(base_note: str | None, extra_notes: list[str]) -> str | None:
+    parts: list[str] = []
+    if base_note:
+        parts.append(base_note.strip())
+    for note in extra_notes:
+        clean = note.strip()
+        if clean and clean not in parts:
+            parts.append(clean)
+    return " ".join(parts) if parts else None
+
 
 def _num(val: Any, default: float = 0.0) -> float:
     if val is None:
@@ -294,36 +335,43 @@ def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
             ]
             neighbourhoods = [i["area_name"] for i in nbhd_items]
 
-            cur.execute("SELECT DISTINCT year::int AS y FROM civic_ksi_collisions WHERE year IS NOT NULL ORDER BY y DESC")
+            cur.execute("SELECT DISTINCT year::int AS y FROM civic_ksi_collisions WHERE year >= %s ORDER BY y DESC", (MIN_DASHBOARD_YEAR,))
             ksi_years = [int(r["y"]) for r in cur.fetchall()]
-            cur.execute("SELECT DISTINCT year::int AS y FROM civic_ttc_delays WHERE year IS NOT NULL ORDER BY y DESC")
+            cur.execute("SELECT DISTINCT year::int AS y FROM civic_ttc_delays WHERE year >= %s ORDER BY y DESC", (MIN_DASHBOARD_YEAR,))
             ttc_years = [int(r["y"]) for r in cur.fetchall()]
-            cur.execute("SELECT DISTINCT year::int AS y FROM civic_311_monthly_summary WHERE year IS NOT NULL ORDER BY y DESC")
+            cur.execute("SELECT DISTINCT year::int AS y FROM civic_ttc_ridership WHERE year >= %s ORDER BY y DESC", (MIN_DASHBOARD_YEAR,))
+            ridership_years = [int(r["y"]) for r in cur.fetchall()]
+            cur.execute("SELECT DISTINCT year::int AS y FROM civic_311_monthly_summary WHERE year >= %s ORDER BY y DESC", (MIN_DASHBOARD_YEAR,))
             sr_years = [int(r["y"]) for r in cur.fetchall()]
+            cur.execute("SELECT DISTINCT year::int AS y FROM civic_waste_schedule_summary WHERE year >= %s ORDER BY y DESC", (MIN_DASHBOARD_YEAR,))
+            sched_years = [int(r["y"]) for r in cur.fetchall()]
             cur.execute("SELECT DISTINCT break_year::int AS y FROM civic_watermain_breaks WHERE break_year IS NOT NULL ORDER BY y DESC")
             wm_years = [int(r["y"]) for r in cur.fetchall()]
-            cur.execute("SELECT DISTINCT year::int AS y FROM civic_ems_performance WHERE year IS NOT NULL ORDER BY y DESC")
+            wm_years_recent = [y for y in wm_years if y >= MIN_DASHBOARD_YEAR]
+            cur.execute("SELECT DISTINCT year::int AS y FROM civic_ems_performance WHERE year >= %s ORDER BY y DESC", (MIN_DASHBOARD_YEAR,))
             ems_years = [int(r["y"]) for r in cur.fetchall()]
             cur.execute(
                 """
                 SELECT DISTINCT LEFT(period_key, 4)::int AS y
                 FROM civic_er_wait_times
                 WHERE period_key ~ '^[0-9]{4}'
+                  AND LEFT(period_key, 4)::int >= %s
                 ORDER BY y DESC
-                """
+                """,
+                (MIN_DASHBOARD_YEAR,),
             )
             er_years = [int(r["y"]) for r in cur.fetchall()]
 
             available_years = sorted(
-                set(ksi_years) | set(ttc_years) | set(sr_years) | set(ems_years) | set(er_years),
+                set(ksi_years) | set(ttc_years) | set(ridership_years) | set(sr_years) | set(ems_years) | set(er_years),
                 reverse=True,
             )
             pillar_years = {
-                "overview": sorted(set(ksi_years) | set(ttc_years) | set(sr_years) | set(ems_years), reverse=True),
+                "overview": available_years,
                 "roads": ksi_years,
-                "transit": ttc_years,
-                "waste": sr_years,
-                "infrastructure": sorted(set(sr_years) | set(wm_years), reverse=True),
+                "transit": sorted(set(ttc_years) | set(ridership_years), reverse=True),
+                "waste": sorted(set(sr_years) | set(sched_years), reverse=True),
+                "infrastructure": sorted(set(sr_years) | set(wm_years_recent), reverse=True),
                 "hospitals": sorted(set(ems_years) | set(er_years), reverse=True),
                 "parks": [],
             }
@@ -385,6 +433,29 @@ def get_dashboard_overview(
             receipts = _get_dataset_receipts(cur)
             nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
             eff_ward = nbhd_ward if nbhd_name else ward_number
+
+            ksi_y0, ksi_y1, ksi_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ksi_collisions WHERE year >= %s",
+                year_from,
+                year_to,
+                label="Collision records",
+            )
+            sr_y0, sr_y1, sr_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_311_monthly_summary WHERE year >= %s",
+                year_from,
+                year_to,
+                label="311 Service Requests",
+            )
+            ttc_y0, ttc_y1, ttc_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ttc_delays WHERE year >= %s",
+                year_from,
+                year_to,
+                label="TTC delay records",
+            )
+            ov_fallback_notes = [n for n in (ksi_note, ttc_note, sr_note) if n]
 
             # Per-ward scorecard combining all 6 pillars
             cur.execute(
@@ -482,7 +553,7 @@ def get_dashboard_overview(
                 LEFT JOIN tr ON tr.ward_number = w.ward_number
                 ORDER BY w.ward_number
                 """,
-                (year_from, year_from, year_to, year_to, year_from, year_from, year_to, year_to),
+                (ksi_y0, ksi_y0, ksi_y1, ksi_y1, sr_y0, sr_y0, sr_y1, sr_y1),
             )
             ward_scorecard = [dict(r) for r in cur.fetchall()]
 
@@ -566,7 +637,7 @@ def get_dashboard_overview(
                 LEFT JOIN pf ON pf.neighbourhood_name = n.area_name
                 ORDER BY n.area_name
                 """,
-                (year_from, year_from, year_to, year_to),
+                (ksi_y0, ksi_y0, ksi_y1, ksi_y1),
             )
             neighbourhood_scorecard = [dict(r) for r in cur.fetchall()]
 
@@ -615,7 +686,7 @@ def get_dashboard_overview(
             sum_trees = sum(w["street_trees"] for w in scoped_wards)
 
             # TTC Delays summary (citywide — TTC logs don't include ward polygons)
-            ttc_where, ttc_params = _year_bounds_clause("year", year_from, year_to)
+            ttc_where, ttc_params = _year_bounds_clause("year", ttc_y0, ttc_y1)
             ttc_sql = f"SELECT COUNT(*)::int AS incidents, COALESCE(SUM(min_delay), 0)::int AS delay_min FROM civic_ttc_delays"
             if ttc_where:
                 ttc_sql += f" WHERE {ttc_where}"
@@ -738,7 +809,7 @@ def get_dashboard_overview(
                     "delta_pct": ksi_yoy,
                     "delta_hint": "Year-over-year change (lower is better)",
                     "good_direction": "down",
-                    "provenance": _prov(receipts, "toronto-ksi-collisions", "2006–present"),
+                    "provenance": _prov(receipts, "toronto-ksi-collisions", "2016–present"),
                 },
                 {
                     "id": "transit_delays",
@@ -748,9 +819,9 @@ def get_dashboard_overview(
                     "display_value": f"{int(ttc_tot['delay_min']):,}",
                     "sublabel": f"{int(ttc_tot['incidents']):,} incidents · citywide",
                     "delta_pct": None,
-                    "delta_hint": "2023–present (citywide)",
+                    "delta_hint": "2016–present (citywide)",
                     "good_direction": "down",
-                    "provenance": _prov(receipts, "toronto-ttc-subway-delays", "2023–present"),
+                    "provenance": _prov(receipts, "toronto-ttc-subway-delays", "2016–present"),
                 },
                 {
                     "id": "waste_bins",
@@ -772,9 +843,9 @@ def get_dashboard_overview(
                     "display_value": f"{sum_311:,}",
                     "sublabel": f"{sum_open_311:,} open{sr_sub_suffix} · ${cap_total_b:.1f}B capital budget",
                     "delta_pct": None,
-                    "delta_hint": "2024–2026 official records",
+                    "delta_hint": "2016–2026 official records",
                     "good_direction": "neutral",
-                    "provenance": _prov(receipts, "toronto-311-requests", "2024–2026"),
+                    "provenance": _prov(receipts, "toronto-311-requests", "2016–2026"),
                 },
                 {
                     "id": "health_facilities",
@@ -809,8 +880,9 @@ def get_dashboard_overview(
         "year_from": year_from,
         "year_to": year_to,
     }
-    if nbhd_scope_note:
-        scope_obj["note"] = nbhd_scope_note
+    merged_ov_note = _merge_notes(nbhd_scope_note, ov_fallback_notes)
+    if merged_ov_note:
+        scope_obj["note"] = merged_ov_note
 
     return {
         "scope": scope_obj,
@@ -842,6 +914,13 @@ def get_pillar_roads(
                 ("toronto-ksi-collisions", "toronto-ase-cameras", "toronto-cycling-network", "toronto-traffic-volumes"),
             )
             nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
+            ksi_y0, ksi_y1, ksi_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ksi_collisions WHERE year >= %s",
+                year_from,
+                year_to,
+                label="Collision records",
+            )
             w_clause = "1=1"
             params: list[Any] = []
             if nbhd_name:
@@ -850,12 +929,12 @@ def get_pillar_roads(
             elif ward_number is not None:
                 w_clause += " AND ward_number = %s"
                 params.append(ward_number)
-            if year_from is not None:
+            if ksi_y0 is not None:
                 w_clause += " AND year >= %s"
-                params.append(year_from)
-            if year_to is not None:
+                params.append(ksi_y0)
+            if ksi_y1 is not None:
                 w_clause += " AND year <= %s"
-                params.append(year_to)
+                params.append(ksi_y1)
 
             cur.execute(
                 f"""
@@ -912,7 +991,7 @@ def get_pillar_roads(
                 ) a ON a.ward_number = w.ward_number
                 ORDER BY ksi_count DESC
                 """,
-                (year_from, year_from, year_to, year_to),
+                (ksi_y0, ksi_y0, ksi_y1, ksi_y1),
             )
             by_ward = [dict(r) for r in cur.fetchall()]
 
@@ -950,7 +1029,7 @@ def get_pillar_roads(
                 ) a ON a.neighbourhood_name = n.area_name
                 ORDER BY ksi_count DESC
                 """,
-                (year_from, year_from, year_to, year_to),
+                (ksi_y0, ksi_y0, ksi_y1, ksi_y1),
             )
             by_neighbourhood = [dict(r) for r in cur.fetchall()]
 
@@ -1078,14 +1157,18 @@ def get_pillar_roads(
 
     cam_total = _traffic_camera_count(dsn)
     scope_roads: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
-    if nbhd_name:
-        scope_roads["note"] = f"Serious collision counts and speed cameras are exact for {nbhd_name}. Live road closures are citywide."
+    roads_note = _merge_notes(
+        f"Serious collision counts and speed cameras are exact for {nbhd_name}. Live road closures are citywide." if nbhd_name else None,
+        [ksi_note] if ksi_note else [],
+    )
+    if roads_note:
+        scope_roads["note"] = roads_note
     return {
         "pillar": "roads",
         "scope": scope_roads,
         "kpis": [
-            {"id": "ksi_total", "label": "Serious & Fatal Collisions", "display_value": f"{totals['total']:,}", "sublabel": f"{totals['fatal']:,} fatal collisions", "provenance": _prov(receipts, "toronto-ksi-collisions", "2006–present")},
-            {"id": "ksi_ped_cyc", "label": "Pedestrians & Cyclists", "display_value": f"{totals['ped'] + totals['cyc']:,}", "sublabel": f"{totals['ped']:,} pedestrians · {totals['cyc']:,} cyclists", "provenance": _prov(receipts, "toronto-ksi-collisions", "2006–present")},
+            {"id": "ksi_total", "label": "Serious & Fatal Collisions", "display_value": f"{totals['total']:,}", "sublabel": f"{totals['fatal']:,} fatal collisions", "provenance": _prov(receipts, "toronto-ksi-collisions", "2016–present")},
+            {"id": "ksi_ped_cyc", "label": "Pedestrians & Cyclists", "display_value": f"{totals['ped'] + totals['cyc']:,}", "sublabel": f"{totals['ped']:,} pedestrians · {totals['cyc']:,} cyclists", "provenance": _prov(receipts, "toronto-ksi-collisions", "2016–present")},
             {"id": "ase_cams", "label": "Speed Cameras", "display_value": f"{len(ase_points):,}", "sublabel": f"Active cameras · {cyc_tot['total_km']} km bike lanes", "provenance": _prov(receipts, "toronto-ase-cameras", "Current")},
             {"id": "live_closures", "label": "Active Road Closures", "display_value": f"{len(live_items):,}", "sublabel": f"{by_severity.get('High', 0)} high impact · {cam_total} traffic cameras", "provenance": {"dataset_id": "road-restrictions-v3", "source": "City of Toronto Live Feed", "title": "Live Road Restrictions", "coverage": "Live", "synced_at": road_receipt.get("retrieved_at"), "sha256_prefix": str(road_receipt.get("sha256") or "")[:16], "source_url": road_receipt.get("source_url")}},
         ],
@@ -1111,7 +1194,7 @@ def get_pillar_roads(
         "closures_table": closures_table,
         "map_points": map_points,
         "provenance": {
-            "ksi": _prov(receipts, "toronto-ksi-collisions", "2006–present"),
+            "ksi": _prov(receipts, "toronto-ksi-collisions", "2016–present"),
             "ase": _prov(receipts, "toronto-ase-cameras", "Current"),
             "cycling": _prov(receipts, "toronto-cycling-network", "Current network"),
             "traffic_volumes": _prov(receipts, "toronto-traffic-volumes", "Latest counts"),
@@ -1142,7 +1225,21 @@ def get_pillar_transit(
                     "toronto-ttc-ridership",
                 ),
             )
-            yc, yp = _year_bounds_clause("year", year_from, year_to)
+            ttc_y0, ttc_y1, ttc_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ttc_delays WHERE year >= %s",
+                year_from,
+                year_to,
+                label="TTC delay records",
+            )
+            rider_y0, rider_y1, rider_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ttc_ridership WHERE measure_name = 'TTC Monthly Ridership' AND year >= %s",
+                year_from,
+                year_to,
+                label="TTC ridership metrics",
+            )
+            yc, yp = _year_bounds_clause("year", ttc_y0, ttc_y1)
             where = f"WHERE {yc}" if yc else ""
 
             cur.execute(
@@ -1183,12 +1280,12 @@ def get_pillar_transit(
                 FROM civic_ttc_ridership
                 WHERE measure_name = 'TTC Monthly Ridership'
                   AND month IS NOT NULL
-                  AND year >= 2020
+                  AND year >= 2016
                   AND (%s::int IS NULL OR year >= %s::int)
                   AND (%s::int IS NULL OR year <= %s::int)
                 ORDER BY year, month
                 """,
-                (year_from, year_from, year_to, year_to),
+                (rider_y0, rider_y0, rider_y1, rider_y1),
             )
             ridership_monthly = [
                 {
@@ -1205,12 +1302,13 @@ def get_pillar_transit(
                 SELECT period_key, value
                 FROM civic_ttc_ridership
                 WHERE measure_name = 'TTC Average Weekday Ridership'
+                  AND year >= 2016
                   AND (%s::int IS NULL OR year >= %s::int)
                   AND (%s::int IS NULL OR year <= %s::int)
                 ORDER BY year DESC, month DESC NULLS LAST
                 LIMIT 1
                 """,
-                (year_from, year_from, year_to, year_to),
+                (rider_y0, rider_y0, rider_y1, rider_y1),
             )
             wkdy_row = cur.fetchone()
             ridership_latest = {
@@ -1262,12 +1360,16 @@ def get_pillar_transit(
         for s in (bikeshare.get("stations") or [])[:200]
     ]
 
+    transit_note = _merge_notes(
+        "TTC delay records cover all of Toronto and are not broken down by ward or neighbourhood.",
+        [n for n in (ttc_note, rider_note) if n],
+    )
     return {
         "pillar": "transit",
-        "scope": {"ward_number": ward_number, "neighbourhood": neighbourhood, "year_from": year_from, "year_to": year_to, "note": "TTC delay records cover all of Toronto and are not broken down by ward or neighbourhood."},
+        "scope": {"ward_number": ward_number, "neighbourhood": neighbourhood, "year_from": year_from, "year_to": year_to, "note": transit_note},
         "kpis": [
-            {"id": "ttc_delay_min", "label": "TTC Delay Minutes", "display_value": f"{tot_delay_min:,}", "sublabel": f"{tot_incidents:,} total delay events", "provenance": _prov(receipts, "toronto-ttc-subway-delays", "2023–present")},
-            {"id": "ttc_subway", "label": "Subway Delays", "display_value": f"{int((by_mode.get('subway') or {}).get('delay_min', 0)):,} min", "sublabel": f"Avg {(by_mode.get('subway') or {}).get('avg_delay_min', 0)} min per incident", "provenance": _prov(receipts, "toronto-ttc-subway-delays", "2023–present")},
+            {"id": "ttc_delay_min", "label": "TTC Delay Minutes", "display_value": f"{tot_delay_min:,}", "sublabel": f"{tot_incidents:,} total delay events", "provenance": _prov(receipts, "toronto-ttc-subway-delays", "2016–present")},
+            {"id": "ttc_subway", "label": "Subway Delays", "display_value": f"{int((by_mode.get('subway') or {}).get('delay_min', 0)):,} min", "sublabel": f"Avg {(by_mode.get('subway') or {}).get('avg_delay_min', 0)} min per incident", "provenance": _prov(receipts, "toronto-ttc-subway-delays", "2016–present")},
             {"id": "ttc_live", "label": "Live TTC Vehicles", "display_value": f"{int(ttc_live.get('total_vehicles') or len(ttc_live.get('vehicles') or [])):,}", "sublabel": f"{int(ttc_live.get('total_alerts') or len(ttc_live.get('alerts') or []))} active alerts ({ttc_live.get('live_status')})", "provenance": {"dataset_id": "ttc-gtfs-rt", "source": "TTC Live Feed", "title": "Live Surface Vehicles & Alerts", "coverage": "Live", "synced_at": ttc_live.get("fetched_at"), "sha256_prefix": None, "source_url": "https://bustime.ttc.ca/gtfsrt/vehicles"}},
             {"id": "bikeshare", "label": "Bike Share Available", "display_value": f"{int(bs_sum.get('bikes_available') or 0):,}", "sublabel": f"{int(bs_sum.get('ebikes_available') or 0):,} e-bikes · {int(bs_sum.get('stations_total') or 0)} stations", "provenance": {"dataset_id": "bikeshare-gbfs", "source": "Bike Share Toronto Live", "title": "Live Station Status", "coverage": "Live", "synced_at": bikeshare.get("fetched_at"), "sha256_prefix": None, "source_url": bikeshare.get("source_url")}},
         ],
@@ -1286,11 +1388,11 @@ def get_pillar_transit(
         },
         "map_points": map_points,
         "provenance": {
-            "subway": _prov(receipts, "toronto-ttc-subway-delays", "2023–present"),
-            "bus": _prov(receipts, "toronto-ttc-bus-delays", "2023–present"),
-            "streetcar": _prov(receipts, "toronto-ttc-streetcar-delays", "2023–present"),
+            "subway": _prov(receipts, "toronto-ttc-subway-delays", "2016–present"),
+            "bus": _prov(receipts, "toronto-ttc-bus-delays", "2016–present"),
+            "streetcar": _prov(receipts, "toronto-ttc-streetcar-delays", "2016–present"),
             "lrt": _prov(receipts, "toronto-ttc-lrt-delays", "2025–present"),
-            "ridership": _prov(receipts, "toronto-ttc-ridership", "2020–present"),
+            "ridership": _prov(receipts, "toronto-ttc-ridership", "2016–present"),
         },
     }
 
@@ -1364,17 +1466,31 @@ def get_pillar_waste(
             by_freq = [dict(r) for r in cur.fetchall()]
 
             # Solid Waste 311 monthly trend & top request types (ward-level dataset)
+            sw_y0, sw_y1, sw_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_311_monthly_summary WHERE year >= %s AND POSITION('solid waste' IN LOWER(division)) > 0",
+                year_from,
+                year_to,
+                label="Solid Waste 311 requests",
+            )
+            sched_y0, sched_y1, sched_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_waste_schedule_summary WHERE year >= %s",
+                year_from,
+                year_to,
+                label="Collection schedules",
+            )
             sw_cond = "POSITION('solid waste' IN LOWER(division)) > 0"
             sw_params: list[Any] = []
             if eff_ward is not None:
                 sw_cond += " AND ward_number = %s"
                 sw_params.append(eff_ward)
-            if year_from is not None:
+            if sw_y0 is not None:
                 sw_cond += " AND year >= %s"
-                sw_params.append(year_from)
-            if year_to is not None:
+                sw_params.append(sw_y0)
+            if sw_y1 is not None:
                 sw_cond += " AND year <= %s"
-                sw_params.append(year_to)
+                sw_params.append(sw_y1)
 
             cur.execute(
                 f"""
@@ -1415,9 +1531,12 @@ def get_pillar_waste(
                        SUM(green_bin_pickups)::int AS green_bin,
                        SUM(yard_waste_pickups)::int AS yard_waste
                 FROM civic_waste_schedule_summary
+                WHERE (%s::int IS NULL OR year >= %s::int)
+                  AND (%s::int IS NULL OR year <= %s::int)
                 GROUP BY year
                 ORDER BY year
-                """
+                """,
+                (sched_y0, sched_y0, sched_y1, sched_y1),
             )
             schedule_by_year = [dict(r) for r in cur.fetchall()]
 
@@ -1493,19 +1612,25 @@ def get_pillar_waste(
             ]
 
     scope_waste: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
-    if nbhd_name:
-        scope_waste["note"] = (
+    waste_base_note = (
+        (
             f"Public litter bins are exact counts for {nbhd_name}. "
             + (f"Solid waste 311 requests are tracked at ward level and show Ward {eff_ward}. " if eff_ward else "")
             + "Collection schedules and capital budgets are citywide."
         )
+        if nbhd_name
+        else None
+    )
+    waste_note = _merge_notes(waste_base_note, [n for n in (sw_note, sched_note) if n])
+    if waste_note:
+        scope_waste["note"] = waste_note
     return {
         "pillar": "waste",
         "scope": scope_waste,
         "kpis": [
             {"id": "waste_bins", "label": "Public Litter Bins", "display_value": f"{bin_tot['total_bins']:,}", "sublabel": f"{bin_tot['litter_bins']:,} park bins · {bin_tot['street_receptacles']:,} street bins", "provenance": _prov(receipts, "toronto-litter-bins", "Current")},
-            {"id": "waste_311", "label": "Solid Waste 311 Requests", "display_value": f"{sw_total:,}", "sublabel": f"Ward {eff_ward} context (ward-level)" if nbhd_name and eff_ward else "Missed pickups, bins, dumping", "provenance": _prov(receipts, "toronto-311-requests", "2024–2026")},
-            {"id": "waste_sched", "label": "Collection Calendar Years", "display_value": f"{len(schedule_by_year)}", "sublabel": "Garbage · Recycling · Green Bin · Yard", "provenance": _prov(receipts, "toronto-waste-schedule", "2023–2026")},
+            {"id": "waste_311", "label": "Solid Waste 311 Requests", "display_value": f"{sw_total:,}", "sublabel": f"Ward {eff_ward} context (ward-level)" if nbhd_name and eff_ward else "Missed pickups, bins, dumping", "provenance": _prov(receipts, "toronto-311-requests", "2016–2026")},
+            {"id": "waste_sched", "label": "Collection Calendar Years", "display_value": f"{len(schedule_by_year)}", "sublabel": "Garbage · Recycling · Green Bin · Yard", "provenance": _prov(receipts, "toronto-waste-schedule", "2016–2026")},
             {"id": "waste_cap", "label": "10-Year Waste Capital Budget", "display_value": f"${sw_cap_total_m:,.1f}M", "sublabel": "Approved 2026–2035 citywide budget", "provenance": _prov(receipts, "toronto-capital-budget", "2026–2035")},
         ],
         "bins_by_ward": bins_by_ward,
@@ -1526,8 +1651,8 @@ def get_pillar_waste(
         "map_points": map_points,
         "provenance": {
             "bins": _prov(receipts, "toronto-litter-bins", "Current"),
-            "requests_311": _prov(receipts, "toronto-311-requests", "2024–2026"),
-            "schedule": _prov(receipts, "toronto-waste-schedule", "2023–2026"),
+            "requests_311": _prov(receipts, "toronto-311-requests", "2016–2026"),
+            "schedule": _prov(receipts, "toronto-waste-schedule", "2016–2026"),
             "capital": _prov(receipts, "toronto-capital-budget", "2026–2035"),
             "park_waste": _prov(receipts, "toronto-park-waste-assets", "Quarterly"),
         },
@@ -1550,17 +1675,25 @@ def get_pillar_infrastructure(
             nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
             eff_ward = nbhd_ward if nbhd_name else ward_number
 
+            sr_y0, sr_y1, sr_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_311_monthly_summary WHERE year >= %s",
+                year_from,
+                year_to,
+                label="311 Service Requests",
+            )
+
             cond = "1=1"
             params: list[Any] = []
             if eff_ward is not None:
                 cond += " AND ward_number = %s"
                 params.append(eff_ward)
-            if year_from is not None:
+            if sr_y0 is not None:
                 cond += " AND year >= %s"
-                params.append(year_from)
-            if year_to is not None:
+                params.append(sr_y0)
+            if sr_y1 is not None:
                 cond += " AND year <= %s"
-                params.append(year_to)
+                params.append(sr_y1)
 
             cur.execute(
                 f"""
@@ -1612,7 +1745,7 @@ def get_pillar_infrastructure(
                 GROUP BY w.ward_number, w.ward_name
                 ORDER BY requests_311 DESC
                 """,
-                (year_from, year_from, year_to, year_to),
+                (sr_y0, sr_y0, sr_y1, sr_y1),
             )
             by_ward = [dict(r) for r in cur.fetchall()]
 
@@ -1730,17 +1863,23 @@ def get_pillar_infrastructure(
             ]
 
     scope_infra: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
-    if nbhd_name:
-        scope_infra["note"] = (
+    infra_base_note = (
+        (
             f"Watermain breaks and bridges are exact counts for {nbhd_name}. "
             + (f"311 requests are tracked at ward level and show Ward {eff_ward}. " if eff_ward else "")
             + "The 10-Year Capital Budget is citywide."
         )
+        if nbhd_name
+        else None
+    )
+    infra_note = _merge_notes(infra_base_note, [sr_note] if sr_note else [])
+    if infra_note:
+        scope_infra["note"] = infra_note
     return {
         "pillar": "infrastructure",
         "scope": scope_infra,
         "kpis": [
-            {"id": "sr_total", "label": "311 Service Requests", "display_value": f"{sr_tot['total'] or 0:,}", "sublabel": f"{sr_tot['open_cnt'] or 0:,} open · Ward {eff_ward}" if nbhd_name and eff_ward else f"{sr_tot['open_cnt'] or 0:,} open requests", "provenance": _prov(receipts, "toronto-311-requests", "2024–2026")},
+            {"id": "sr_total", "label": "311 Service Requests", "display_value": f"{sr_tot['total'] or 0:,}", "sublabel": f"{sr_tot['open_cnt'] or 0:,} open · Ward {eff_ward}" if nbhd_name and eff_ward else f"{sr_tot['open_cnt'] or 0:,} open requests", "provenance": _prov(receipts, "toronto-311-requests", "2016–2026")},
             {"id": "cap_plan", "label": "10-Year Capital Budget", "display_value": f"${cap_all_b:.1f}B", "sublabel": f"Top 12 programs: ${cap_total_b:.1f}B (citywide)", "provenance": _prov(receipts, "toronto-capital-budget", "2026–2035")},
             {"id": "watermain", "label": "Watermain Breaks", "display_value": f"{wm_total:,}", "sublabel": "Historical record (1990–2016)", "provenance": _prov(receipts, "toronto-watermain-breaks", "1990–2016")},
             {"id": "bridges", "label": "Bridges & Culverts", "display_value": f"{br_tot['total']:,}", "sublabel": f"{br_tot['good_cnt']} good · {br_tot['fair_cnt']} fair · {br_tot['poor_cnt']} poor", "provenance": _prov(receipts, "toronto-bridges", "Current")},
@@ -1755,7 +1894,7 @@ def get_pillar_infrastructure(
         "existing_assets": {"active_building_permits": permits_total, "municipal_energy_facilities": energy_total},
         "map_points": map_points,
         "provenance": {
-            "requests_311": _prov(receipts, "toronto-311-requests", "2024–2026"),
+            "requests_311": _prov(receipts, "toronto-311-requests", "2016–2026"),
             "watermain": _prov(receipts, "toronto-watermain-breaks", "1990–2016"),
             "bridges": _prov(receipts, "toronto-bridges", "Current"),
             "capital": _prov(receipts, "toronto-capital-budget", "2026–2035"),
@@ -1833,6 +1972,27 @@ def get_pillar_hospitals(
             facilities_dir = [dict(r) for r in cur.fetchall()]
 
             # EMS Response time standard trend
+            ems_y0, ems_y1, ems_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ems_performance WHERE metric_source = 'response_time_standard' AND year >= %s",
+                year_from,
+                year_to,
+                label="Paramedic response standards",
+            )
+            ph_y0, ph_y1, ph_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ems_performance WHERE metric_source = 'prehospital_care' AND year >= %s",
+                year_from,
+                year_to,
+                label="Paramedic call volumes",
+            )
+            _, _, er_note = _resolve_dataset_years(
+                cur,
+                "SELECT MIN(LEFT(period_key, 4)::int)::int AS mn, MAX(LEFT(period_key, 4)::int)::int AS mx FROM civic_er_wait_times WHERE period_key ~ '^[0-9]{4}' AND LEFT(period_key, 4)::int >= %s",
+                year_from,
+                year_to,
+                label="Ontario Health ER wait times",
+            )
             cur.execute(
                 """
                 SELECT year, metric_name, metric_value, target_value
@@ -1843,7 +2003,7 @@ def get_pillar_hospitals(
                   AND (%s::int IS NULL OR year <= %s::int)
                 ORDER BY year, metric_name
                 """,
-                (year_from, year_from, year_to, year_to),
+                (ems_y0, ems_y0, ems_y1, ems_y1),
             )
             rt_by_yr: dict[int, dict[str, Any]] = {}
             for r in cur.fetchall():
@@ -1873,7 +2033,7 @@ def get_pillar_hospitals(
                   AND (%s::int IS NULL OR year <= %s::int)
                 ORDER BY year, metric_name
                 """,
-                (year_from, year_from, year_to, year_to),
+                (ph_y0, ph_y0, ph_y1, ph_y1),
             )
             ph_by_yr: dict[int, dict[str, Any]] = {}
             for r in cur.fetchall():
@@ -1895,8 +2055,12 @@ def get_pillar_hospitals(
     ]
 
     scope_hlth: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
-    if nbhd_name:
-        scope_hlth["note"] = f"Hospital, clinic, and ambulance station counts are exact for {nbhd_name}. Ambulance response trends are citywide."
+    hlth_note = _merge_notes(
+        f"Hospital, clinic, and ambulance station counts are exact for {nbhd_name}. Ambulance response trends are citywide." if nbhd_name else None,
+        [n for n in (ems_note, ph_note, er_note) if n],
+    )
+    if hlth_note:
+        scope_hlth["note"] = hlth_note
     return {
         "pillar": "hospitals",
         "scope": scope_hlth,
@@ -1904,7 +2068,7 @@ def get_pillar_hospitals(
             {"id": "hospitals", "label": "Hospital Sites", "display_value": f"{type_map.get('hospital', 0):,}", "sublabel": "Ontario Ministry of Health", "provenance": _prov(receipts, "ontario-mohserlo", "Official registry")},
             {"id": "all_health", "label": "Health Facilities", "display_value": f"{sum(type_map.values()):,}", "sublabel": f"{type_map.get('community_health', 0)} community · {type_map.get('ltc', 0)} long-term care", "provenance": _prov(receipts, "ontario-mohserlo", "Official registry")},
             {"id": "ems_stations", "label": "Ambulance Stations", "display_value": f"{type_map.get('ambulance_station', 0):,}", "sublabel": "Toronto Paramedic Services", "provenance": _prov(receipts, "toronto-ambulance-stations", "Current")},
-            {"id": "ems_ctas1", "label": "911 Critical Response", "display_value": f"{latest_rt.get('CTAS_1', '—')}%", "sublabel": f"Target {latest_rt.get('CTAS_1_target', 75)}% ({latest_rt.get('year', '')}) · Avg ER doctor wait {er_wait_times.get('toronto_summary', {}).get('avg_pia_hrs') or '—'}h", "provenance": _prov(receipts, "toronto-ems-response-time", "2013–2025")},
+            {"id": "ems_ctas1", "label": "911 Critical Response", "display_value": f"{latest_rt.get('CTAS_1', '—')}%", "sublabel": f"Target {latest_rt.get('CTAS_1_target', 75)}% ({latest_rt.get('year', '')}) · Avg ER doctor wait {er_wait_times.get('toronto_summary', {}).get('avg_pia_hrs') or '—'}h", "provenance": _prov(receipts, "toronto-ems-response-time", "2016–2025")},
         ],
         "by_type": by_type,
         "by_ward": by_ward,
@@ -1917,8 +2081,8 @@ def get_pillar_hospitals(
         "provenance": {
             "mohserlo": _prov(receipts, "ontario-mohserlo", "Official registry"),
             "ambulance": _prov(receipts, "toronto-ambulance-stations", "Current"),
-            "ems_rt": _prov(receipts, "toronto-ems-response-time", "2013–2025"),
-            "prehospital": _prov(receipts, "toronto-prehospital-metrics", "2014–2025"),
+            "ems_rt": _prov(receipts, "toronto-ems-response-time", "2016–2025"),
+            "prehospital": _prov(receipts, "toronto-prehospital-metrics", "2016–2025"),
             "er_wait_times": er_wait_times.get("provenance"),
         },
     }

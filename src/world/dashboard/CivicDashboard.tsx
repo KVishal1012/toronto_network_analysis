@@ -3,7 +3,7 @@
  * Combines Overview + 6 Public-Data Categories, Individual Year Selection, Year Comparison & URL Sync.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { dashboardApi } from './dashboardApi';
 import { DashboardFilterBar } from './DashboardFilterBar';
 import { DashboardHeader } from './DashboardHeader';
@@ -296,10 +296,28 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
     compareData,
   ]);
 
-  const pillarYearChoices =
-    meta?.pillar_years?.[pillar]?.length
-      ? meta.pillar_years[pillar]!
-      : (meta?.available_years ?? []);
+  const pillarYearChoices = useMemo(() => {
+    if (meta?.pillar_years && pillar in meta.pillar_years) {
+      return meta.pillar_years[pillar] ?? [];
+    }
+    return meta?.available_years ?? [];
+  }, [meta, pillar]);
+
+  // If the user switches to a pillar whose dataset starts later (or ends earlier),
+  // automatically fall back to the nearest boundary year where data starts/ends.
+  useEffect(() => {
+    if (!meta) return;
+    if (pillarYearChoices.length === 0) {
+      if (compareYear != null) setCompareYear(null);
+      return;
+    }
+    if (selectedYear != null && !pillarYearChoices.includes(selectedYear)) {
+      const minYr = Math.min(...pillarYearChoices);
+      const maxYr = Math.max(...pillarYearChoices);
+      const fallback = selectedYear < minYr ? minYr : selectedYear > maxYr ? maxYr : minYr;
+      setSelectedYear(fallback);
+    }
+  }, [meta, pillar, pillarYearChoices, selectedYear, compareYear]);
 
   const liveOps = overview?.live_ops || meta?.live_ops || null;
   const activeScopeNote =
@@ -345,6 +363,7 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
         onCompareYearsChange={handleCompareYearsChange}
         onRefresh={handleRefresh}
         loading={loading || compareLoading}
+        hasAnnualData={pillarYearChoices.length > 0 || !meta}
       />
 
       <main className="cd-main">

@@ -15,7 +15,7 @@ if [ -z "$TARGET_DSN" ]; then
 fi
 
 CIVIC_TABLES=(
-  -t dataset_receipts
+  -t datasets
   -t open_data_sync_runs
   -t toronto_wards
   -t toronto_neighbourhoods
@@ -52,7 +52,7 @@ pg_restore --no-owner --no-acl --clean --if-exists --dbname="${TARGET_DSN}" "${D
 
 echo "4/4 Verifying restored row counts..."
 psql "${TARGET_DSN}" -v ON_ERROR_STOP=1 -c "
-  SELECT 'dataset_receipts' AS tbl, COUNT(*)::bigint AS rows FROM dataset_receipts
+  SELECT 'datasets' AS tbl, COUNT(*)::bigint AS rows FROM datasets
   UNION ALL SELECT 'toronto_wards', COUNT(*) FROM toronto_wards
   UNION ALL SELECT 'toronto_neighbourhoods', COUNT(*) FROM toronto_neighbourhoods
   UNION ALL SELECT 'civic_ksi_collisions', COUNT(*) FROM civic_ksi_collisions

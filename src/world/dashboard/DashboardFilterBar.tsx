@@ -42,9 +42,10 @@ interface DashboardFilterBarProps {
   onCompareYearsChange: (yearA: number | null, yearB: number | null) => void;
   onRefresh: () => void;
   loading: boolean;
+  hasAnnualData?: boolean;
 }
 
-const FALLBACK_YEARS = [2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018];
+const FALLBACK_YEARS = [2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016];
 
 export function DashboardFilterBar({
   activePillar,
@@ -62,6 +63,7 @@ export function DashboardFilterBar({
   onCompareYearsChange,
   onRefresh,
   loading,
+  hasAnnualData = true,
 }: DashboardFilterBarProps) {
   const activeWardObj = wards.find((w) => w.ward_number === selectedWard);
   const yearsList = availableYears.length > 0 ? availableYears : FALLBACK_YEARS;
@@ -155,7 +157,14 @@ export function DashboardFilterBar({
             ))}
           </select>
 
-          {!isComparing ? (
+          {activePillar === 'parks' || !hasAnnualData ? (
+            <span
+              className="cd-filter-chip"
+              title="This view displays the current City of Toronto spatial inventory"
+            >
+              Current Inventory
+            </span>
+          ) : !isComparing ? (
             <div className="cd-year-group">
               <select
                 className="cd-select cd-select-year"

@@ -177,6 +177,21 @@ try {
     const chartCount = await page.locator('svg.recharts-surface').count();
     assert.ok(chartCount >= 2, `Expected >=2 Recharts graphs on ${p.label}, got ${chartCount}`);
     await checkNoJargon(p.label);
+    if (p.label === 'Infrastructure') {
+      const infraYearOpts = await page.locator('select[aria-label="Select year"] option').allTextContents();
+      assert.ok(infraYearOpts.includes('2016'), `Expected 2016 in Infrastructure years: ${infraYearOpts}`);
+      assert.ok(
+        !infraYearOpts.includes('1990') && !infraYearOpts.includes('2015'),
+        `Infrastructure dropdown must not list pre-2016 years: ${infraYearOpts}`
+      );
+      await page.selectOption('select[aria-label="Select year"]', '2016');
+      await page.waitForTimeout(700);
+      const srKpi2016 = await page.locator('.cd-kpi-card .cd-kpi-value').first().innerText();
+      assert.notEqual(srKpi2016.trim(), '0', 'Expected non-zero 311 requests for Infrastructure 2016');
+      await saveShot(page, 'dash_infra_2016_1440.png');
+      await page.selectOption('select[aria-label="Select year"]', '');
+      await page.waitForTimeout(500);
+    }
     if (p.label === 'Hospitals') {
       await page.waitForSelector('h3:has-text("Toronto Hospital ER Wait Times")', { timeout: 10000 });
       await page.selectOption('select[aria-label="Select ER wait time indicator"]', 'admit_mean_hrs');
