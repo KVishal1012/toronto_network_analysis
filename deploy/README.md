@@ -44,11 +44,21 @@ gcloud builds submit --config cloudbuild.yaml --substitutions=_REGION=northameri
 | `PORT` | `8050` | HTTP bind port (set automatically by Cloud Run / Render) |
 | `WORLD_CORS_ORIGINS` | `http://127.0.0.1:5180,http://localhost:5180` | Comma-separated allowed CORS origins |
 
-### Database Migration to Cloud PostGIS
-```bash
-export WORLD_DATABASE_URL="postgresql://user:pass@host:5432/toronto_world"
-./deploy/cloud_run_migrate.sh
-```
+### Database Migration & Scheduled Sync (Public Cloud)
+1. **Fresh Managed PostGIS Bootstrap** (creates PostGIS + `pg_trgm`, applies `SCHEMA.sql`, ingests all 6 Civic Dashboard pillars + Ontario Health ER Wait Times, and audits health):
+   ```bash
+   export WORLD_DATABASE_URL="postgresql://user:pass@host:5432/toronto_world"
+   ./deploy/bootstrap_dashboard_db.sh
+   ```
+2. **Or migrate existing local PostGIS snapshot**:
+   ```bash
+   export WORLD_DATABASE_URL="postgresql://user:pass@host:5432/toronto_world"
+   ./deploy/cloud_run_migrate.sh
+   ```
+3. **Scheduled Data Sync (GitHub Actions + Render Cron)**:
+   - Configure repository secret `WORLD_DATABASE_URL` in GitHub Settings → Secrets to enable `.github/workflows/nightly-open-data-sync.yml` (runs daily at `08:00 UTC` via `python -m world_engine.ingest.sync_all_dashboard --mode full --json`).
+   - `render.yaml` also provisions `aster-civic-nightly-sync` (Render Cron at `0 8 * * *`).
+   - Inspect sync runs live in the UI under **Sources → Scheduled Sync History** or via `GET /v1/dashboard/sync-status`.
 
 ## 4. Automated CI (`.github/workflows/civic-twin-ci.yml`)
 

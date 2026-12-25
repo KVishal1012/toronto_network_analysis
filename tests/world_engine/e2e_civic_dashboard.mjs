@@ -106,14 +106,23 @@ try {
     assert.ok(ov <= 2, `Horizontal overflow on ${p.label} tab: ${ov}px`);
     const chartCount = await page.locator('svg.recharts-surface').count();
     assert.ok(chartCount >= 2, `Expected >=2 Recharts graphs on ${p.label}, got ${chartCount}`);
+    if (p.label === 'Hospitals') {
+      await page.waitForSelector('h3:has-text("Toronto Hospital ER Wait Times")', { timeout: 10000 });
+      await page.selectOption('select[aria-label="Select ER wait time indicator"]', 'admit_mean_hrs');
+      await page.waitForTimeout(300);
+      await saveShot(page, 'dash_hospitals_er_1440.png');
+    }
     await saveShot(page, p.shot);
   }
 
-  // Provenance modal
+  // Provenance & Scheduled Sync History modal
   await page.click('button:has-text("Sources (")');
   await page.waitForSelector('[role="dialog"]', { timeout: 5000 });
   const srcRows = await page.locator('[role="dialog"] tbody tr').count();
   assert.ok(srcRows >= 20, `Expected >=20 SHA-256 dataset receipts, got ${srcRows}`);
+  await page.click('[role="dialog"] button:has-text("Scheduled Sync History")');
+  await page.waitForSelector('[role="dialog"] td:has-text("scheduled_fast")', { timeout: 8000 });
+  await saveShot(page, 'dash_sync_modal_1440.png');
   await page.click('[role="dialog"] button:has-text("Close")');
 
   // Switch to 3D Twin & back to Civic Dashboard

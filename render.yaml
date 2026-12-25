@@ -14,12 +14,29 @@ services:
     envVars:
       - key: WORLD_SERVE_STATIC
         value: "1"
+      - key: VITE_EDITION
+        value: "planning"
       - key: WORLD_DATABASE_URL
         fromDatabase:
           name: aster-civic-postgis
           property: connectionString
       - key: WORLD_CORS_ORIGINS
         value: "https://aster-civic-twin.onrender.com"
+
+  - type: cron
+    name: aster-civic-nightly-sync
+    runtime: docker
+    dockerfilePath: ./Dockerfile.world
+    dockerContext: .
+    branch: toronto-3d-intelligence
+    region: ohio
+    schedule: "0 8 * * *"
+    dockerCommand: python -m world_engine.ingest.sync_all_dashboard --mode full --json
+    envVars:
+      - key: WORLD_DATABASE_URL
+        fromDatabase:
+          name: aster-civic-postgis
+          property: connectionString
 
 databases:
   - name: aster-civic-postgis

@@ -40,12 +40,14 @@ from shapely.geometry import MultiPolygon, Point, Polygon, shape
 from shapely.ops import transform
 
 from world_engine.config import DATA_DIR, DISPLAY_SRID, METRIC_SRID
+from world_engine.core.er_wait_times import sync_ontario_er_wait_times
 from world_engine.db import apply_schema, get_connection
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("civic_dashboard_ingest")
 
 CACHE_DIR = DATA_DIR / "civic-dashboard-source"
+_REFRESH_CACHE = False
 CKAN_TO = "https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action"
 ONTARIO_HOSPITALS_CSV = (
     "https://data.ontario.ca/dataset/10c5ed66-95d1-48c0-b0e0-25920e54b8e8/"
@@ -73,7 +75,7 @@ def _download_cached(dataset_id: str, filename: str, url: str, *, timeout_s: flo
     ds_dir = CACHE_DIR / dataset_id
     ds_dir.mkdir(parents=True, exist_ok=True)
     dest = ds_dir / filename
-    if not dest.exists() or dest.stat().st_size == 0:
+    if _REFRESH_CACHE or not dest.exists() or dest.stat().st_size == 0:
         log.info("Downloading %s -> %s", url, dest.name)
         tmp = dest.with_suffix(dest.suffix + ".part")
         with httpx.stream("GET", url, timeout=timeout_s, follow_redirects=True, headers=HTTP_HEADERS) as resp:
@@ -1273,6 +1275,10 @@ def ingest_hospitals(conn: Any) -> dict[str, Any]:
         )
     conn.commit()
     out["ems_performance_rows"] = len(ems_rows)
+    try:
+        out["er_wait_times"] = sync_ontario_er_wait_times()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Ontario Health ER wait-times sync warning: %s", exc)
     log.info("Hospitals & EMS loaded: %s", out)
     return out
 
@@ -1455,7 +1461,14 @@ def ingest_parks(conn: Any) -> dict[str, Any]:
     return out
 
 
-def run_civic_dashboard_ingest(pillars: list[str] | None = None, dsn: str | None = None) -> dict[str, Any]:
+def run_civic_dashboard_ingest(
+    pillars: list[str] | None = None,
+    dsn: str | None = None,
+    *,
+    refresh_cache: bool = False,
+) -> dict[str, Any]:
+    global _REFRESH_CACHE
+    _REFRESH_CACHE = refresh_cache
     t0 = time.perf_counter()
     apply_schema(dsn)
     selected = set(p.strip().lower() for p in (pillars or ["all"]))
@@ -1510,9 +1523,14 @@ def main() -> None:
         default="all",
         help="Comma-separated list: all,wards,roads,transit,waste,infra,hospitals,parks",
     )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Force re-download of portal files instead of reusing cached files",
+    )
     args = parser.parse_args()
     pillars = [x.strip() for x in args.pillars.split(",") if x.strip()]
-    summary = run_civic_dashboard_ingest(pillars)
+    summary = run_civic_dashboard_ingest(pillars, refresh_cache=args.refresh)
     print(json.dumps(summary, indent=2, default=str))
 
 

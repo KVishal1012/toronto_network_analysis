@@ -319,6 +319,77 @@ export interface InfrastructureResponse {
   provenance: Record<string, ProvenanceBadge>;
 }
 
+export interface ErHospitalRow {
+  org_id: number;
+  org_name: string;
+  ward_number: number | null;
+  neighbourhood_name: string | null;
+  pia_mean_hrs: number | null;
+  pia_p90_hrs: number | null;
+  pia_cases: number | null;
+  low_mean_hrs: number | null;
+  low_pct_target: number | null;
+  nah_mean_hrs: number | null;
+  nah_pct_target: number | null;
+  admit_mean_hrs: number | null;
+  admit_p90_hrs: number | null;
+  admit_pct_target: number | null;
+}
+
+export interface ErMonthlyPoint {
+  period: string;
+  toronto_pia?: number | null;
+  ontario_pia?: number | null;
+  toronto_l?: number | null;
+  ontario_l?: number | null;
+  toronto_nah?: number | null;
+  ontario_nah?: number | null;
+  toronto_a?: number | null;
+  ontario_a?: number | null;
+}
+
+export interface ErWaitTimesSummary {
+  latest_period: string | null;
+  source_status: string;
+  scope_note?: string | null;
+  fetched_at?: string | null;
+  ontario_benchmark: Record<
+    string,
+    {
+      mean_hrs: number | null;
+      p90_hrs: number | null;
+      pct_within_target: number | null;
+      target_hrs: number | null;
+    }
+  >;
+  toronto_summary: {
+    reporting_eds: number;
+    avg_pia_hrs: number | null;
+    avg_admit_hrs: number | null;
+    total_monthly_visits: number;
+  };
+  hospitals_latest: ErHospitalRow[];
+  monthly_trend: ErMonthlyPoint[];
+  provenance?: ProvenanceBadge | null;
+}
+
+export interface SyncRunRow {
+  run_id: string;
+  started_at: string | null;
+  finished_at: string | null;
+  status: string;
+  mode: string;
+  datasets_updated: string[];
+  summary: Record<string, unknown>;
+}
+
+export interface SyncStatusResponse {
+  total_datasets: number;
+  verified_sha256_count: number;
+  latest_retrieved_at: string | null;
+  runs: SyncRunRow[];
+}
+
 export interface HospitalsResponse {
   pillar: 'hospitals';
   scope: ScopeInfo;
@@ -348,6 +419,7 @@ export interface HospitalsResponse {
     CTAS_3?: number;
   }>;
   prehospital_trend: Array<{ year: number; requests?: number; transports?: number }>;
+  er_wait_times?: ErWaitTimesSummary;
   facilities: Array<{
     facility_id: string;
     name: string;

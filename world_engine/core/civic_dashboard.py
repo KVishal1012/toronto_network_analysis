@@ -15,6 +15,7 @@ from typing import Any
 
 from world_engine.core.bikeshare_live import get_live_bikeshare_feed
 from world_engine.core.civic_workbench import load_citywide_road_restrictions_cached
+from world_engine.core.er_wait_times import get_er_wait_times_summary
 from world_engine.core.live_transit import get_live_ttc_feed
 from world_engine.core.traffic_cameras import query_traffic_cameras
 from world_engine.db import get_connection
@@ -38,6 +39,7 @@ _DASHBOARD_DATASET_IDS = (
     "toronto-ambulance-stations",
     "toronto-ems-response-time",
     "toronto-prehospital-metrics",
+    "ontario-health-ed-wait-times",
     "toronto-green-spaces",
     "toronto-park-facilities",
     "toronto-street-trees",
@@ -1614,6 +1616,7 @@ def get_pillar_hospitals(
                     ph_by_yr[yr]["transports"] = int(_num(r["metric_value"]))
             prehospital_trend = list(ph_by_yr.values())
 
+    er_wait_times = get_er_wait_times_summary(ward_number=ward_number, neighbourhood=neighbourhood, dsn=dsn)
     latest_rt = ems_rt_trend[-1] if ems_rt_trend else {}
     map_points = [
         {"id": f["facility_id"], "label": f["name"], "category": f["facility_type"], "lon": f["lon"], "lat": f["lat"]}
@@ -1630,13 +1633,14 @@ def get_pillar_hospitals(
             {"id": "hospitals", "label": "Hospital Sites", "display_value": f"{type_map.get('hospital', 0):,}", "sublabel": "Ontario MOHSERLO verified", "provenance": _prov(receipts, "ontario-mohserlo", "Official registry")},
             {"id": "all_health", "label": "Health Facilities", "display_value": f"{sum(type_map.values()):,}", "sublabel": f"{type_map.get('community_health', 0)} community · {type_map.get('ltc', 0)} LTC", "provenance": _prov(receipts, "ontario-mohserlo", "Official registry")},
             {"id": "ems_stations", "label": "Ambulance Stations", "display_value": f"{type_map.get('ambulance_station', 0):,}", "sublabel": "Toronto Paramedic Services", "provenance": _prov(receipts, "toronto-ambulance-stations", "Current")},
-            {"id": "ems_ctas1", "label": "EMS CTAS 1 Compliance", "display_value": f"{latest_rt.get('CTAS_1', '—')}%", "sublabel": f"Target {latest_rt.get('CTAS_1_target', 75)}% ({latest_rt.get('year', '')})", "provenance": _prov(receipts, "toronto-ems-response-time", "2013–2025")},
+            {"id": "ems_ctas1", "label": "EMS CTAS 1 Compliance", "display_value": f"{latest_rt.get('CTAS_1', '—')}%", "sublabel": f"Target {latest_rt.get('CTAS_1_target', 75)}% ({latest_rt.get('year', '')}) · Avg ED PIA {er_wait_times.get('toronto_summary', {}).get('avg_pia_hrs') or '—'}h", "provenance": _prov(receipts, "toronto-ems-response-time", "2013–2025")},
         ],
         "by_type": by_type,
         "by_ward": by_ward,
         "by_neighbourhood": by_neighbourhood,
         "ems_response_trend": ems_rt_trend,
         "prehospital_trend": prehospital_trend,
+        "er_wait_times": er_wait_times,
         "facilities": [f for f in facilities_dir if f["facility_type"] in ("hospital", "ambulance_station", "community_health")][:120],
         "map_points": map_points,
         "provenance": {
@@ -1644,6 +1648,7 @@ def get_pillar_hospitals(
             "ambulance": _prov(receipts, "toronto-ambulance-stations", "Current"),
             "ems_rt": _prov(receipts, "toronto-ems-response-time", "2013–2025"),
             "prehospital": _prov(receipts, "toronto-prehospital-metrics", "2014–2025"),
+            "er_wait_times": er_wait_times.get("provenance"),
         },
     }
 
@@ -1821,4 +1826,49 @@ def get_pillar_parks(
             "facilities": _prov(receipts, "toronto-park-facilities", "Current"),
             "trees": _prov(receipts, "toronto-street-trees", "Current inventory"),
         },
+    }
+
+
+def get_sync_status(dsn: str | None = None, *, limit: int = 12) -> dict[str, Any]:
+    """Return recent automated/manual open-data sync runs and overall dataset receipt status."""
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT run_id, started_at, finished_at, mode, datasets_updated, summary_json
+                FROM open_data_sync_runs
+                ORDER BY started_at DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            runs = []
+            for r in cur.fetchall():
+                runs.append(
+                    {
+                        "run_id": r["run_id"],
+                        "started_at": r["started_at"].isoformat() if r["started_at"] else None,
+                        "finished_at": r["finished_at"].isoformat() if r["finished_at"] else None,
+                        "status": "completed" if r["finished_at"] else "running_or_incomplete",
+                        "mode": r["mode"],
+                        "datasets_updated": r["datasets_updated"] or [],
+                        "summary": r["summary_json"] or {},
+                    }
+                )
+
+            cur.execute(
+                """
+                SELECT COUNT(*)::int AS total_datasets,
+                       COUNT(*) FILTER (WHERE content_sha256 IS NOT NULL AND content_sha256 <> '')::int AS verified_sha,
+                       MAX(retrieved_at) AS latest_retrieved_at
+                FROM datasets
+                """
+            )
+            ds = cur.fetchone() or {"total_datasets": 0, "verified_sha": 0, "latest_retrieved_at": None}
+
+    return {
+        "total_datasets": int(ds["total_datasets"]),
+        "verified_sha256_count": int(ds["verified_sha"]),
+        "latest_retrieved_at": ds["latest_retrieved_at"].isoformat() if ds.get("latest_retrieved_at") else None,
+        "runs": runs,
     }

@@ -1,6 +1,8 @@
 # ASTER Civic Twin — Staging Multi-Stage Container
 FROM node:22-slim AS frontend-builder
 WORKDIR /app
+ARG VITE_EDITION=planning
+ENV VITE_EDITION=${VITE_EDITION}
 COPY package.json package-lock.json* ./
 RUN npm ci
 COPY tsconfig.json vite.world.config.ts world.html ./
@@ -33,6 +35,7 @@ RUN pip install --no-cache-dir \
     "uvicorn[standard]>=0.32,<1"
 
 COPY world_engine ./world_engine
+COPY deploy ./deploy
 COPY docs/toronto-3d-intelligence/SCHEMA.sql ./docs/toronto-3d-intelligence/SCHEMA.sql
 COPY --from=frontend-builder /app/dist-world ./dist-world
 

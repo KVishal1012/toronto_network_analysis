@@ -1,5 +1,6 @@
 /**
- * Hospitals & Health Pillar — MOHSERLO Providers, EMS Response Time Standards & Hospital Directory.
+ * Hospitals & Health Pillar — Official Ontario Health ER Wait Times,
+ * MOHSERLO Providers, EMS Response Time Standards & Hospital Directory.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useMemo, useState } from 'react';
@@ -26,6 +27,53 @@ import type { DashboardMeta, DashboardTheme, GeoLevel, HospitalsResponse } from 
 
 const TYPE_COLORS = ['#dc2626', '#2563eb', '#0d9488', '#d97706', '#7c3aed', '#64748b'];
 
+type ErMetricKey = 'pia_mean_hrs' | 'low_mean_hrs' | 'nah_mean_hrs' | 'admit_mean_hrs';
+
+const ER_METRICS: Record<
+  ErMetricKey,
+  {
+    label: string;
+    short: string;
+    benchmarkKey: 'PIA' | 'L' | 'NAH' | 'A';
+    torTrendKey: 'toronto_pia' | 'toronto_l' | 'toronto_nah' | 'toronto_a';
+    onTrendKey: 'ontario_pia' | 'ontario_l' | 'ontario_nah' | 'ontario_a';
+    color: string;
+  }
+> = {
+  pia_mean_hrs: {
+    label: 'Doctor Initial Assessment (PIA)',
+    short: 'Doctor Assessment',
+    benchmarkKey: 'PIA',
+    torTrendKey: 'toronto_pia',
+    onTrendKey: 'ontario_pia',
+    color: '#dc2626',
+  },
+  low_mean_hrs: {
+    label: 'Low Urgency ED Stay (4h Target)',
+    short: 'Low Urgency',
+    benchmarkKey: 'L',
+    torTrendKey: 'toronto_l',
+    onTrendKey: 'ontario_l',
+    color: '#0284c7',
+  },
+  nah_mean_hrs: {
+    label: 'High Urgency Non-Admitted (8h Target)',
+    short: 'High Urgency',
+    benchmarkKey: 'NAH',
+    torTrendKey: 'toronto_nah',
+    onTrendKey: 'ontario_nah',
+    color: '#d97706',
+  },
+  admit_mean_hrs: {
+    label: 'Admitted Patients Total Stay (8h Target)',
+    short: 'Admitted Stay',
+    benchmarkKey: 'A',
+    torTrendKey: 'toronto_a',
+    onTrendKey: 'ontario_a',
+    color: '#7c3aed',
+  },
+};
+
 interface HospitalsViewProps {
   data: HospitalsResponse;
   meta: DashboardMeta;
@@ -50,6 +98,7 @@ export function HospitalsView({
   onSelectNeighbourhood,
 }: HospitalsViewProps) {
   const [search, setSearch] = useState('');
+  const [erMetric, setErMetric] = useState<ErMetricKey>('pia_mean_hrs');
   const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
   const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
 
@@ -77,11 +126,178 @@ export function HospitalsView({
       : data.facilities;
   }, [data.facilities, search]);
 
+  const er = data.er_wait_times;
+  const erInfo = ER_METRICS[erMetric];
+  const benchObj = er?.ontario_benchmark?.[erInfo.benchmarkKey];
+  const erBarData = useMemo(() => {
+    if (!er?.hospitals_latest) return [];
+    return [...er.hospitals_latest]
+      .filter((h) => h[erMetric] != null)
+      .sort((a, b) => Number(b[erMetric] ?? 0) - Number(a[erMetric] ?? 0))
+      .map((h) => ({
+        ...h,
+        short_name: h.org_name
+          .replace('Scarborough Health - ', 'SHN ')
+          .replace('Unity Health - ', '')
+          .replace('UHN - ', 'UHN ')
+          .replace('Sinai Health - ', '')
+          .replace('William Osler - ', '')
+          .replace('Trillium Health - ', 'THP ')
+          .replace(' Hospital', ''),
+        val: Number(h[erMetric] ?? 0),
+      }));
+  }, [er, erMetric]);
+
   return (
     <>
       <div className="cd-kpi-grid-4">
         {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
       </div>
+
+      {er && er.hospitals_latest.length > 0 && (
+        <>
+          {er.scope_note && (
+            <div className="cd-note-banner">ℹ️ {er.scope_note}</div>
+          )}
+          <div className="cd-grid-2">
+            <ChartCard
+              title={`Toronto Hospital ER Wait Times (${er.latest_period ?? 'Latest'})`}
+              subtitle={`${erInfo.label} · Click bar to filter hospital's ward`}
+              provenance={er.provenance ?? undefined}
+              theme={theme}
+              csvRows={er.hospitals_latest as unknown as Record<string, unknown>[]}
+              csvFilename={`toronto-er-wait-times-${er.latest_period ?? 'latest'}.csv`}
+              headerRight={
+                <select
+                  className="cd-select"
+                  aria-label="Select ER wait time indicator"
+                  value={erMetric}
+                  onChange={(e) => setErMetric(e.target.value as ErMetricKey)}
+                >
+                  {Object.entries(ER_METRICS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v.short}
+                    </option>
+                  ))}
+                </select>
+              }
+            >
+              <div style={{ width: '100%', height: 360 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={erBarData} layout="vertical" margin={{ left: 10, right: 20, top: 22, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                    <XAxis type="number" unit="h" tick={{ fill: tickFill, fontSize: 11 }} />
+                    <YAxis type="category" dataKey="short_name" width={168} tick={{ fill: tickFill, fontSize: 10 }} />
+                    <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(1)} hrs`, erInfo.short]} />
+                    {benchObj?.mean_hrs != null && (
+                      <ReferenceLine
+                        x={benchObj.mean_hrs}
+                        stroke={theme === 'dark' ? '#2dd4bf' : '#0f766e'}
+                        strokeDasharray="4 4"
+                        label={{
+                          value: `Ontario Avg ${benchObj.mean_hrs}h`,
+                          fill: theme === 'dark' ? '#2dd4bf' : '#0f766e',
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          position: 'top',
+                          dy: -4,
+                        }}
+                      />
+                    )}
+                    <Bar
+                      dataKey="val"
+                      name={erInfo.short}
+                      radius={[0, 4, 4, 0]}
+                      cursor="pointer"
+                      onClick={(entry) => {
+                        const p = (entry as { payload?: { ward_number?: number | null } })?.payload;
+                        const wn = p?.ward_number;
+                        if (wn != null) onSelectWard(selectedWard === wn ? null : wn);
+                      }}
+                    >
+                      {erBarData.map((row) => (
+                        <Cell
+                          key={row.org_id}
+                          fill={selectedWard === row.ward_number ? '#f59e0b' : erInfo.color}
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </ChartCard>
+
+            <ChartCard
+              title={`ER Wait Trend vs Ontario Benchmark (${erInfo.short})`}
+              subtitle={`Monthly mean hours across ${er.toronto_summary.reporting_eds} Toronto EDs vs Province (${er.toronto_summary.total_monthly_visits.toLocaleString()} monthly visits).`}
+              provenance={er.provenance ?? undefined}
+              theme={theme}
+              csvRows={er.monthly_trend as unknown as Record<string, unknown>[]}
+              csvFilename="toronto-vs-ontario-er-trend.csv"
+            >
+              <div style={{ width: '100%', height: 360 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={er.monthly_trend} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                    <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={16} />
+                    <YAxis unit="h" tick={{ fill: tickFill, fontSize: 11 }} />
+                    <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(2)} hrs`]} />
+                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    <Line type="monotone" dataKey={erInfo.torTrendKey} name="Toronto ED Avg" stroke={erInfo.color} strokeWidth={2.4} dot={{ r: 2.5 }} />
+                    <Line type="monotone" dataKey={erInfo.onTrendKey} name="Ontario Avg" stroke="#0f766e" strokeWidth={2.2} strokeDasharray="5 3" dot={{ r: 2 }} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </ChartCard>
+          </div>
+
+          <ChartCard
+            title={`Toronto Emergency Departments Scorecard (${er.latest_period ?? 'Latest'})`}
+            subtitle="Official Ontario Health (HQO) monthly ER wait times, target compliance %, and patient volumes."
+            provenance={er.provenance ?? undefined}
+            showImageExport={false}
+            csvRows={er.hospitals_latest as unknown as Record<string, unknown>[]}
+            csvFilename={`toronto-er-scorecard-${er.latest_period ?? 'latest'}.csv`}
+          >
+            <div className="cd-table-wrap">
+              <table className="cd-table">
+                <thead>
+                  <tr>
+                    <th>Hospital Emergency Department</th>
+                    <th>Ward</th>
+                    <th className="cd-num">PIA Mean</th>
+                    <th className="cd-num">PIA 90th</th>
+                    <th className="cd-num">Low ≤ 4h</th>
+                    <th className="cd-num">High ≤ 8h</th>
+                    <th className="cd-num">Admit Mean</th>
+                    <th className="cd-num">Monthly Visits</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {er.hospitals_latest.map((h) => (
+                    <tr
+                      key={h.org_id}
+                      className={h.ward_number ? 'clickable' : undefined}
+                      onClick={() => {
+                        if (h.ward_number) onSelectWard(selectedWard === h.ward_number ? null : h.ward_number);
+                      }}
+                    >
+                      <td style={{ fontWeight: 600 }}>{h.org_name}</td>
+                      <td>{h.ward_number ? `W${h.ward_number}` : '—'}</td>
+                      <td className="cd-num">{h.pia_mean_hrs != null ? `${h.pia_mean_hrs}h` : '—'}</td>
+                      <td className="cd-num">{h.pia_p90_hrs != null ? `${h.pia_p90_hrs}h` : '—'}</td>
+                      <td className="cd-num">{h.low_pct_target != null ? `${h.low_pct_target}%` : '—'}</td>
+                      <td className="cd-num">{h.nah_pct_target != null ? `${h.nah_pct_target}%` : '—'}</td>
+                      <td className="cd-num">{h.admit_mean_hrs != null ? `${h.admit_mean_hrs}h` : '—'}</td>
+                      <td className="cd-num">{h.pia_cases != null ? h.pia_cases.toLocaleString() : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </ChartCard>
+        </>
+      )}
 
       <div className="cd-grid-2">
         <ChartCard

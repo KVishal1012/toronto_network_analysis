@@ -4,11 +4,13 @@
  */
 import type {
   DashboardMeta,
+  ErWaitTimesSummary,
   HospitalsResponse,
   InfrastructureResponse,
   OverviewResponse,
   ParksResponse,
   RoadsResponse,
+  SyncStatusResponse,
   TransitResponse,
   WasteResponse,
 } from './dashboardTypes';
@@ -57,6 +59,13 @@ export const dashboardApi = {
     fetchJson<HospitalsResponse>(`/v1/dashboard/hospitals${buildParams(filters)}`, signal),
   getParks: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
     fetchJson<ParksResponse>(`/v1/dashboard/parks${buildParams(filters)}`, signal),
+  getErWaitTimes: (filters?: DashboardQueryFilters & { forceRefresh?: boolean }, signal?: AbortSignal) => {
+    const base = `/v1/civic/er-wait-times${buildParams(filters)}`;
+    const url = filters?.forceRefresh ? `${base}${base.includes('?') ? '&' : '?'}force_refresh=true` : base;
+    return fetchJson<ErWaitTimesSummary>(url, signal);
+  },
+  getSyncStatus: (signal?: AbortSignal) =>
+    fetchJson<SyncStatusResponse>('/v1/dashboard/sync-status', signal),
   refreshLiveBikeshare: () =>
     fetchJson<unknown>('/v1/civic/bikeshare-live?force_refresh=true&limit=10'),
 };

@@ -871,3 +871,22 @@ CREATE INDEX IF NOT EXISTS idx_civic_gs_nbhd ON civic_green_spaces (neighbourhoo
 CREATE INDEX IF NOT EXISTS idx_civic_pf_nbhd ON civic_park_facilities (neighbourhood_name);
 CREATE INDEX IF NOT EXISTS idx_civic_ase_nbhd ON civic_ase_cameras (neighbourhood_name);
 CREATE INDEX IF NOT EXISTS idx_civic_bridges_nbhd ON civic_bridges (neighbourhood_name);
+
+CREATE TABLE IF NOT EXISTS civic_er_wait_times (
+    org_id INT NOT NULL,
+    org_name TEXT NOT NULL,
+    period_key TEXT NOT NULL,
+    period_label TEXT NOT NULL,
+    result_type TEXT NOT NULL CHECK (result_type IN ('PIA', 'L', 'NAH', 'A')),
+    wait_mean_hrs DOUBLE PRECISION,
+    wait_p90_hrs DOUBLE PRECISION,
+    pct_within_target DOUBLE PRECISION,
+    target_hrs DOUBLE PRECISION,
+    cases_count INT,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (org_id, period_key, result_type)
+);
+CREATE INDEX IF NOT EXISTS idx_civic_er_type_period ON civic_er_wait_times (result_type, period_key);
+CREATE INDEX IF NOT EXISTS idx_civic_er_org_type ON civic_er_wait_times (org_id, result_type);

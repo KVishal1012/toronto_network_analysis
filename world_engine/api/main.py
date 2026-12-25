@@ -60,7 +60,9 @@ from world_engine.core.civic_dashboard import (
     get_pillar_roads,
     get_pillar_transit,
     get_pillar_waste,
+    get_sync_status,
 )
+from world_engine.core.er_wait_times import get_er_wait_times_summary
 from world_engine.core.civic_digest import get_civic_change_digest, get_project_change_digest
 from world_engine.core.digest_notifier import render_project_digest_email
 from world_engine.core.civic_workbench import (
@@ -1772,6 +1774,26 @@ def civic_bikeshare_live(
 ) -> dict[str, Any]:
     """Return live Bike Share Toronto GBFS station availability."""
     return get_live_bikeshare_feed(force_refresh=force_refresh, limit=limit)
+
+
+@app.get("/v1/civic/er-wait-times")
+def civic_er_wait_times(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    force_refresh: bool = Query(False),
+) -> dict[str, Any]:
+    """Return official Ontario Health (HQO) Emergency Department wait times across Toronto EDs."""
+    return get_er_wait_times_summary(
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+        force_refresh=force_refresh,
+    )
+
+
+@app.get("/v1/dashboard/sync-status")
+def dashboard_sync_status(limit: int = Query(12, ge=1, le=50)) -> dict[str, Any]:
+    """Return recent scheduled/manual open-data sync runs and SHA-256 receipt totals."""
+    return get_sync_status(limit=limit)
 
 
 @app.get("/v1/dashboard/meta")

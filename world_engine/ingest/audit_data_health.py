@@ -46,6 +46,7 @@ REQUIRED_TABLES = (
     "civic_green_spaces",
     "civic_park_facilities",
     "civic_street_trees_ward_summary",
+    "civic_er_wait_times",
 )
 
 GEOMETRY_TABLES = (

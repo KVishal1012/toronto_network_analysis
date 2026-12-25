@@ -88,3 +88,26 @@ def test_bikeshare_live_endpoint_schema() -> None:
     assert "stations_total" in data["summary"]
     assert "bikes_available" in data["summary"]
     assert len(data["stations"]) <= 5
+
+
+def test_er_wait_times_and_sync_status_endpoints() -> None:
+    r_er = client.get("/v1/civic/er-wait-times")
+    assert r_er.status_code == 200
+    er = r_er.json()
+    json.dumps(er, allow_nan=False)
+    assert er["latest_period"] is not None
+    assert len(er["hospitals_latest"]) == 16
+    assert "PIA" in er["ontario_benchmark"]
+    assert len(er["monthly_trend"]) >= 6
+
+    r_hosp = client.get("/v1/dashboard/hospitals")
+    assert r_hosp.status_code == 200
+    hosp = r_hosp.json()
+    assert len(hosp["er_wait_times"]["hospitals_latest"]) == 16
+
+    r_sync = client.get("/v1/dashboard/sync-status")
+    assert r_sync.status_code == 200
+    sync_data = r_sync.json()
+    assert sync_data["total_datasets"] >= 50
+    assert sync_data["verified_sha256_count"] == sync_data["total_datasets"]
+    assert len(sync_data["runs"]) >= 1
