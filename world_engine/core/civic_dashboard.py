@@ -14,21 +14,25 @@ import math
 from typing import Any
 
 from world_engine.core.bikeshare_live import get_live_bikeshare_feed
-from world_engine.core.civic_workbench import load_citywide_road_restrictions_cached
+from world_engine.core.road_restrictions_live import load_citywide_road_restrictions_cached
 from world_engine.core.er_wait_times import get_er_wait_times_summary
 from world_engine.core.live_transit import get_live_ttc_feed
-from world_engine.core.traffic_cameras import query_traffic_cameras
 from world_engine.db import get_connection
 
 _DASHBOARD_DATASET_IDS = (
     "toronto-city-wards",
     "toronto-ksi-collisions",
     "toronto-ase-cameras",
+    "toronto-cycling-network",
+    "toronto-traffic-volumes",
     "toronto-ttc-subway-delays",
     "toronto-ttc-bus-delays",
     "toronto-ttc-streetcar-delays",
+    "toronto-ttc-lrt-delays",
+    "toronto-ttc-ridership",
     "toronto-litter-bins",
     "toronto-street-receptacles",
+    "toronto-park-waste-assets",
     "toronto-waste-schedule",
     "toronto-311-requests",
     "toronto-watermain-breaks",
@@ -126,6 +130,19 @@ def _year_bounds_clause(col: str, year_from: int | None, year_to: int | None) ->
     return (" AND ".join(clauses), params)
 
 
+def _traffic_camera_count(dsn: str | None = None) -> int:
+    try:
+        with get_connection(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT to_regclass('public.traffic_cameras') AS reg")
+                if not (cur.fetchone() or {}).get("reg"):
+                    return 0
+                cur.execute("SELECT COUNT(*)::int AS cnt FROM traffic_cameras")
+                return int((cur.fetchone() or {}).get("cnt") or 0)
+    except Exception:
+        return 0
+
+
 def _live_ops_snapshot(*, force_refresh: bool = False) -> dict[str, Any]:
     """Gather lightweight live ops strip across Road Restrictions, TTC, Bike Share, and Traffic Cams."""
     roads_data = load_citywide_road_restrictions_cached()
@@ -136,8 +153,7 @@ def _live_ops_snapshot(*, force_refresh: bool = False) -> dict[str, Any]:
 
     ttc = get_live_ttc_feed(force_refresh=force_refresh)
     bikeshare = get_live_bikeshare_feed(force_refresh=force_refresh, limit=0)
-    cams = query_traffic_cameras(limit=1)
-    cam_total = int(cams.get("total") or 0)
+    cam_total = _traffic_camera_count()
 
     return {
         "road_restrictions": {
@@ -821,7 +837,10 @@ def get_pillar_roads(
 
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
-            receipts = _get_dataset_receipts(cur, ("toronto-ksi-collisions", "toronto-ase-cameras"))
+            receipts = _get_dataset_receipts(
+                cur,
+                ("toronto-ksi-collisions", "toronto-ase-cameras", "toronto-cycling-network", "toronto-traffic-volumes"),
+            )
             nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
             w_clause = "1=1"
             params: list[Any] = []
@@ -935,6 +954,87 @@ def get_pillar_roads(
             )
             by_neighbourhood = [dict(r) for r in cur.fetchall()]
 
+            # Cycling Network enrichments (Ward / Neighbourhood scoped)
+            cur.execute(
+                """
+                SELECT COALESCE(ROUND(SUM(length_km)::numeric, 1)::float, 0.0) AS total_km,
+                       COUNT(*)::int AS segments
+                FROM civic_cycling_network
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            cyc_tot = cur.fetchone() or {"total_km": 0.0, "segments": 0}
+            cur.execute(
+                """
+                SELECT COALESCE(NULLIF(infra_type, ''), 'Cycling Route') AS name,
+                       ROUND(SUM(length_km)::numeric, 1)::float AS km
+                FROM civic_cycling_network
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                GROUP BY 1
+                ORDER BY km DESC
+                LIMIT 10
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            cyc_by_type = [dict(r) for r in cur.fetchall()]
+            cur.execute(
+                """
+                SELECT w.ward_number, w.ward_name,
+                       ROUND(COALESCE(SUM(c.length_km), 0)::numeric, 1)::float AS km
+                FROM toronto_wards w
+                LEFT JOIN civic_cycling_network c ON c.ward_number = w.ward_number
+                GROUP BY w.ward_number, w.ward_name
+                ORDER BY km DESC
+                """
+            )
+            cyc_by_ward = [dict(r) for r in cur.fetchall()]
+
+            # Midblock Traffic Volumes & Speeds
+            cur.execute(
+                """
+                SELECT COUNT(*)::int AS total_sites,
+                       ROUND(AVG(avg_daily_vol)::numeric, 0)::int AS avg_daily_vol,
+                       ROUND(AVG(avg_speed)::numeric, 1)::float AS avg_speed,
+                       ROUND(AVG(p85_speed)::numeric, 1)::float AS avg_p85_speed
+                FROM civic_traffic_volumes
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            tv_tot = cur.fetchone() or {"total_sites": 0, "avg_daily_vol": 0, "avg_speed": None, "avg_p85_speed": None}
+            cur.execute(
+                """
+                SELECT count_id, location_name, avg_daily_vol, avg_weekday_vol,
+                       ROUND(avg_speed::numeric, 1)::float AS avg_speed,
+                       ROUND(p85_speed::numeric, 1)::float AS p85_speed,
+                       ward_number, neighbourhood_name
+                FROM civic_traffic_volumes
+                WHERE avg_daily_vol IS NOT NULL
+                  AND ((%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                    OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int)))
+                ORDER BY avg_daily_vol DESC
+                LIMIT 12
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            tv_busiest = [dict(r) for r in cur.fetchall()]
+            cur.execute(
+                """
+                SELECT w.ward_number, w.ward_name,
+                       ROUND(COALESCE(AVG(t.avg_daily_vol), 0)::numeric, 0)::int AS avg_daily_vol,
+                       COUNT(t.count_id)::int AS sites
+                FROM toronto_wards w
+                LEFT JOIN civic_traffic_volumes t ON t.ward_number = w.ward_number
+                GROUP BY w.ward_number, w.ward_name
+                ORDER BY avg_daily_vol DESC
+                """
+            )
+            tv_by_ward = [dict(r) for r in cur.fetchall()]
+
     # Live road restriction breakdowns
     by_severity: dict[str, int] = {}
     by_road_class: dict[str, int] = {}
@@ -976,7 +1076,7 @@ def get_pillar_roads(
             "lat": a["lat"],
         })
 
-    cams = query_traffic_cameras(limit=1)
+    cam_total = _traffic_camera_count(dsn)
     scope_roads: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
     if nbhd_name:
         scope_roads["note"] = f"Serious collision counts and speed cameras are exact for {nbhd_name}. Live road closures are citywide."
@@ -986,12 +1086,26 @@ def get_pillar_roads(
         "kpis": [
             {"id": "ksi_total", "label": "Serious & Fatal Collisions", "display_value": f"{totals['total']:,}", "sublabel": f"{totals['fatal']:,} fatal collisions", "provenance": _prov(receipts, "toronto-ksi-collisions", "2006–present")},
             {"id": "ksi_ped_cyc", "label": "Pedestrians & Cyclists", "display_value": f"{totals['ped'] + totals['cyc']:,}", "sublabel": f"{totals['ped']:,} pedestrians · {totals['cyc']:,} cyclists", "provenance": _prov(receipts, "toronto-ksi-collisions", "2006–present")},
-            {"id": "ase_cams", "label": "Speed Cameras", "display_value": f"{len(ase_points):,}", "sublabel": "Active automated speed camera sites", "provenance": _prov(receipts, "toronto-ase-cameras", "Current")},
-            {"id": "live_closures", "label": "Active Road Closures", "display_value": f"{len(live_items):,}", "sublabel": f"{by_severity.get('High', 0)} high impact · {int(cams.get('total') or 0)} traffic cameras", "provenance": {"dataset_id": "road-restrictions-v3", "source": "City of Toronto Live Feed", "title": "Live Road Restrictions", "coverage": "Live", "synced_at": road_receipt.get("retrieved_at"), "sha256_prefix": str(road_receipt.get("sha256") or "")[:16], "source_url": road_receipt.get("source_url")}},
+            {"id": "ase_cams", "label": "Speed Cameras", "display_value": f"{len(ase_points):,}", "sublabel": f"Active cameras · {cyc_tot['total_km']} km bike lanes", "provenance": _prov(receipts, "toronto-ase-cameras", "Current")},
+            {"id": "live_closures", "label": "Active Road Closures", "display_value": f"{len(live_items):,}", "sublabel": f"{by_severity.get('High', 0)} high impact · {cam_total} traffic cameras", "provenance": {"dataset_id": "road-restrictions-v3", "source": "City of Toronto Live Feed", "title": "Live Road Restrictions", "coverage": "Live", "synced_at": road_receipt.get("retrieved_at"), "sha256_prefix": str(road_receipt.get("sha256") or "")[:16], "source_url": road_receipt.get("source_url")}},
         ],
         "annual_trend": annual_trend,
         "by_ward": by_ward,
         "by_neighbourhood": by_neighbourhood,
+        "cycling_summary": {
+            "total_km": cyc_tot["total_km"],
+            "segments": cyc_tot["segments"],
+            "by_type": cyc_by_type,
+            "by_ward": cyc_by_ward,
+        },
+        "traffic_volumes": {
+            "total_sites": tv_tot["total_sites"],
+            "avg_daily_vol": tv_tot["avg_daily_vol"],
+            "avg_speed": tv_tot["avg_speed"],
+            "avg_p85_speed": tv_tot["avg_p85_speed"],
+            "busiest_corridors": tv_busiest,
+            "by_ward": tv_by_ward,
+        },
         "restrictions_by_severity": [{"name": k, "value": v} for k, v in sorted(by_severity.items(), key=lambda x: -x[1])],
         "restrictions_by_road_class": [{"name": k, "value": v} for k, v in sorted(by_road_class.items(), key=lambda x: -x[1])[:8]],
         "closures_table": closures_table,
@@ -999,6 +1113,8 @@ def get_pillar_roads(
         "provenance": {
             "ksi": _prov(receipts, "toronto-ksi-collisions", "2006–present"),
             "ase": _prov(receipts, "toronto-ase-cameras", "Current"),
+            "cycling": _prov(receipts, "toronto-cycling-network", "Current network"),
+            "traffic_volumes": _prov(receipts, "toronto-traffic-volumes", "Latest counts"),
         },
     }
 
@@ -1017,7 +1133,14 @@ def get_pillar_transit(
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
             receipts = _get_dataset_receipts(
-                cur, ("toronto-ttc-subway-delays", "toronto-ttc-bus-delays", "toronto-ttc-streetcar-delays")
+                cur,
+                (
+                    "toronto-ttc-subway-delays",
+                    "toronto-ttc-bus-delays",
+                    "toronto-ttc-streetcar-delays",
+                    "toronto-ttc-lrt-delays",
+                    "toronto-ttc-ridership",
+                ),
             )
             yc, yp = _year_bounds_clause("year", year_from, year_to)
             where = f"WHERE {yc}" if yc else ""
@@ -1048,10 +1171,53 @@ def get_pillar_transit(
             for r in cur.fetchall():
                 ym = f"{r['year']}-{int(r['month']):02d}"
                 if ym not in monthly_map:
-                    monthly_map[ym] = {"period": ym, "subway_min": 0, "bus_min": 0, "streetcar_min": 0, "total_incidents": 0}
-                monthly_map[ym][f"{r['mode']}_min"] += int(r["delay_min"])
+                    monthly_map[ym] = {"period": ym, "subway_min": 0, "bus_min": 0, "streetcar_min": 0, "lrt_min": 0, "total_incidents": 0}
+                key_m = f"{r['mode']}_min"
+                monthly_map[ym][key_m] = monthly_map[ym].get(key_m, 0) + int(r["delay_min"])
                 monthly_map[ym]["total_incidents"] += int(r["incidents"])
             monthly_trend = list(monthly_map.values())
+
+            cur.execute(
+                """
+                SELECT period_key, year, month, value, target
+                FROM civic_ttc_ridership
+                WHERE measure_name = 'TTC Monthly Ridership'
+                  AND month IS NOT NULL
+                  AND year >= 2020
+                  AND (%s::int IS NULL OR year >= %s::int)
+                  AND (%s::int IS NULL OR year <= %s::int)
+                ORDER BY year, month
+                """,
+                (year_from, year_from, year_to, year_to),
+            )
+            ridership_monthly = [
+                {
+                    "period": r["period_key"],
+                    "rides": int(round(r["value"])),
+                    "target": int(round(r["target"])) if r.get("target") is not None else None,
+                    "rides_m": round(float(r["value"]) / 1_000_000.0, 2),
+                    "target_m": round(float(r["target"]) / 1_000_000.0, 2) if r.get("target") is not None else None,
+                }
+                for r in cur.fetchall()
+            ]
+            cur.execute(
+                """
+                SELECT period_key, value
+                FROM civic_ttc_ridership
+                WHERE measure_name = 'TTC Average Weekday Ridership'
+                  AND (%s::int IS NULL OR year >= %s::int)
+                  AND (%s::int IS NULL OR year <= %s::int)
+                ORDER BY year DESC, month DESC NULLS LAST
+                LIMIT 1
+                """,
+                (year_from, year_from, year_to, year_to),
+            )
+            wkdy_row = cur.fetchone()
+            ridership_latest = {
+                "monthly_rides": ridership_monthly[-1]["rides"] if ridership_monthly else None,
+                "weekday_rides": int(round(wkdy_row["value"])) if wkdy_row else None,
+                "period": wkdy_row["period_key"] if wkdy_row else (ridership_monthly[-1]["period"] if ridership_monthly else None),
+            }
 
             cur.execute(
                 f"""
@@ -1107,6 +1273,8 @@ def get_pillar_transit(
         ],
         "by_mode": list(by_mode.values()),
         "monthly_trend": monthly_trend,
+        "ridership_monthly": ridership_monthly,
+        "ridership_latest": ridership_latest,
         "top_causes": top_causes,
         "top_routes": top_routes,
         "live_alerts": (ttc_live.get("alerts") or [])[:15],
@@ -1121,6 +1289,8 @@ def get_pillar_transit(
             "subway": _prov(receipts, "toronto-ttc-subway-delays", "2023–present"),
             "bus": _prov(receipts, "toronto-ttc-bus-delays", "2023–present"),
             "streetcar": _prov(receipts, "toronto-ttc-streetcar-delays", "2023–present"),
+            "lrt": _prov(receipts, "toronto-ttc-lrt-delays", "2025–present"),
+            "ridership": _prov(receipts, "toronto-ttc-ridership", "2020–present"),
         },
     }
 
@@ -1136,7 +1306,7 @@ def get_pillar_waste(
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
             receipts = _get_dataset_receipts(
-                cur, ("toronto-litter-bins", "toronto-street-receptacles", "toronto-waste-schedule", "toronto-311-requests", "toronto-capital-budget")
+                cur, ("toronto-litter-bins", "toronto-street-receptacles", "toronto-park-waste-assets", "toronto-waste-schedule", "toronto-311-requests", "toronto-capital-budget")
             )
             nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
             eff_ward = nbhd_ward if nbhd_name else ward_number
@@ -1265,6 +1435,50 @@ def get_pillar_waste(
 
             cur.execute(
                 """
+                SELECT COUNT(*)::int AS total_sites,
+                       COALESCE(SUM(litter_bin_count), 0)::int AS total_litter_bins,
+                       COALESCE(SUM(recycling_bin_count), 0)::int AS total_recycling_bins
+                FROM civic_park_waste_assets
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            pw_tot = cur.fetchone() or {"total_sites": 0, "total_litter_bins": 0, "total_recycling_bins": 0}
+            pw_tot_bins = int(pw_tot["total_litter_bins"]) + int(pw_tot["total_recycling_bins"])
+            pw_rec_pct = round((int(pw_tot["total_recycling_bins"]) / pw_tot_bins) * 100.0, 1) if pw_tot_bins > 0 else 0.0
+
+            cur.execute(
+                """
+                SELECT w.ward_number, w.ward_name,
+                       COALESCE(SUM(p.litter_bin_count), 0)::int AS litter_bins,
+                       COALESCE(SUM(p.recycling_bin_count), 0)::int AS recycling_bins
+                FROM toronto_wards w
+                LEFT JOIN civic_park_waste_assets p ON p.ward_number = w.ward_number
+                GROUP BY w.ward_number, w.ward_name
+                ORDER BY (COALESCE(SUM(p.litter_bin_count), 0) + COALESCE(SUM(p.recycling_bin_count), 0)) DESC
+                """
+            )
+            pw_by_ward = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT park_name, ward_number,
+                       SUM(litter_bin_count)::int AS litter_bins,
+                       SUM(recycling_bin_count)::int AS recycling_bins
+                FROM civic_park_waste_assets
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                GROUP BY park_name, ward_number
+                ORDER BY (SUM(litter_bin_count) + SUM(recycling_bin_count)) DESC
+                LIMIT 12
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            pw_top_parks = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
                 SELECT asset_id, location_desc, collection_freq, lon, lat
                 FROM civic_waste_assets
                 WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
@@ -1301,12 +1515,21 @@ def get_pillar_waste(
         "sw_311_categories": sw_categories,
         "schedule_by_year": schedule_by_year,
         "capital_plan": sw_capital,
+        "park_waste_summary": {
+            "total_sites": pw_tot["total_sites"],
+            "total_litter_bins": pw_tot["total_litter_bins"],
+            "total_recycling_bins": pw_tot["total_recycling_bins"],
+            "recycling_share_pct": pw_rec_pct,
+            "by_ward": pw_by_ward,
+            "top_parks": pw_top_parks,
+        },
         "map_points": map_points,
         "provenance": {
             "bins": _prov(receipts, "toronto-litter-bins", "Current"),
             "requests_311": _prov(receipts, "toronto-311-requests", "2024–2026"),
             "schedule": _prov(receipts, "toronto-waste-schedule", "2023–2026"),
             "capital": _prov(receipts, "toronto-capital-budget", "2026–2035"),
+            "park_waste": _prov(receipts, "toronto-park-waste-assets", "Quarterly"),
         },
     }
 
@@ -1480,10 +1703,16 @@ def get_pillar_infrastructure(
             cur.execute("SELECT ROUND((SUM(amount_thousands_cad) / 1000000.0)::numeric, 2)::float AS total_b FROM civic_capital_budget")
             cap_all_b = _num((cur.fetchone() or {}).get("total_b"))
 
-            cur.execute("SELECT COUNT(*)::int AS cnt FROM citywide_building_permits")
-            permits_total = int((cur.fetchone() or {}).get("cnt") or 0)
-            cur.execute("SELECT COUNT(*)::int AS cnt FROM energy_facilities")
-            energy_total = int((cur.fetchone() or {}).get("cnt") or 0)
+            permits_total = 0
+            cur.execute("SELECT to_regclass('public.citywide_building_permits') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute("SELECT COUNT(*)::int AS cnt FROM citywide_building_permits")
+                permits_total = int((cur.fetchone() or {}).get("cnt") or 0)
+            energy_total = 0
+            cur.execute("SELECT to_regclass('public.energy_facilities') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute("SELECT COUNT(*)::int AS cnt FROM energy_facilities")
+                energy_total = int((cur.fetchone() or {}).get("cnt") or 0)
 
             cur.execute(
                 """
@@ -1987,6 +2216,9 @@ def get_year_comparison(
             cov_er = _covered(
                 "SELECT DISTINCT LEFT(period_key, 4)::int AS y FROM civic_er_wait_times WHERE period_key ~ '^[0-9]{4}' AND LEFT(period_key, 4)::int = ANY(%s)"
             )
+            cov_rider = _covered(
+                "SELECT DISTINCT year::int AS y FROM civic_ttc_ridership WHERE measure_name = 'TTC Monthly Ridership' AND month IS NOT NULL AND year = ANY(%s)"
+            )
 
             # 2. Roads (KSI collisions, scoped to neighbourhood / ward / citywide)
             ksi_agg: dict[int, dict[str, int]] = {
@@ -2185,6 +2417,30 @@ def get_year_comparison(
                 if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
                     er_monthly[mo][y] = _safe_float_opt(r["avg_pia"])
 
+            # 8. TTC Monthly Ridership (citywide)
+            rider_agg: dict[int, int] = {y: 0 for y in years}
+            rider_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            cur.execute(
+                """
+                SELECT year::int AS yr,
+                       month::int AS mo,
+                       ROUND(value)::bigint AS rides
+                FROM civic_ttc_ridership
+                WHERE measure_name = 'TTC Monthly Ridership'
+                  AND month IS NOT NULL
+                  AND year = ANY(%s)
+                """,
+                (yr_list,),
+            )
+            for r in cur.fetchall():
+                y = int(r["yr"])
+                rides = int(r["rides"] or 0)
+                if y in rider_agg:
+                    rider_agg[y] += rides
+                mo = int(r["mo"]) if r.get("mo") is not None else 0
+                if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
+                    rider_monthly[mo][y] += rides
+
     metrics = [
         _compare_metric(
             "roads_ksi",
@@ -2254,6 +2510,16 @@ def get_year_comparison(
             ttc_agg[year_a]["subway"] if year_a in cov_ttc else None,
             ttc_agg[year_b]["subway"] if year_b in cov_ttc else None,
             "down",
+            "All Toronto",
+        ),
+        _compare_metric(
+            "transit_ridership",
+            "transit",
+            "TTC Monthly Ridership Total",
+            "",
+            rider_agg[year_a] if year_a in cov_rider else None,
+            rider_agg[year_b] if year_b in cov_rider else None,
+            "up",
             "All Toronto",
         ),
         _compare_metric(
@@ -2362,6 +2628,7 @@ def get_year_comparison(
             "transit_subway": _build_monthly(transit_subway_monthly, cov_ttc),
             "transit_bus": _build_monthly(transit_bus_monthly, cov_ttc),
             "transit_streetcar": _build_monthly(transit_streetcar_monthly, cov_ttc),
+            "transit_ridership": _build_monthly(rider_monthly, cov_rider),
             "waste": _build_monthly(waste_monthly, cov_311),
             "infrastructure": _build_monthly(infra_monthly, cov_311),
             "infrastructure_open": _build_monthly(infra_open_monthly, cov_311),

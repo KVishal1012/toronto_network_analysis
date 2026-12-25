@@ -692,7 +692,7 @@ CREATE INDEX IF NOT EXISTS idx_civic_ase_geom ON civic_ase_cameras USING GIST (g
 
 CREATE TABLE IF NOT EXISTS civic_ttc_delays (
     id BIGSERIAL PRIMARY KEY,
-    mode TEXT NOT NULL CHECK (mode IN ('subway', 'bus', 'streetcar')),
+    mode TEXT NOT NULL CHECK (mode IN ('subway', 'bus', 'streetcar', 'lrt')),
     report_date DATE NOT NULL,
     year INT NOT NULL,
     month INT NOT NULL,
@@ -890,3 +890,68 @@ CREATE TABLE IF NOT EXISTS civic_er_wait_times (
 );
 CREATE INDEX IF NOT EXISTS idx_civic_er_type_period ON civic_er_wait_times (result_type, period_key);
 CREATE INDEX IF NOT EXISTS idx_civic_er_org_type ON civic_er_wait_times (org_id, result_type);
+
+ALTER TABLE civic_ttc_delays DROP CONSTRAINT IF EXISTS civic_ttc_delays_mode_check;
+ALTER TABLE civic_ttc_delays ADD CONSTRAINT civic_ttc_delays_mode_check CHECK (mode IN ('subway', 'bus', 'streetcar', 'lrt'));
+
+CREATE TABLE IF NOT EXISTS civic_cycling_network (
+    segment_id TEXT PRIMARY KEY,
+    street_name TEXT,
+    infra_type TEXT,
+    installed_year INT,
+    length_km DOUBLE PRECISION NOT NULL DEFAULT 0,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    geom_2952 GEOMETRY(Geometry, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_cycling_ward ON civic_cycling_network (ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_cycling_nbhd ON civic_cycling_network (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_cycling_geom ON civic_cycling_network USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_traffic_volumes (
+    count_id TEXT PRIMARY KEY,
+    location_name TEXT NOT NULL,
+    count_date DATE,
+    avg_daily_vol INT,
+    avg_weekday_vol INT,
+    avg_speed DOUBLE PRECISION,
+    p85_speed DOUBLE PRECISION,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_tvol_ward ON civic_traffic_volumes (ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_tvol_nbhd ON civic_traffic_volumes (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_tvol_geom ON civic_traffic_volumes USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_ttc_ridership (
+    measure_id TEXT NOT NULL,
+    period_key TEXT NOT NULL,
+    year INT NOT NULL,
+    month INT,
+    measure_name TEXT NOT NULL,
+    value DOUBLE PRECISION NOT NULL,
+    target DOUBLE PRECISION,
+    PRIMARY KEY (measure_id, period_key)
+);
+CREATE INDEX IF NOT EXISTS idx_civic_ttc_rider_yr ON civic_ttc_ridership (measure_name, year, month);
+
+CREATE TABLE IF NOT EXISTS civic_park_waste_assets (
+    asset_id TEXT PRIMARY KEY,
+    park_name TEXT,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    litter_bin_type TEXT,
+    litter_bin_count INT NOT NULL DEFAULT 0,
+    recycling_bin_type TEXT,
+    recycling_bin_count INT NOT NULL DEFAULT 0,
+    condition_status TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_park_waste_ward ON civic_park_waste_assets (ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_park_waste_nbhd ON civic_park_waste_assets (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_park_waste_geom ON civic_park_waste_assets USING GIST (geom_2952);

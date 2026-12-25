@@ -36,6 +36,7 @@
     "build:sandbox": "tsc -b && vite build --config vite.sandbox.config.ts",
     "dev:world": "node scripts/prepare-cesium.mjs && vite --config vite.world.config.ts --open /world.html",
     "build:world": "node scripts/prepare-cesium.mjs && tsc -b && vite build --config vite.world.config.ts",
+    "build:civic": "tsc -b && vite build --config vite.world.config.ts && cp dist-world/world.html dist-world/index.html",
     "start:world": "sh scripts/start_world.sh",
     "test:world": ".venv-world/bin/python -m pytest tests/world_engine -v",
     "test:e2e:world": "node tests/world_engine/e2e_civic_twin.mjs",

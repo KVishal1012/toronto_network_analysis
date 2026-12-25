@@ -219,6 +219,68 @@ export function WasteView({
           </div>
         </ChartCard>
       </div>
+
+      {data.park_waste_summary && (
+        <div className="cd-grid-2">
+          <ChartCard
+            title="In-Park Litter vs Recycling Bins by Ward"
+            subtitle={`${data.park_waste_summary.total_sites.toLocaleString()} park bin sites · ${data.park_waste_summary.recycling_share_pct}% recycling share`}
+            provenance={data.provenance.park_waste}
+            theme={theme}
+            csvRows={data.park_waste_summary.by_ward as unknown as Record<string, unknown>[]}
+            csvFilename="toronto-park-waste-bins-by-ward.csv"
+          >
+            <div style={{ width: '100%', height: 260 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.park_waste_summary.by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                  <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
+                  <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
+                  <Tooltip />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Bar dataKey="litter_bins" stackId="bins" name="Litter Bins" fill="#64748b" />
+                  <Bar dataKey="recycling_bins" stackId="bins" name="Recycling Bins" fill="#10b981" radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </ChartCard>
+
+          <ChartCard
+            title="Top Parks by Litter & Recycling Bins"
+            subtitle="City parks with the highest concentration of waste and recycling receptacles."
+            provenance={data.provenance.park_waste}
+            showImageExport={false}
+            csvRows={data.park_waste_summary.top_parks as unknown as Record<string, unknown>[]}
+            csvFilename="toronto-top-park-bins.csv"
+          >
+            <div className="cd-table-wrap" style={{ maxHeight: 260 }}>
+              <table className="cd-table">
+                <thead>
+                  <tr>
+                    <th>Park Name</th>
+                    <th className="cd-num">Ward</th>
+                    <th className="cd-num">Litter Bins</th>
+                    <th className="cd-num">Recycling Bins</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.park_waste_summary.top_parks.map((p, idx) => (
+                    <tr key={`${p.park_name}-${idx}`}>
+                      <td>{p.park_name}</td>
+                      <td className="cd-num">{p.ward_number != null ? `W${p.ward_number}` : '—'}</td>
+                      <td className="cd-num">{p.litter_bins}</td>
+                      <td className="cd-num">{p.recycling_bins}</td>
+                    </tr>
+                  ))}
+                  {data.park_waste_summary.top_parks.length === 0 && (
+                    <tr><td colSpan={4} style={{ color: 'var(--cd-text-subtle)', padding: 14 }}>No park bin records in this filter.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </ChartCard>
+        </div>
+      )}
     </>
   );
 }

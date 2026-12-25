@@ -157,9 +157,13 @@ def sync_ontario_er_wait_times(dsn: str | None = None, *, history_months: int = 
     periods = sorted({str(r.get("Key") or "").strip() for r in all_raw if str(r.get("Key") or "").strip()})
     keep_periods = set(periods[-history_months:]) if history_months > 0 else set(periods)
 
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     raw_bytes = json.dumps(all_raw, sort_keys=True).encode("utf-8")
-    (CACHE_DIR / "ontario-health-ed-wait-times.json").write_bytes(raw_bytes)
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        (CACHE_DIR / "ontario-health-ed-wait-times.json").write_bytes(raw_bytes)
+    except OSError:
+        # Read-only serverless filesystems (e.g. Vercel) persist directly to PostGIS only.
+        pass
     digest = hashlib.sha256(raw_bytes).hexdigest()
 
     dedup: dict[tuple[int, str, str], tuple[Any, ...]] = {}

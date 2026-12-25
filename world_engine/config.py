@@ -49,8 +49,9 @@ YONGE_EGLINTON_PILOT = StudyArea(
 
 
 def get_database_url() -> str:
-    """Return PostgreSQL/PostGIS DSN (defaults to project-local cluster on port 5433)."""
-    return os.environ.get(
-        "WORLD_DATABASE_URL",
-        "postgresql://127.0.0.1:5433/toronto_world",
-    )
+    """Return PostgreSQL/PostGIS DSN (checks hosted env vars before local fallback)."""
+    for var in ("WORLD_DATABASE_URL", "DATABASE_URL", "POSTGRES_URL", "POSTGRES_URL_NON_POOLING"):
+        val = (os.environ.get(var) or "").strip()
+        if val:
+            return val
+    return "postgresql://127.0.0.1:5433/toronto_world"

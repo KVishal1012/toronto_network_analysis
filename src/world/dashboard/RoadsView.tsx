@@ -224,6 +224,71 @@ export function RoadsView({
         </div>
       </ChartCard>
 
+      {(data.cycling_summary || data.traffic_volumes) && (
+        <div className="cd-grid-2">
+          {data.cycling_summary && (
+            <ChartCard
+              title="Cycling Network by Infrastructure Type"
+              subtitle={`${data.cycling_summary.total_km.toLocaleString()} km across ${data.cycling_summary.segments.toLocaleString()} designated segments`}
+              provenance={data.provenance.cycling}
+              theme={theme}
+              csvRows={data.cycling_summary.by_type as unknown as Record<string, unknown>[]}
+              csvFilename="toronto-cycling-network.csv"
+            >
+              <div style={{ width: '100%', height: 270 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={data.cycling_summary.by_type.slice(0, 8)} layout="vertical" margin={{ left: 16, right: 20 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                    <XAxis type="number" unit=" km" tick={{ fill: tickFill, fontSize: 11 }} />
+                    <YAxis type="category" dataKey="name" width={145} tick={{ fill: tickFill, fontSize: 10.5 }} />
+                    <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(1)} km`, 'Bikeway Length']} />
+                    <Bar dataKey="km" name="Length (km)" fill="#16a34a" radius={[0, 4, 4, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </ChartCard>
+          )}
+
+          {data.traffic_volumes && (
+            <ChartCard
+              title="Midblock Traffic Volumes & Vehicle Speeds"
+              subtitle={`${data.traffic_volumes.total_sites.toLocaleString()} count stations · Avg ${data.traffic_volumes.avg_daily_vol.toLocaleString()} vehicles/day${data.traffic_volumes.avg_speed != null ? ` · Avg ${data.traffic_volumes.avg_speed} km/h` : ''}`}
+              provenance={data.provenance.traffic_volumes}
+              theme={theme}
+              showImageExport={false}
+              csvRows={data.traffic_volumes.busiest_corridors as unknown as Record<string, unknown>[]}
+              csvFilename="toronto-traffic-volumes.csv"
+            >
+              <div className="cd-table-wrap" style={{ maxHeight: 270 }}>
+                <table className="cd-table">
+                  <thead>
+                    <tr>
+                      <th>Road Corridor / Segment</th>
+                      <th className="cd-num">Daily Vehicles</th>
+                      <th className="cd-num">Avg Speed</th>
+                      <th className="cd-num">Typical Fast (85th)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.traffic_volumes.busiest_corridors.slice(0, 10).map((c) => (
+                      <tr key={c.count_id}>
+                        <td>{c.location_name}</td>
+                        <td className="cd-num">{c.avg_daily_vol.toLocaleString()}</td>
+                        <td className="cd-num">{c.avg_speed != null ? `${c.avg_speed} km/h` : '—'}</td>
+                        <td className="cd-num">{c.p85_speed != null ? `${c.p85_speed} km/h` : '—'}</td>
+                      </tr>
+                    ))}
+                    {data.traffic_volumes.busiest_corridors.length === 0 && (
+                      <tr><td colSpan={4} style={{ color: 'var(--cd-text-subtle)', padding: 14 }}>No traffic volume stations in this filter.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </ChartCard>
+          )}
+        </div>
+      )}
+
       <ChartCard
         title="Active Road Closures Directory"
         subtitle={`${filteredClosures.length} active closures from City of Toronto live feed.`}

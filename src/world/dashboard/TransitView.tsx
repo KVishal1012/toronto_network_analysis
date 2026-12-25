@@ -9,7 +9,9 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   Legend,
+  Line,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -30,6 +32,7 @@ const MODE_COLORS: Record<string, string> = {
   subway: '#2563eb',
   bus: '#0ea5e9',
   streetcar: '#e11d48',
+  lrt: '#9333ea',
 };
 
 export function TransitView({ data, theme }: TransitViewProps) {
@@ -54,7 +57,7 @@ export function TransitView({ data, theme }: TransitViewProps) {
 
       <ChartCard
         title="Monthly TTC Delay Minutes by Mode"
-        subtitle="Subway, bus, and streetcar delays from TTC public records."
+        subtitle="Subway, bus, streetcar, and LRT delays from TTC public records."
         provenance={data.provenance.bus}
         theme={theme}
         csvRows={data.monthly_trend as unknown as Record<string, unknown>[]}
@@ -71,10 +74,40 @@ export function TransitView({ data, theme }: TransitViewProps) {
               <Area type="monotone" dataKey="bus_min" stackId="1" name="Bus (min)" stroke="#0ea5e9" fill="#7dd3fc" fillOpacity={0.55} />
               <Area type="monotone" dataKey="streetcar_min" stackId="1" name="Streetcar (min)" stroke="#e11d48" fill="#fda4af" fillOpacity={0.65} />
               <Area type="monotone" dataKey="subway_min" stackId="1" name="Subway (min)" stroke="#2563eb" fill="#93c5fd" fillOpacity={0.7} />
+              <Area type="monotone" dataKey="lrt_min" stackId="1" name="LRT (min)" stroke="#9333ea" fill="#d8b4fe" fillOpacity={0.7} />
             </AreaChart>
           </ResponsiveContainer>
         </div>
       </ChartCard>
+
+      {data.ridership_monthly && data.ridership_monthly.length > 0 && (
+        <ChartCard
+          title="TTC Monthly Ridership vs City Target"
+          subtitle={
+            data.ridership_latest?.weekday_rides
+              ? `Latest average weekday ridership: ${data.ridership_latest.weekday_rides.toLocaleString()} rides/day (${data.ridership_latest.period || ''})`
+              : "Monthly passenger boardings (millions) from Toronto's Dashboard Key Indicators."
+          }
+          provenance={data.provenance.subway}
+          theme={theme}
+          csvRows={data.ridership_monthly as unknown as Record<string, unknown>[]}
+          csvFilename="ttc-monthly-ridership.csv"
+        >
+          <div style={{ width: '100%', height: 260 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={data.ridership_monthly} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={16} />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} unit="M" />
+                <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(2)}M rides`, undefined]} />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Bar dataKey="rides_m" name="Monthly Ridership (M)" fill="#2563eb" radius={[3, 3, 0, 0]} />
+                <Line type="monotone" dataKey="target_m" name="City Target (M)" stroke="#f59e0b" strokeWidth={2} dot={false} />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
+      )}
 
       <div className="cd-grid-2">
         <ChartCard

@@ -34,6 +34,7 @@ from typing import Any
 
 import httpx
 import openpyxl
+import shapefile
 from psycopg.types.json import Jsonb
 from pyproj import Transformer
 from shapely.geometry import MultiPolygon, Point, Polygon, shape
@@ -499,6 +500,139 @@ def ingest_roads(conn: Any) -> dict[str, Any]:
     )
     conn.commit()
     out["ase_cameras"] = len(ase_rows)
+
+    # 2c. Cycling Network (official GeoJSON 4326 -> EPSG:2952 length_km)
+    cyc_res = _pick_resource(_ckan_package_resources("cycling-network"), fmt="GEOJSON", name_contains="4326")
+    cyc_rows = []
+    if cyc_res:
+        cyc_path, cyc_sha = _download_cached("toronto-cycling-network", "cycling-network-4326.geojson", cyc_res["url"])
+        cyc_gj = json.loads(cyc_path.read_text(encoding="utf-8"))
+        for idx, feat in enumerate(cyc_gj.get("features", []), start=1):
+            geom_raw = feat.get("geometry")
+            props = feat.get("properties") or {}
+            if not geom_raw:
+                continue
+            try:
+                g_2952 = transform(TO_2952, shape(geom_raw))
+                if not g_2952.is_valid:
+                    g_2952 = g_2952.buffer(0)
+            except Exception:
+                continue
+            length_km = round(float(g_2952.length) / 1000.0, 4)
+            if length_km <= 0:
+                continue
+            seg_id = str(props.get("SEGMENT_ID") or props.get("_id") or idx).strip()
+            inst_yr = _safe_int(props.get("INSTALLED"), 0)
+            cyc_rows.append((
+                f"cyc:{seg_id}:{idx}",
+                str(props.get("STREET_NAME") or "").strip()[:160] or None,
+                str(props.get("INFRA_HIGHORDER") or props.get("INFRA_LOWORDER") or "Cycling Route").strip()[:120],
+                inst_yr if 1970 <= inst_yr <= 2030 else None,
+                length_km,
+                g_2952.wkt,
+            ))
+        with conn.cursor() as cur:
+            cur.execute("TRUNCATE TABLE civic_cycling_network")
+            cur.executemany(
+                """
+                INSERT INTO civic_cycling_network (
+                    segment_id, street_name, infra_type, installed_year, length_km, geom_2952
+                )
+                VALUES (%s, %s, %s, %s, %s, ST_MakeValid(ST_GeomFromText(%s, 2952)))
+                ON CONFLICT (segment_id) DO NOTHING
+                """,
+                cyc_rows,
+            )
+            cur.execute(
+                """
+                UPDATE civic_cycling_network c
+                SET ward_number = w.ward_number
+                FROM toronto_wards w
+                WHERE ST_Intersects(ST_PointOnSurface(c.geom_2952), w.geom_2952)
+                """
+            )
+            cur.execute(
+                """
+                UPDATE civic_cycling_network c
+                SET neighbourhood_name = n.area_name
+                FROM toronto_neighbourhoods n
+                WHERE ST_Intersects(ST_PointOnSurface(c.geom_2952), n.geom_2952)
+                """
+            )
+        _upsert_dataset(
+            conn,
+            dataset_id="toronto-cycling-network",
+            provider="City of Toronto Open Data",
+            title="Toronto Cycling Network",
+            source_url=cyc_res["url"],
+            license_name="Open Government Licence – Toronto",
+            content_sha256=cyc_sha,
+            source_crs="EPSG:4326 (projected to EPSG:2952)",
+            quality_notes=f"{len(cyc_rows)} cycling segments ({round(sum(r[4] for r in cyc_rows), 1)} km)",
+        )
+        conn.commit()
+    out["cycling_segments"] = len(cyc_rows)
+
+    # 2d. Midblock Traffic Volumes & Speed Counts
+    tv_res = _pick_resource(
+        _ckan_package_resources("traffic-volumes-midblock-vehicle-speed-volume-and-classification-counts"),
+        fmt="CSV",
+        name_contains="most_recent",
+    )
+    tv_rows = []
+    if tv_res:
+        tv_path, tv_sha = _download_cached("toronto-traffic-volumes", "svc-most-recent.csv", tv_res["url"])
+        with tv_path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+            for idx, row in enumerate(csv.DictReader(fh), start=1):
+                lon = _safe_float(row.get("longitude"))
+                lat = _safe_float(row.get("latitude"))
+                if lon is None or lat is None or not (-80.5 < lon < -78.5 and 43.3 < lat < 44.2):
+                    continue
+                loc_name = str(row.get("location_name") or "").strip()[:200]
+                if not loc_name:
+                    continue
+                cid = str(row.get("latest_count_id") or row.get("_id") or idx).strip()
+                dt = _parse_date(row.get("latest_count_date_start") or row.get("latest_count_date_end"))
+                adv = _safe_int(row.get("avg_daily_vol"), 0)
+                awv = _safe_int(row.get("avg_weekday_daily_vol") or row.get("avg_weekday_vol"), 0)
+                tv_rows.append((
+                    f"tvol:{cid}:{idx}",
+                    loc_name,
+                    dt,
+                    adv if adv > 0 else None,
+                    awv if awv > 0 else None,
+                    _safe_float(row.get("avg_speed")),
+                    _safe_float(row.get("avg_85th_percentile_speed")),
+                    lon, lat, lon, lat,
+                ))
+        with conn.cursor() as cur:
+            cur.execute("TRUNCATE TABLE civic_traffic_volumes")
+            cur.executemany(
+                """
+                INSERT INTO civic_traffic_volumes (
+                    count_id, location_name, count_date, avg_daily_vol, avg_weekday_vol,
+                    avg_speed, p85_speed, lon, lat, geom_2952
+                )
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_Transform(ST_SetSRID(ST_MakePoint(%s, %s), 4326), 2952))
+                ON CONFLICT (count_id) DO NOTHING
+                """,
+                tv_rows,
+            )
+        _backfill_wards_and_nbhds(conn, "civic_traffic_volumes", include_nbhd=True)
+        _upsert_dataset(
+            conn,
+            dataset_id="toronto-traffic-volumes",
+            provider="City of Toronto Open Data",
+            title="Traffic Volumes — Midblock Speed & Volume Counts",
+            source_url=tv_res["url"],
+            license_name="Open Government Licence – Toronto",
+            content_sha256=tv_sha,
+            source_crs="EPSG:4326",
+            quality_notes=f"{len(tv_rows)} latest midblock count stations",
+        )
+        conn.commit()
+    out["traffic_volume_sites"] = len(tv_rows)
+
     log.info("Roads loaded: %s", out)
     return out
 
@@ -636,6 +770,105 @@ def ingest_transit(conn: Any) -> dict[str, Any]:
         conn.commit()
         out[mode] = mode_rows
         log.info("TTC %s loaded: %d rows", mode, mode_rows)
+
+    # 3b. TTC LRT Delay Data
+    lrt_res = _ckan_package_resources("ttc-lrt-delay-data")
+    lrt_codes = _load_ttc_codes(lrt_res, "toronto-ttc-lrt-delays")
+    lrt_csv = _pick_resource(lrt_res, fmt="CSV", name_contains="lrt")
+    if lrt_csv:
+        lrt_path, lrt_sha = _download_cached("toronto-ttc-lrt-delays", "ttc-lrt-delays.csv", lrt_csv["url"])
+        with lrt_path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+            lrt_batch = _parse_ttc_rows_from_dict("lrt", csv.DictReader(fh), lrt_codes)
+        if lrt_batch:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO civic_ttc_delays (
+                        mode, report_date, year, month, day_of_week,
+                        line_or_route, station_or_location, incident_code, incident_desc,
+                        min_delay, min_gap, bound
+                    )
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    """,
+                    lrt_batch,
+                )
+        _upsert_dataset(
+            conn,
+            dataset_id="toronto-ttc-lrt-delays",
+            provider="City of Toronto / TTC Open Data",
+            title="TTC LRT Delay Data",
+            source_url=lrt_csv["url"],
+            license_name="Open Government Licence – Toronto",
+            content_sha256=lrt_sha,
+            source_crs="non-spatial",
+            quality_notes=f"{len(lrt_batch)} LRT delay incidents loaded",
+        )
+        conn.commit()
+        out["lrt"] = len(lrt_batch)
+
+    # 3c. TTC Monthly & Weekday Ridership (from Toronto Dashboard Key Indicators)
+    km_res = _pick_resource(_ckan_package_resources("toronto-s-dashboard-key-indicators"), fmt="CSV", name_contains="torontos-dashboard-key-metrics")
+    if not km_res:
+        km_res = _pick_resource(_ckan_package_resources("toronto-s-dashboard-key-indicators"), fmt="CSV")
+    rider_rows: dict[tuple[str, str], tuple[Any, ...]] = {}
+    if km_res:
+        km_path, km_sha = _download_cached("toronto-ttc-ridership", "key-metrics.csv", km_res["url"])
+        target_measures = {
+            "TTC Monthly Ridership",
+            "TTC Average Weekday Ridership",
+            "TTC Annual Passenger Rides Peak (000s)",
+            "TTC Annual Passenger Rides Non-Peak (000s)",
+        }
+        with km_path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+            for row in csv.DictReader(fh):
+                mname = str(row.get("measure_name") or "").strip()
+                if mname not in target_measures:
+                    continue
+                yr = _safe_int(row.get("year"), 0)
+                if yr < 2015:
+                    continue
+                val = _safe_float(row.get("measure_value"))
+                if val is None:
+                    continue
+                mid = str(row.get("measure_id") or mname).strip()
+                itype = str(row.get("interval_type") or "").strip().lower()
+                pnum = _safe_int(row.get("period_number_in_year"), 0)
+                if itype == "m" and 1 <= pnum <= 12:
+                    mo: int | None = pnum
+                    pkey = f"{yr}-{pnum:02d}"
+                else:
+                    mo = None
+                    pkey = f"{yr}"
+                tgt = _safe_float(row.get("target"))
+                rider_rows[(mid, pkey)] = (mid, pkey, yr, mo, mname, float(val), tgt)
+        with conn.cursor() as cur:
+            cur.execute("TRUNCATE TABLE civic_ttc_ridership")
+            cur.executemany(
+                """
+                INSERT INTO civic_ttc_ridership (
+                    measure_id, period_key, year, month, measure_name, value, target
+                )
+                VALUES (%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT (measure_id, period_key) DO UPDATE SET
+                    value = EXCLUDED.value,
+                    target = EXCLUDED.target
+                """,
+                list(rider_rows.values()),
+            )
+        _upsert_dataset(
+            conn,
+            dataset_id="toronto-ttc-ridership",
+            provider="City of Toronto / TTC Open Data",
+            title="TTC Monthly & Weekday Ridership (Key Indicators)",
+            source_url=km_res["url"],
+            license_name="Open Government Licence – Toronto",
+            content_sha256=km_sha,
+            source_crs="non-spatial",
+            quality_notes=f"{len(rider_rows)} monthly/annual ridership observations (2015–present)",
+        )
+        conn.commit()
+    out["ttc_ridership_rows"] = len(rider_rows)
+
     return out
 
 
@@ -802,6 +1035,67 @@ def ingest_waste(conn: Any) -> dict[str, Any]:
     )
     conn.commit()
     out["waste_schedule_rows"] = len(sched_rows)
+
+    # 4d. Solid Waste In-Park Assets (Park Litter & Recycling Bins SHP)
+    pw_res = _pick_resource(_ckan_package_resources("solid-waste-in-park-assets"), fmt="SHP")
+    pw_rows = []
+    if pw_res:
+        pw_path, pw_sha = _download_cached("toronto-park-waste-assets", "solid-waste-in-park-assets.zip", pw_res["url"])
+        with zipfile.ZipFile(pw_path) as zf:
+            shp_name = next((n for n in zf.namelist() if n.lower().endswith(".shp")), None)
+            dbf_name = next((n for n in zf.namelist() if n.lower().endswith(".dbf")), None)
+            if shp_name and dbf_name:
+                sf = shapefile.Reader(
+                    shp=io.BytesIO(zf.read(shp_name)),
+                    dbf=io.BytesIO(zf.read(dbf_name)),
+                    encoding="latin1",
+                )
+                for idx, sr in enumerate(sf.iterShapeRecords(), start=1):
+                    rec = sr.record.as_dict()
+                    lon = _safe_float(rec.get("LONGITUDE")) or (float(sr.shape.points[0][0]) if sr.shape.points else None)
+                    lat = _safe_float(rec.get("LATITUDE")) or (float(sr.shape.points[0][1]) if sr.shape.points else None)
+                    if lon is None or lat is None or not (-80.5 < lon < -78.5 and 43.3 < lat < 44.2):
+                        continue
+                    aid = str(rec.get("RID") or rec.get("OBJECTID") or rec.get("FID") or idx).strip()
+                    pw_rows.append((
+                        f"pkw:{aid}:{idx}",
+                        str(rec.get("PARK_NAME") or "Park").strip()[:160],
+                        _parse_ward_number(rec.get("WARD_SCODE")),
+                        str(rec.get("LIT_BTYPE") or "").strip()[:80] or None,
+                        max(0, _safe_int(rec.get("LIT_BCOUNT"), 0)),
+                        str(rec.get("REC_BTYPE") or "").strip()[:80] or None,
+                        max(0, _safe_int(rec.get("REC_BCOUNT"), 0)),
+                        str(rec.get("CON_STATUS") or "").strip()[:40] or None,
+                        float(lon), float(lat), float(lon), float(lat),
+                    ))
+        with conn.cursor() as cur:
+            cur.execute("TRUNCATE TABLE civic_park_waste_assets")
+            cur.executemany(
+                """
+                INSERT INTO civic_park_waste_assets (
+                    asset_id, park_name, ward_number, litter_bin_type, litter_bin_count,
+                    recycling_bin_type, recycling_bin_count, condition_status, lon, lat, geom_2952
+                )
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_Transform(ST_SetSRID(ST_MakePoint(%s, %s), 4326), 2952))
+                ON CONFLICT (asset_id) DO NOTHING
+                """,
+                pw_rows,
+            )
+        _backfill_wards_and_nbhds(conn, "civic_park_waste_assets", include_nbhd=True)
+        _upsert_dataset(
+            conn,
+            dataset_id="toronto-park-waste-assets",
+            provider="City of Toronto Open Data",
+            title="Solid Waste In-Park Litter & Recycling Assets",
+            source_url=pw_res["url"],
+            license_name="Open Government Licence – Toronto",
+            content_sha256=pw_sha,
+            source_crs="EPSG:4326",
+            quality_notes=f"{len(pw_rows)} park waste/recycling bin locations",
+        )
+        conn.commit()
+    out["park_waste_assets"] = len(pw_rows)
+
     log.info("Waste loaded: %s", out)
     return out
 

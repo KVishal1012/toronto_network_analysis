@@ -47,6 +47,10 @@ REQUIRED_TABLES = (
     "civic_park_facilities",
     "civic_street_trees_ward_summary",
     "civic_er_wait_times",
+    "civic_cycling_network",
+    "civic_traffic_volumes",
+    "civic_ttc_ridership",
+    "civic_park_waste_assets",
 )
 
 GEOMETRY_TABLES = (

@@ -149,3 +149,55 @@ def test_meta_available_years_and_compare_years_endpoint() -> None:
     assert sr_metric["value_a"] is not None
     assert sr_metric["value_b"] is None
     assert sr_metric["has_both"] is False
+    rider_metric = next(m for m in gap["metrics"] if m["id"] == "transit_ridership")
+    assert rider_metric["value_a"] is not None
+    assert len(gap["monthly_series"]["transit_ridership"]) == 12
+
+
+def test_enriched_roads_transit_and_waste_datasets() -> None:
+    r_roads = client.get("/v1/dashboard/roads")
+    assert r_roads.status_code == 200
+    roads = r_roads.json()
+    json.dumps(roads, allow_nan=False)
+    assert roads["cycling_summary"]["total_km"] > 100
+    assert roads["cycling_summary"]["segments"] > 500
+    assert roads["traffic_volumes"]["total_sites"] > 1000
+    assert len(roads["traffic_volumes"]["busiest_corridors"]) > 0
+
+    r_transit = client.get("/v1/dashboard/transit")
+    assert r_transit.status_code == 200
+    transit = r_transit.json()
+    json.dumps(transit, allow_nan=False)
+    assert len(transit["ridership_monthly"]) >= 24
+    assert transit["ridership_latest"]["monthly_rides"] > 10_000_000
+    assert any(m["mode"] == "lrt" for m in transit["by_mode"])
+
+    r_waste = client.get("/v1/dashboard/waste")
+    assert r_waste.status_code == 200
+    waste = r_waste.json()
+    json.dumps(waste, allow_nan=False)
+    assert waste["park_waste_summary"]["total_sites"] > 1000
+    assert waste["park_waste_summary"]["total_litter_bins"] > 1000
+    assert len(waste["park_waste_summary"]["top_parks"]) > 0
+
+
+def test_vercel_api_entrypoint_health_and_routes(monkeypatch) -> None:
+    from api.index import app as vercel_app
+
+    v_client = TestClient(vercel_app)
+    r_ok = v_client.get("/v1/health")
+    assert r_ok.status_code == 200
+    ok_data = r_ok.json()
+    assert ok_data["status"] == "ok"
+    assert ok_data["database_connected"] is True
+
+    # Simulate Vercel runtime before Neon Postgres is attached
+    for key in ("WORLD_DATABASE_URL", "DATABASE_URL", "POSTGRES_URL", "POSTGRES_URL_NON_POOLING"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    r_unconfigured = v_client.get("/v1/health")
+    assert r_unconfigured.status_code == 200
+    unconf = r_unconfigured.json()
+    assert unconf["status"] == "ok"
+    assert unconf["database_configured"] is False
+    assert unconf["database_connected"] is False

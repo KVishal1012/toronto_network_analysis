@@ -51,6 +51,7 @@ const SERIES_BY_PILLAR: Record<DashboardPillar, SeriesOption[]> = {
     { key: 'transit_subway', label: 'Subway Delay Minutes', short: 'Subway', unit: 'min' },
     { key: 'transit_bus', label: 'Bus Delay Minutes', short: 'Bus', unit: 'min' },
     { key: 'transit_streetcar', label: 'Streetcar Delay Minutes', short: 'Streetcar', unit: 'min' },
+    { key: 'transit_ridership', label: 'TTC Monthly Ridership', short: 'Ridership', unit: ' rides' },
   ],
   waste: [
     { key: 'waste', label: 'Solid Waste 311 Requests', short: 'Waste 311', unit: 'requests' },

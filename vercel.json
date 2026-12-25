@@ -1,0 +1,22 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "VITE_EDITION=planning VITE_SHOW_TWIN_SWITCH=false npm run build:civic",
+  "outputDirectory": "dist-world",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{data/**,docs/**,scripts/**,tests/**,src/**,public/**,dist/**,dist-world/**,legacy_3d/**,node_modules/**}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/v1/(.*)",
+      "destination": "/api/index.py"
+    },
+    {
+      "source": "/world.html",
+      "destination": "/index.html"
+    }
+  ]
+}

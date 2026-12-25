@@ -163,6 +163,7 @@ export interface YearCompareResponse {
     transit_subway?: YearCompareMonthlyPoint[];
     transit_bus?: YearCompareMonthlyPoint[];
     transit_streetcar?: YearCompareMonthlyPoint[];
+    transit_ridership?: YearCompareMonthlyPoint[];
     waste: YearCompareMonthlyPoint[];
     infrastructure: YearCompareMonthlyPoint[];
     infrastructure_open?: YearCompareMonthlyPoint[];
@@ -277,6 +278,34 @@ export interface RoadsResponse {
     lon: number | null;
     lat: number | null;
   }>;
+  cycling_summary?: {
+    total_km: number;
+    segments: number;
+    by_type: Array<{ name: string; km: number }>;
+    by_ward: Array<{ ward_number: number; ward_name: string; km: number }>;
+  };
+  traffic_volumes?: {
+    total_sites: number;
+    avg_daily_vol: number;
+    avg_speed: number | null;
+    avg_p85_speed: number | null;
+    busiest_corridors: Array<{
+      count_id: string;
+      location_name: string;
+      avg_daily_vol: number;
+      avg_weekday_vol: number | null;
+      avg_speed: number | null;
+      p85_speed: number | null;
+      ward_number: number | null;
+      neighbourhood_name: string | null;
+    }>;
+    by_ward: Array<{
+      ward_number: number;
+      ward_name: string;
+      avg_daily_vol: number;
+      sites: number;
+    }>;
+  };
   map_points: MapPointFeature[];
   provenance: Record<string, ProvenanceBadge>;
 }
@@ -291,8 +320,21 @@ export interface TransitResponse {
     subway_min: number;
     bus_min: number;
     streetcar_min: number;
+    lrt_min?: number;
     total_incidents: number;
   }>;
+  ridership_monthly?: Array<{
+    period: string;
+    rides: number;
+    target: number | null;
+    rides_m: number;
+    target_m: number | null;
+  }>;
+  ridership_latest?: {
+    monthly_rides: number | null;
+    weekday_rides: number | null;
+    period: string | null;
+  };
   top_causes: Array<{ cause: string; mode: string; incidents: number; delay_min: number }>;
   top_routes: Array<{ mode: string; route: string; incidents: number; delay_min: number }>;
   live_alerts: Array<{
@@ -342,6 +384,24 @@ export interface WasteResponse {
     yard_waste: number;
   }>;
   capital_plan: Array<{ year: number; cad_millions: number }>;
+  park_waste_summary?: {
+    total_sites: number;
+    total_litter_bins: number;
+    total_recycling_bins: number;
+    recycling_share_pct: number;
+    by_ward: Array<{
+      ward_number: number;
+      ward_name: string;
+      litter_bins: number;
+      recycling_bins: number;
+    }>;
+    top_parks: Array<{
+      park_name: string;
+      ward_number: number | null;
+      litter_bins: number;
+      recycling_bins: number;
+    }>;
+  };
   map_points: MapPointFeature[];
   provenance: Record<string, ProvenanceBadge>;
 }

@@ -6,6 +6,8 @@ import react from '@vitejs/plugin-react';
 export default defineConfig(({ mode }) => {
   const modeEnv = loadEnv(mode, process.cwd(), 'VITE_');
   const privateEnv = loadEnv('private', process.cwd(), 'VITE_');
+  const isCivicStandalone =
+    (process.env.VITE_SHOW_TWIN_SWITCH ?? modeEnv.VITE_SHOW_TWIN_SWITCH ?? '') === 'false';
   const googleMapsApiKey = (
     modeEnv.VITE_GOOGLE_MAPS_API_KEY ||
     privateEnv.VITE_GOOGLE_MAPS_API_KEY ||
@@ -14,7 +16,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: '/',
-    publicDir: 'public',
+    publicDir: isCivicStandalone ? false : 'public',
     define: {
       CESIUM_BASE_URL: JSON.stringify('/cesium/'),
       'import.meta.env.VITE_GOOGLE_MAPS_API_KEY': JSON.stringify(googleMapsApiKey),

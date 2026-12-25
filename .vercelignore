@@ -1,0 +1,13 @@
+.venv
+.venv-world
+data
+dist
+dist-public
+dist-twin-review
+legacy_3d
+public/planning
+public/cesium
+*.dump
+*.zip
+*.parquet
+*.duckdb

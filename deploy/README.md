@@ -30,6 +30,15 @@ Or trigger automated builds via Cloud Build:
 gcloud builds submit --config cloudbuild.yaml --substitutions=_REGION=northamerica-northeast2
 ```
 
+### Option C — Vercel (`aster-civic`) + Neon Postgres (512 MB Free Tier)
+1. Attach a **Neon Postgres** store in the Vercel Storage tab (provisions `DATABASE_URL` / `POSTGRES_URL_NON_POOLING` automatically).
+2. Migrate the 24 Civic-only PostGIS tables (~202 MB, excluding the 850 MB 3D Twin tables):
+   ```bash
+   export WORLD_DATABASE_URL="<your-neon-non-pooling-connection-string>"
+   ./deploy/migrate_civic_to_neon.sh
+   ```
+3. Vercel builds `dist-world/` via `npm run build:civic` (`VITE_EDITION=planning VITE_SHOW_TWIN_SWITCH=false`) and routes `/v1/*` to `api/index.py`.
+
 ## 3. Environment Variables
 
 | Variable | Default | Purpose |
