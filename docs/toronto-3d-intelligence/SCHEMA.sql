@@ -638,3 +638,236 @@ CREATE TABLE IF NOT EXISTS gta_addresses (
 );
 CREATE INDEX IF NOT EXISTS idx_gta_addresses_geom ON gta_addresses USING GIST (geom_2952);
 CREATE INDEX IF NOT EXISTS idx_gta_addresses_trgm ON gta_addresses USING GIN (full_address gin_trgm_ops);
+
+-- 15. Civic Operations Dashboard Tables (Roads, Transit, Waste, Infra/311, Hospitals, Parks)
+CREATE TABLE IF NOT EXISTS toronto_wards (
+    ward_number INT PRIMARY KEY,
+    ward_name TEXT NOT NULL,
+    ward_short_code TEXT,
+    area_km2 DOUBLE PRECISION NOT NULL DEFAULT 0,
+    centroid_lon DOUBLE PRECISION NOT NULL,
+    centroid_lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(MultiPolygon, 2952) NOT NULL,
+    geom_4326 GEOMETRY(MultiPolygon, 4326) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_toronto_wards_geom_2952 ON toronto_wards USING GIST (geom_2952);
+CREATE INDEX IF NOT EXISTS idx_toronto_wards_geom_4326 ON toronto_wards USING GIST (geom_4326);
+
+CREATE TABLE IF NOT EXISTS civic_ksi_collisions (
+    collision_id TEXT PRIMARY KEY,
+    year INT NOT NULL,
+    month INT,
+    occurred_at DATE,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    road_class TEXT,
+    acclass TEXT,
+    impact_type TEXT,
+    involved_pedestrian BOOLEAN NOT NULL DEFAULT FALSE,
+    involved_cyclist BOOLEAN NOT NULL DEFAULT FALSE,
+    involved_automobile BOOLEAN NOT NULL DEFAULT FALSE,
+    involved_motorcycle BOOLEAN NOT NULL DEFAULT FALSE,
+    street1 TEXT,
+    street2 TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_ksi_year_ward ON civic_ksi_collisions (year, ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_ksi_geom ON civic_ksi_collisions USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_ase_cameras (
+    camera_id TEXT PRIMARY KEY,
+    location_code TEXT,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    location_name TEXT,
+    status TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_ase_ward ON civic_ase_cameras (ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_ase_geom ON civic_ase_cameras USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_ttc_delays (
+    id BIGSERIAL PRIMARY KEY,
+    mode TEXT NOT NULL CHECK (mode IN ('subway', 'bus', 'streetcar')),
+    report_date DATE NOT NULL,
+    year INT NOT NULL,
+    month INT NOT NULL,
+    day_of_week TEXT,
+    line_or_route TEXT,
+    station_or_location TEXT,
+    incident_code TEXT,
+    incident_desc TEXT,
+    min_delay INT NOT NULL DEFAULT 0,
+    min_gap INT NOT NULL DEFAULT 0,
+    bound TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_civic_ttc_delays_mode_ym ON civic_ttc_delays (mode, year, month);
+CREATE INDEX IF NOT EXISTS idx_civic_ttc_delays_mode_route ON civic_ttc_delays (mode, line_or_route);
+CREATE INDEX IF NOT EXISTS idx_civic_ttc_delays_code ON civic_ttc_delays (mode, incident_code);
+
+CREATE TABLE IF NOT EXISTS civic_waste_assets (
+    asset_id TEXT PRIMARY KEY,
+    asset_type TEXT NOT NULL,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    ward_name TEXT,
+    collection_freq TEXT,
+    bin_type TEXT,
+    location_desc TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_waste_assets_ward_type ON civic_waste_assets (ward_number, asset_type);
+CREATE INDEX IF NOT EXISTS idx_civic_waste_assets_geom ON civic_waste_assets USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_waste_schedule_summary (
+    id BIGSERIAL PRIMARY KEY,
+    calendar_area TEXT NOT NULL,
+    year INT NOT NULL,
+    month INT NOT NULL,
+    garbage_pickups INT NOT NULL DEFAULT 0,
+    recycling_pickups INT NOT NULL DEFAULT 0,
+    green_bin_pickups INT NOT NULL DEFAULT 0,
+    yard_waste_pickups INT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_civic_waste_sched_ym ON civic_waste_schedule_summary (year, month);
+
+CREATE TABLE IF NOT EXISTS civic_311_monthly_summary (
+    year INT NOT NULL,
+    month INT NOT NULL,
+    ward_number INT NOT NULL DEFAULT 0,
+    ward_name TEXT,
+    division TEXT NOT NULL,
+    service_request_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    request_count INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (year, month, ward_number, division, service_request_type, status)
+);
+CREATE INDEX IF NOT EXISTS idx_civic_311_div_ym ON civic_311_monthly_summary (division, year, month);
+CREATE INDEX IF NOT EXISTS idx_civic_311_ward_ym ON civic_311_monthly_summary (ward_number, year, month);
+
+CREATE TABLE IF NOT EXISTS civic_watermain_breaks (
+    break_id TEXT PRIMARY KEY,
+    break_date DATE,
+    break_year INT NOT NULL,
+    break_month INT,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_watermain_year_ward ON civic_watermain_breaks (break_year, ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_watermain_geom ON civic_watermain_breaks USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_bridges (
+    bridge_id TEXT PRIMARY KEY,
+    structure_name TEXT,
+    structure_type TEXT,
+    road_name TEXT,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    year_built INT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_bridges_ward ON civic_bridges (ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_bridges_geom ON civic_bridges USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_capital_budget (
+    id BIGSERIAL PRIMARY KEY,
+    program_name TEXT NOT NULL,
+    project_name TEXT,
+    ward_number INT,
+    ward_label TEXT,
+    category TEXT,
+    budget_year INT NOT NULL,
+    amount_thousands_cad DOUBLE PRECISION NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_civic_cap_prog_year ON civic_capital_budget (program_name, budget_year);
+CREATE INDEX IF NOT EXISTS idx_civic_cap_ward_year ON civic_capital_budget (ward_number, budget_year);
+
+CREATE TABLE IF NOT EXISTS civic_health_facilities (
+    facility_id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    facility_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    address TEXT,
+    hospital_group TEXT,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_health_type_ward ON civic_health_facilities (facility_type, ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_health_geom ON civic_health_facilities USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_ems_performance (
+    id BIGSERIAL PRIMARY KEY,
+    metric_source TEXT NOT NULL,
+    year INT NOT NULL,
+    category TEXT,
+    metric_name TEXT NOT NULL,
+    metric_value DOUBLE PRECISION,
+    target_value DOUBLE PRECISION,
+    unit TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_civic_ems_source_year ON civic_ems_performance (metric_source, year);
+
+CREATE TABLE IF NOT EXISTS civic_green_spaces (
+    space_id TEXT PRIMARY KEY,
+    area_name TEXT,
+    area_class TEXT,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    area_m2 DOUBLE PRECISION NOT NULL DEFAULT 0,
+    centroid_lon DOUBLE PRECISION NOT NULL,
+    centroid_lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(MultiPolygon, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_green_spaces_ward ON civic_green_spaces (ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_green_spaces_geom ON civic_green_spaces USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_park_facilities (
+    facility_id TEXT PRIMARY KEY,
+    asset_name TEXT,
+    facility_type TEXT,
+    amenities TEXT,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    address TEXT,
+    lon DOUBLE PRECISION NOT NULL,
+    lat DOUBLE PRECISION NOT NULL,
+    geom_2952 GEOMETRY(Point, 2952) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_civic_park_fac_ward_type ON civic_park_facilities (ward_number, facility_type);
+CREATE INDEX IF NOT EXISTS idx_civic_park_fac_geom ON civic_park_facilities USING GIST (geom_2952);
+
+CREATE TABLE IF NOT EXISTS civic_street_trees_ward_summary (
+    ward_number INT NOT NULL,
+    common_name TEXT NOT NULL,
+    botanical_name TEXT,
+    tree_count INT NOT NULL DEFAULT 0,
+    avg_dbh_cm DOUBLE PRECISION,
+    PRIMARY KEY (ward_number, common_name)
+);
+CREATE INDEX IF NOT EXISTS idx_civic_trees_ward ON civic_street_trees_ward_summary (ward_number);
+
+-- Idempotent neighbourhood drill-down columns & indexes
+ALTER TABLE civic_ase_cameras ADD COLUMN IF NOT EXISTS neighbourhood_name TEXT;
+ALTER TABLE civic_bridges ADD COLUMN IF NOT EXISTS neighbourhood_name TEXT;
+CREATE INDEX IF NOT EXISTS idx_civic_ksi_nbhd ON civic_ksi_collisions (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_waste_nbhd ON civic_waste_assets (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_wm_nbhd ON civic_watermain_breaks (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_health_nbhd ON civic_health_facilities (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_gs_nbhd ON civic_green_spaces (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_pf_nbhd ON civic_park_facilities (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_ase_nbhd ON civic_ase_cameras (neighbourhood_name);
+CREATE INDEX IF NOT EXISTS idx_civic_bridges_nbhd ON civic_bridges (neighbourhood_name);

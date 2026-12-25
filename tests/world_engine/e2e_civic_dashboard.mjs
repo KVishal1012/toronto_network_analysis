@@ -1,0 +1,140 @@
+/**
+ * Real-Browser Headless Playwright E2E + Screenshot QA Suite for Toronto Civic Operations Dashboard.
+ * Verifies default /world.html loads Civic Dashboard with zero page errors and zero 5xx responses,
+ * validates all 6 official-data pillars, Ward cross-filter chip, Dark/Light toggle, Provenance modal,
+ * and Unified App Shell switching (Civic Dashboard <-> 3D Twin).
+ *
+ * Run: npm run test:e2e:dashboard
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+
+const BASE_URL = process.env.WORLD_E2E_URL || 'http://127.0.0.1:5180/world.html';
+const CHROME_PATH =
+  process.env.CHROME_EXECUTABLE_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const SHOT_DIR = process.env.SHOT_DIR || '';
+
+if (!fs.existsSync(CHROME_PATH)) {
+  throw new Error(`Google Chrome binary not found at ${CHROME_PATH}`);
+}
+
+const browser = await chromium.launch({
+  executablePath: CHROME_PATH,
+  headless: true,
+  args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader'],
+});
+
+const pageErrors = [];
+const serverErrors = [];
+
+async function saveShot(page, name) {
+  if (!SHOT_DIR) return;
+  fs.mkdirSync(SHOT_DIR, { recursive: true });
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: path.join(SHOT_DIR, name), fullPage: true });
+}
+
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+
+  page.on('pageerror', (err) => pageErrors.push(String(err)));
+  page.on('response', (resp) => {
+    if (resp.status() >= 500) {
+      serverErrors.push(`${resp.status()} ${resp.url()}`);
+    }
+  });
+
+  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForSelector('h1:has-text("Toronto Civic Operations")', { timeout: 20000 });
+  await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
+  await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
+  await page.waitForTimeout(1000);
+
+  const overflow1440 = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+  );
+  assert.ok(overflow1440 <= 2, `Horizontal overflow at 1440x900: ${overflow1440}px`);
+
+  // Verify 6 KPI cards on Overview
+  const kpiCount = await page.locator('.cd-kpi-card').count();
+  assert.equal(kpiCount, 6, `Expected 6 Overview KPI cards, got ${kpiCount}`);
+  await saveShot(page, 'dash_overview_light_1440.png');
+
+  // Toggle Dark theme
+  await page.click('button[aria-label="Toggle dark or light theme"]');
+  const themeAfter = await page.getAttribute('.cd-root', 'data-theme');
+  assert.equal(themeAfter, 'dark', 'Expected dark theme after toggle');
+  await saveShot(page, 'dash_overview_dark_1440.png');
+  await page.click('button[aria-label="Toggle dark or light theme"]');
+  assert.equal(await page.getAttribute('.cd-root', 'data-theme'), 'light');
+
+  // Verify Ward filter dropdown cross-filters & displays active chip
+  await page.selectOption('select[aria-label="Filter by Toronto Ward"]', '10');
+  await page.waitForSelector('[data-testid="active-ward-chip"]', { timeout: 10000 });
+  await page.click('button[aria-label="Clear ward filter"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="active-ward-chip"]'));
+
+  // Verify 158-Neighbourhood drill-down selector + map toggle + honest scope banner
+  await page.selectOption('select[aria-label="Filter by Toronto Neighbourhood"]', 'Yonge-Eglinton');
+  await page.waitForSelector('[data-testid="active-nbhd-chip"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="scope-note-banner"]', { timeout: 10000 });
+  await page.waitForSelector('h3:has-text("158-Neighbourhood Civic Comparison Map")', { timeout: 10000 });
+  await saveShot(page, 'dash_neighbourhood_1440.png');
+  await page.click('button[aria-label="Clear neighbourhood filter"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="active-nbhd-chip"]'));
+  await page.click('.cd-seg-toggle button:has-text("25 Wards")');
+
+  // Visit every single one of the 6 pillar tabs
+  const pillars = [
+    { label: 'Roads', shot: 'dash_roads_1440.png' },
+    { label: 'Transit', shot: 'dash_transit_1440.png' },
+    { label: 'Waste', shot: 'dash_waste_1440.png' },
+    { label: 'Infrastructure', shot: 'dash_infra_1440.png' },
+    { label: 'Hospitals', shot: 'dash_hospitals_1440.png' },
+    { label: 'Parks', shot: 'dash_parks_1440.png' },
+  ];
+  for (const p of pillars) {
+    await page.click(`.cd-pillar-tabs button:has-text("${p.label}")`);
+    await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
+    await page.waitForTimeout(600);
+    const ov = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    assert.ok(ov <= 2, `Horizontal overflow on ${p.label} tab: ${ov}px`);
+    const chartCount = await page.locator('svg.recharts-surface').count();
+    assert.ok(chartCount >= 2, `Expected >=2 Recharts graphs on ${p.label}, got ${chartCount}`);
+    await saveShot(page, p.shot);
+  }
+
+  // Provenance modal
+  await page.click('button:has-text("Sources (")');
+  await page.waitForSelector('[role="dialog"]', { timeout: 5000 });
+  const srcRows = await page.locator('[role="dialog"] tbody tr').count();
+  assert.ok(srcRows >= 20, `Expected >=20 SHA-256 dataset receipts, got ${srcRows}`);
+  await page.click('[role="dialog"] button:has-text("Close")');
+
+  // Switch to 3D Twin & back to Civic Dashboard
+  await page.click('.cd-app-switcher button:has-text("3D Twin")');
+  await page.waitForSelector('h1:has-text("Toronto Civic Twin")', { timeout: 25000 });
+  await page.click('.hud-switch-dashboard-btn');
+  await page.waitForSelector('h1:has-text("Toronto Civic Operations")', { timeout: 15000 });
+
+  // Laptop 1280x800 quick check
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.click('.cd-pillar-tabs button:has-text("Overview")');
+  await page.waitForSelector('.cd-kpi-card', { timeout: 10000 });
+  const ov1280 = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+  );
+  assert.ok(ov1280 <= 2, `Horizontal overflow at 1280x800: ${ov1280}px`);
+
+  assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(' | ')}`);
+  assert.equal(serverErrors.length, 0, `5xx responses: ${serverErrors.join(' | ')}`);
+
+  console.log('✓ Playwright E2E Dashboard QA passed across 1440x900 & 1280x800 (all 6 pillars, theme toggle, ward filter, provenance, 3D Twin switch)');
+} finally {
+  await browser.close();
+}

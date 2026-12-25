@@ -1,0 +1,62 @@
+/**
+ * Typed API client for the Toronto Civic Operations Dashboard endpoints.
+ * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
+ */
+import type {
+  DashboardMeta,
+  HospitalsResponse,
+  InfrastructureResponse,
+  OverviewResponse,
+  ParksResponse,
+  RoadsResponse,
+  TransitResponse,
+  WasteResponse,
+} from './dashboardTypes';
+
+export interface DashboardQueryFilters {
+  ward?: number | null;
+  neighbourhood?: string | null;
+  yearFrom?: number | null;
+  yearTo?: number | null;
+}
+
+function buildParams(filters?: DashboardQueryFilters): string {
+  if (!filters) return '';
+  const qs = new URLSearchParams();
+  if (filters.neighbourhood) qs.set('neighbourhood', filters.neighbourhood);
+  else if (filters.ward != null) qs.set('ward', String(filters.ward));
+  if (filters.yearFrom != null) qs.set('year_from', String(filters.yearFrom));
+  if (filters.yearTo != null) qs.set('year_to', String(filters.yearTo));
+  const str = qs.toString();
+  return str ? `?${str}` : '';
+}
+
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`${res.status} ${res.statusText}${text ? `: ${text.slice(0, 160)}` : ''}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const dashboardApi = {
+  getMeta: (signal?: AbortSignal) =>
+    fetchJson<DashboardMeta>('/v1/dashboard/meta', signal),
+  getOverview: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<OverviewResponse>(`/v1/dashboard/overview${buildParams(filters)}`, signal),
+  getRoads: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<RoadsResponse>(`/v1/dashboard/roads${buildParams(filters)}`, signal),
+  getTransit: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<TransitResponse>(`/v1/dashboard/transit${buildParams(filters)}`, signal),
+  getWaste: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<WasteResponse>(`/v1/dashboard/waste${buildParams(filters)}`, signal),
+  getInfrastructure: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<InfrastructureResponse>(`/v1/dashboard/infrastructure${buildParams(filters)}`, signal),
+  getHospitals: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<HospitalsResponse>(`/v1/dashboard/hospitals${buildParams(filters)}`, signal),
+  getParks: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<ParksResponse>(`/v1/dashboard/parks${buildParams(filters)}`, signal),
+  refreshLiveBikeshare: () =>
+    fetchJson<unknown>('/v1/civic/bikeshare-live?force_refresh=true&limit=10'),
+};

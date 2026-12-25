@@ -1,0 +1,440 @@
+/**
+ * Executive Overview — 6-Pillar KPIs, Interactive 25-Ward / 158-Neighbourhood Choropleth,
+ * Civic Signals & Sortable Cross-Pillar Comparison Table.
+ * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
+ */
+import { useMemo, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { ChartCard } from './ChartCard';
+import { KpiCard } from './KpiCard';
+import { WardChoroplethMap } from './WardChoroplethMap';
+import type {
+  DashboardMeta,
+  DashboardPillar,
+  DashboardTheme,
+  GeoLevel,
+  NeighbourhoodScorecardRow,
+  OverviewResponse,
+  WardScorecardRow,
+} from './dashboardTypes';
+
+type MapMetricKey =
+  | 'ksi_total'
+  | 'requests_311'
+  | 'open_311'
+  | 'parkland_pct'
+  | 'waste_bins'
+  | 'health_facilities'
+  | 'street_trees';
+
+const METRIC_META: Record<
+  MapMetricKey,
+  { label: string; unit: string; ramp: [string, string, string]; nbhdSupported: boolean }
+> = {
+  ksi_total: { label: 'KSI Collisions', unit: '', ramp: ['#fee2e2', '#ef4444', '#7f1d1d'], nbhdSupported: true },
+  requests_311: { label: '311 Requests', unit: '', ramp: ['#dbeafe', '#3b82f6', '#1e3a8a'], nbhdSupported: false },
+  open_311: { label: 'Open 311 Backlog', unit: '', ramp: ['#fef3c7', '#f59e0b', '#92400e'], nbhdSupported: false },
+  parkland_pct: { label: 'Green Space %', unit: '%', ramp: ['#dcfce7', '#22c55e', '#14532d'], nbhdSupported: true },
+  waste_bins: { label: 'Waste Receptacles', unit: '', ramp: ['#e0e7ff', '#6366f1', '#312e81'], nbhdSupported: true },
+  health_facilities: { label: 'Health Facilities', unit: '', ramp: ['#fce7f3', '#ec4899', '#831843'], nbhdSupported: true },
+  street_trees: { label: 'Street Trees', unit: '', ramp: ['#d1fae5', '#10b981', '#064e3b'], nbhdSupported: false },
+};
+
+interface OverviewViewProps {
+  data: OverviewResponse;
+  meta: DashboardMeta;
+  theme: DashboardTheme;
+  geoLevel: GeoLevel;
+  onGeoLevelChange: (level: GeoLevel) => void;
+  selectedWard: number | null;
+  onSelectWard: (ward: number | null) => void;
+  selectedNeighbourhood: string | null;
+  onSelectNeighbourhood: (name: string | null) => void;
+  onSelectPillar: (pillar: DashboardPillar) => void;
+}
+
+export function OverviewView({
+  data,
+  meta,
+  theme,
+  geoLevel,
+  onGeoLevelChange,
+  selectedWard,
+  onSelectWard,
+  selectedNeighbourhood,
+  onSelectNeighbourhood,
+  onSelectPillar,
+}: OverviewViewProps) {
+  const [mapMetric, setMapMetric] = useState<MapMetricKey>('ksi_total');
+  const [sortKey, setSortKey] = useState<keyof WardScorecardRow>('requests_311');
+  const [nbhdSortKey, setNbhdSortKey] = useState<keyof NeighbourhoodScorecardRow>('ksi_total');
+  const [sortDesc, setSortDesc] = useState(true);
+  const [search, setSearch] = useState('');
+
+  const mInfo = METRIC_META[mapMetric];
+  const effectiveNbhdMetric: MapMetricKey = mInfo.nbhdSupported ? mapMetric : 'ksi_total';
+  const isNbhdView = geoLevel === 'neighbourhood' && Boolean(data.neighbourhood_scorecard?.length);
+  const activeMetricInfo = isNbhdView ? METRIC_META[effectiveNbhdMetric] : mInfo;
+
+  const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
+  const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+
+  const metricValues = useMemo(() => {
+    const rec: Record<number, number> = {};
+    for (const w of data.ward_scorecard) rec[w.ward_number] = Number(w[mapMetric] ?? 0);
+    return rec;
+  }, [data.ward_scorecard, mapMetric]);
+
+  const nbhdMetricValues = useMemo(() => {
+    const rec: Record<string, number> = {};
+    for (const n of data.neighbourhood_scorecard ?? []) {
+      rec[n.area_name] = Number(
+        effectiveNbhdMetric === 'ksi_total'
+          ? n.ksi_total
+          : effectiveNbhdMetric === 'parkland_pct'
+            ? n.parkland_pct
+            : effectiveNbhdMetric === 'waste_bins'
+              ? n.waste_bins
+              : n.health_facilities
+      );
+    }
+    return rec;
+  }, [data.neighbourhood_scorecard, effectiveNbhdMetric]);
+
+  const rankedData = useMemo(() => {
+    if (isNbhdView && data.neighbourhood_scorecard) {
+      return [...data.neighbourhood_scorecard]
+        .map((n) => ({
+          id: n.area_name,
+          label: n.area_name.length > 16 ? `${n.area_name.slice(0, 15)}…` : n.area_name,
+          full_name: n.ward_number ? `${n.area_name} (W${n.ward_number})` : n.area_name,
+          value: nbhdMetricValues[n.area_name] ?? 0,
+        }))
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 15);
+    }
+    return [...data.ward_scorecard]
+      .sort((a, b) => Number(b[mapMetric]) - Number(a[mapMetric]))
+      .slice(0, 15)
+      .map((w) => ({
+        id: String(w.ward_number),
+        ward_number: w.ward_number,
+        label: `W${w.ward_number}`,
+        full_name: `Ward ${w.ward_number} — ${w.ward_name}`,
+        value: Number(w[mapMetric]),
+      }));
+  }, [isNbhdView, data.neighbourhood_scorecard, data.ward_scorecard, mapMetric, nbhdMetricValues]);
+
+  const wardTableRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = q
+      ? data.ward_scorecard.filter(
+          (w) => w.ward_name.toLowerCase().includes(q) || `ward ${w.ward_number}`.includes(q)
+        )
+      : data.ward_scorecard;
+    return [...filtered].sort((a, b) => {
+      const av = a[sortKey];
+      const bv = b[sortKey];
+      if (typeof av === 'number' && typeof bv === 'number') return sortDesc ? bv - av : av - bv;
+      return sortDesc ? String(bv).localeCompare(String(av)) : String(av).localeCompare(String(bv));
+    });
+  }, [data.ward_scorecard, search, sortKey, sortDesc]);
+
+  const nbhdTableRows = useMemo(() => {
+    const list = data.neighbourhood_scorecard ?? [];
+    const q = search.trim().toLowerCase();
+    const filtered = q
+      ? list.filter(
+          (n) =>
+            n.area_name.toLowerCase().includes(q) ||
+            (n.ward_number ? `w${n.ward_number}`.includes(q) : false)
+        )
+      : list;
+    return [...filtered].sort((a, b) => {
+      const av = a[nbhdSortKey];
+      const bv = b[nbhdSortKey];
+      if (typeof av === 'number' && typeof bv === 'number') return sortDesc ? bv - av : av - bv;
+      return sortDesc ? String(bv).localeCompare(String(av)) : String(av).localeCompare(String(bv));
+    });
+  }, [data.neighbourhood_scorecard, search, nbhdSortKey, sortDesc]);
+
+  const toggleWardSort = (k: keyof WardScorecardRow) => {
+    if (sortKey === k) setSortDesc((d) => !d);
+    else {
+      setSortKey(k);
+      setSortDesc(true);
+    }
+  };
+
+  const toggleNbhdSort = (k: keyof NeighbourhoodScorecardRow) => {
+    if (nbhdSortKey === k) setSortDesc((d) => !d);
+    else {
+      setNbhdSortKey(k);
+      setSortDesc(true);
+    }
+  };
+
+  return (
+    <>
+      <div className="cd-kpi-grid">
+        {data.kpis.map((kpi) => (
+          <KpiCard
+            key={kpi.id}
+            kpi={kpi}
+            onClick={kpi.pillar ? () => onSelectPillar(kpi.pillar!) : undefined}
+          />
+        ))}
+      </div>
+
+      <div className="cd-grid-map-side">
+        <ChartCard
+          title={isNbhdView ? '158-Neighbourhood Civic Comparison Map' : '25-Ward Civic Comparison Map'}
+          subtitle={`Click any ${isNbhdView ? 'neighbourhood' : 'ward'} polygon to cross-filter the executive scorecard.`}
+          provenance={data.provenance}
+          theme={theme}
+          showImageExport={false}
+          headerRight={
+            <>
+              <div className="cd-seg-toggle" role="group" aria-label="Geography level toggle">
+                <button
+                  type="button"
+                  className={`cd-seg-btn${geoLevel === 'ward' ? ' active' : ''}`}
+                  onClick={() => onGeoLevelChange('ward')}
+                >
+                  25 Wards
+                </button>
+                <button
+                  type="button"
+                  className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`}
+                  onClick={() => onGeoLevelChange('neighbourhood')}
+                >
+                  158 Neighbourhoods
+                </button>
+              </div>
+              <select
+                className="cd-select"
+                value={isNbhdView ? effectiveNbhdMetric : mapMetric}
+                onChange={(e) => setMapMetric(e.target.value as MapMetricKey)}
+                aria-label="Choropleth map metric"
+              >
+                {Object.entries(METRIC_META)
+                  .filter(([, v]) => !isNbhdView || v.nbhdSupported)
+                  .map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v.label}
+                    </option>
+                  ))}
+              </select>
+            </>
+          }
+        >
+          <WardChoroplethMap
+            wardsGeoJson={meta.wards_geojson}
+            neighbourhoodsGeoJson={meta.neighbourhoods_geojson}
+            geoLevel={geoLevel}
+            metricValues={metricValues}
+            neighbourhoodMetricValues={nbhdMetricValues}
+            metricLabel={activeMetricInfo.label}
+            unitSuffix={activeMetricInfo.unit}
+            colorRamp={activeMetricInfo.ramp}
+            selectedWard={selectedWard}
+            onSelectWard={onSelectWard}
+            selectedNeighbourhood={selectedNeighbourhood}
+            onSelectNeighbourhood={onSelectNeighbourhood}
+            theme={theme}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title="Notable Civic Signals"
+          subtitle="Derived directly from verified official portals (no projections)."
+          showImageExport={false}
+        >
+          <div className="cd-signals-list">
+            {data.signals.map((sig, idx) => (
+              <button
+                key={idx}
+                type="button"
+                className={`cd-signal-item ${sig.severity}`}
+                onClick={() => {
+                  if (sig.ward_number != null) onSelectWard(sig.ward_number);
+                  onSelectPillar(sig.pillar);
+                }}
+              >
+                <div className="cd-signal-title">{sig.title}</div>
+                <div className="cd-signal-detail">{sig.detail}</div>
+              </button>
+            ))}
+          </div>
+        </ChartCard>
+      </div>
+
+      <ChartCard
+        title={`Top 15 ${isNbhdView ? 'Neighbourhoods' : 'Wards'} — ${activeMetricInfo.label}`}
+        subtitle={`Click any bar to cross-filter by ${isNbhdView ? 'neighbourhood' : 'ward'}.`}
+        provenance={data.provenance}
+        theme={theme}
+        csvRows={
+          (isNbhdView ? data.neighbourhood_scorecard ?? [] : data.ward_scorecard) as unknown as Record<string, unknown>[]
+        }
+        csvFilename={isNbhdView ? 'toronto-158-neighbourhood-scorecard.csv' : 'toronto-25-ward-scorecard.csv'}
+      >
+        <div style={{ width: '100%', height: 290 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={rankedData} margin={{ top: 8, right: 16, left: 8, bottom: isNbhdView ? 42 : 8 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+              <XAxis
+                dataKey="label"
+                tick={{ fill: tickFill, fontSize: isNbhdView ? 10 : 11 }}
+                angle={isNbhdView ? -28 : 0}
+                textAnchor={isNbhdView ? 'end' : 'middle'}
+                interval={0}
+              />
+              <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
+              <Tooltip
+                formatter={(v) => [`${Number(v ?? 0).toLocaleString()}${activeMetricInfo.unit}`, activeMetricInfo.label]}
+                labelFormatter={(_, payload) => {
+                  const p = payload?.[0]?.payload;
+                  return p ? String(p.full_name) : '';
+                }}
+              />
+              <Bar
+                dataKey="value"
+                radius={[5, 5, 0, 0]}
+                cursor="pointer"
+                onClick={(entry) => {
+                  const p = (entry as { payload?: { id?: string; ward_number?: number } })?.payload;
+                  if (isNbhdView && p?.id) {
+                    onSelectNeighbourhood(selectedNeighbourhood === p.id ? null : p.id);
+                    return;
+                  }
+                  const wn = Number(p?.ward_number);
+                  if (Number.isFinite(wn)) onSelectWard(selectedWard === wn ? null : wn);
+                }}
+              >
+                {rankedData.map((row) => {
+                  const active = isNbhdView
+                    ? selectedNeighbourhood === row.id
+                    : selectedWard === Number(row.id);
+                  return (
+                    <Cell
+                      key={row.id}
+                      fill={active ? '#f59e0b' : activeMetricInfo.ramp[1]}
+                    />
+                  );
+                })}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </ChartCard>
+
+      <ChartCard
+        title={isNbhdView ? '158-Neighbourhood Cross-Pillar Scorecard' : '25-Ward Cross-Pillar Scorecard'}
+        subtitle={
+          isNbhdView
+            ? 'Click any neighbourhood row to drill into exact spatial metrics (non-neighbourhood layers show containing Ward context).'
+            : 'Sortable multi-domain comparison across official municipal & provincial registries.'
+        }
+        provenance={data.provenance}
+        showImageExport={false}
+        csvRows={(isNbhdView ? nbhdTableRows : wardTableRows) as unknown as Record<string, unknown>[]}
+        csvFilename={isNbhdView ? 'toronto-neighbourhood-comparison.csv' : 'toronto-ward-comparison.csv'}
+        headerRight={
+          <input
+            type="search"
+            className="cd-search-input"
+            placeholder={isNbhdView ? 'Filter 158 neighbourhoods…' : 'Filter wards…'}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        }
+      >
+        <div className="cd-table-wrap">
+          {isNbhdView ? (
+            <table className="cd-table">
+              <thead>
+                <tr>
+                  <th className="sortable" onClick={() => toggleNbhdSort('area_name')}>Neighbourhood</th>
+                  <th className="sortable" onClick={() => toggleNbhdSort('ward_number')}>Ward</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('ksi_total')}>KSI</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('waste_bins')}>Waste Bins</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('watermain_breaks')}>Watermain</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('bridges')}>Bridges</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('health_facilities')}>Health Sites</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('parkland_pct')}>Green %</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('park_facilities')}>Park Fac.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {nbhdTableRows.map((n) => (
+                  <tr
+                    key={n.area_code}
+                    className={`clickable${selectedNeighbourhood === n.area_name ? ' selected' : ''}`}
+                    onClick={() =>
+                      onSelectNeighbourhood(selectedNeighbourhood === n.area_name ? null : n.area_name)
+                    }
+                  >
+                    <td style={{ fontWeight: 600 }}>{n.area_name}</td>
+                    <td>{n.ward_number ? `W${n.ward_number}` : '—'}</td>
+                    <td className="cd-num">{n.ksi_total.toLocaleString()}</td>
+                    <td className="cd-num">{n.waste_bins.toLocaleString()}</td>
+                    <td className="cd-num">{n.watermain_breaks.toLocaleString()}</td>
+                    <td className="cd-num">{n.bridges.toLocaleString()}</td>
+                    <td className="cd-num">{n.health_facilities.toLocaleString()}</td>
+                    <td className="cd-num">{n.parkland_pct}%</td>
+                    <td className="cd-num">{n.park_facilities.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <table className="cd-table">
+              <thead>
+                <tr>
+                  <th className="sortable" onClick={() => toggleWardSort('ward_number')}>Ward</th>
+                  <th className="sortable" onClick={() => toggleWardSort('ward_name')}>Name</th>
+                  <th className="sortable cd-num" onClick={() => toggleWardSort('ksi_total')}>KSI</th>
+                  <th className="sortable cd-num" onClick={() => toggleWardSort('requests_311')}>311 Total</th>
+                  <th className="sortable cd-num" onClick={() => toggleWardSort('open_311')}>311 Open</th>
+                  <th className="sortable cd-num" onClick={() => toggleWardSort('waste_bins')}>Waste Bins</th>
+                  <th className="sortable cd-num" onClick={() => toggleWardSort('health_facilities')}>Health Sites</th>
+                  <th className="sortable cd-num" onClick={() => toggleWardSort('parkland_pct')}>Green %</th>
+                  <th className="sortable cd-num" onClick={() => toggleWardSort('street_trees')}>Trees</th>
+                </tr>
+              </thead>
+              <tbody>
+                {wardTableRows.map((w) => (
+                  <tr
+                    key={w.ward_number}
+                    className={`clickable${selectedWard === w.ward_number ? ' selected' : ''}`}
+                    onClick={() => onSelectWard(selectedWard === w.ward_number ? null : w.ward_number)}
+                  >
+                    <td>W{w.ward_number}</td>
+                    <td>{w.ward_name}</td>
+                    <td className="cd-num">{w.ksi_total.toLocaleString()}</td>
+                    <td className="cd-num">{w.requests_311.toLocaleString()}</td>
+                    <td className="cd-num">{w.open_311.toLocaleString()}</td>
+                    <td className="cd-num">{w.waste_bins.toLocaleString()}</td>
+                    <td className="cd-num">{w.health_facilities.toLocaleString()}</td>
+                    <td className="cd-num">{w.parkland_pct}%</td>
+                    <td className="cd-num">{w.street_trees.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </ChartCard>
+    </>
+  );
+}

@@ -160,7 +160,11 @@ const SAMPLE_ENTERPRISE_GEOJSON = {
   ],
 };
 
-export function WorldApp() {
+export interface WorldAppProps {
+  onSwitchToDashboard?: () => void;
+}
+
+export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
   const initialUrl = useMemo(() => parseInitialUrlState(), []);
 
   const [layout, setLayout] = useState<ViewLayout>(initialUrl.layout ?? '2d');
@@ -1807,6 +1811,28 @@ export function WorldApp() {
             <div className="brand-block">
               <div className="brand-title-row">
                 <h1>Toronto Civic Twin</h1>
+                {onSwitchToDashboard && (
+                  <button
+                    type="button"
+                    className="hud-switch-dashboard-btn"
+                    onClick={onSwitchToDashboard}
+                    title="Switch to Civic Operations Dashboard"
+                    style={{
+                      marginLeft: 8,
+                      padding: '3px 10px',
+                      borderRadius: 999,
+                      border: '1px solid rgba(15, 23, 42, 0.16)',
+                      background: 'rgba(15, 23, 42, 0.92)',
+                      color: '#f8fafc',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    ← Civic Dashboard
+                  </button>
+                )}
                 {showSubsurface && (
                   <span className={tenantId !== 'public_demo' ? 'safety-badge badge-enterprise' : 'safety-badge'}>
                     {tenantId === 'public_demo' ? 'PIPELINE DEMO' : `TENANT: ${tenantId}`}

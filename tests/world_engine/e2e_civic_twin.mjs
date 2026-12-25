@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
-const BASE_URL = process.env.WORLD_E2E_URL || 'http://127.0.0.1:5180/world.html';
+const BASE_URL = process.env.WORLD_E2E_URL || 'http://127.0.0.1:5180/world.html?app=twin';
 const CHROME_PATH =
   process.env.CHROME_EXECUTABLE_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 

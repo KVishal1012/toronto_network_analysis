@@ -1,0 +1,391 @@
+/**
+ * Strict TypeScript contracts for the Toronto Civic Operations Dashboard API.
+ * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
+ */
+
+export type DashboardPillar =
+  | 'overview'
+  | 'roads'
+  | 'transit'
+  | 'waste'
+  | 'infrastructure'
+  | 'hospitals'
+  | 'parks';
+
+export type DashboardTheme = 'light' | 'dark';
+
+export type GeoLevel = 'ward' | 'neighbourhood';
+
+export interface NeighbourhoodItem {
+  area_code: string;
+  area_name: string;
+  ward_number: number | null;
+  area_km2: number;
+}
+
+export interface NeighbourhoodFeatureProps {
+  area_code: string;
+  area_name: string;
+  area_km2: number;
+  centroid_lon: number;
+  centroid_lat: number;
+  ward_number: number | null;
+}
+
+export interface NeighbourhoodScorecardRow {
+  area_code: string;
+  area_name: string;
+  ward_number: number | null;
+  area_km2: number;
+  ksi_total: number;
+  ksi_fatal: number;
+  ase_cameras: number;
+  waste_bins: number;
+  watermain_breaks: number;
+  bridges: number;
+  health_facilities: number;
+  hospitals: number;
+  ambulance_stations: number;
+  parkland_ha: number;
+  parkland_pct: number;
+  park_facilities: number;
+  active_permits: number;
+  total_apps: number;
+}
+
+export interface ProvenanceBadge {
+  dataset_id: string;
+  source: string;
+  title: string;
+  coverage: string;
+  synced_at?: string | null;
+  sha256_prefix?: string | null;
+  source_url?: string | null;
+}
+
+export interface DatasetReceipt {
+  dataset_id: string;
+  provider: string;
+  title: string;
+  source_url?: string | null;
+  license: string;
+  sha256_prefix: string;
+  source_crs: string;
+  retrieved_at?: string | null;
+  quality_notes?: string | null;
+}
+
+export interface WardFeatureProps {
+  ward_number: number;
+  ward_name: string;
+  ward_short_code?: string;
+  area_km2: number;
+  centroid_lon: number;
+  centroid_lat: number;
+}
+
+export interface LiveOpsSnapshot {
+  road_restrictions: {
+    active_total: number;
+    high_impact: number;
+    synced_at?: string | null;
+    status: string;
+  };
+  ttc: {
+    active_vehicles: number;
+    active_alerts: number;
+    status: string;
+    fetched_at?: string | null;
+  };
+  bikeshare: {
+    stations_total: number;
+    bikes_available: number;
+    ebikes_available: number;
+    docks_available: number;
+    status: string;
+    fetched_at?: string | null;
+  };
+  traffic_cameras: {
+    total: number;
+    status: string;
+  };
+}
+
+export interface DashboardMeta {
+  wards: WardFeatureProps[];
+  wards_geojson: GeoJSON.FeatureCollection<GeoJSON.Geometry, WardFeatureProps>;
+  neighbourhoods: string[];
+  neighbourhood_items?: NeighbourhoodItem[];
+  neighbourhoods_geojson?: GeoJSON.FeatureCollection<GeoJSON.Geometry, NeighbourhoodFeatureProps>;
+  year_ranges: Record<string, { min: number | null; max: number | null }>;
+  datasets: DatasetReceipt[];
+  live_ops: LiveOpsSnapshot;
+}
+
+export interface DashboardKpi {
+  id: string;
+  pillar?: DashboardPillar;
+  label: string;
+  value?: number;
+  display_value: string;
+  sublabel: string;
+  delta_pct?: number | null;
+  delta_hint?: string;
+  good_direction?: 'up' | 'down' | 'neutral';
+  provenance: ProvenanceBadge;
+}
+
+export interface WardScorecardRow {
+  ward_number: number;
+  ward_name: string;
+  area_km2: number;
+  ksi_total: number;
+  ksi_fatal: number;
+  ase_cameras: number;
+  waste_bins: number;
+  requests_311: number;
+  waste_311: number;
+  open_311: number;
+  watermain_breaks: number;
+  bridges: number;
+  health_facilities: number;
+  hospitals: number;
+  ambulance_stations: number;
+  parkland_ha: number;
+  parkland_pct: number;
+  park_facilities: number;
+  street_trees: number;
+}
+
+export interface CivicSignal {
+  pillar: DashboardPillar;
+  severity: 'warn' | 'info' | 'good';
+  title: string;
+  detail: string;
+  ward_number: number | null;
+}
+
+export interface MapPointFeature {
+  id: string;
+  label: string;
+  category: string;
+  lon: number;
+  lat: number;
+}
+
+export interface ScopeInfo {
+  ward_number: number | null;
+  neighbourhood?: string | null;
+  containing_ward?: number | null;
+  year_from: number | null;
+  year_to: number | null;
+  note?: string;
+}
+
+export interface OverviewResponse {
+  scope: ScopeInfo;
+  live_ops: LiveOpsSnapshot;
+  kpis: DashboardKpi[];
+  ward_scorecard: WardScorecardRow[];
+  neighbourhood_scorecard?: NeighbourhoodScorecardRow[];
+  signals: CivicSignal[];
+  provenance: ProvenanceBadge;
+}
+
+export interface RoadsResponse {
+  pillar: 'roads';
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  annual_trend: Array<{
+    year: number;
+    fatal: number;
+    non_fatal: number;
+    pedestrian: number;
+    cyclist: number;
+    automobile: number;
+    motorcycle: number;
+  }>;
+  by_ward: Array<{
+    ward_number: number;
+    ward_name: string;
+    ksi_count: number;
+    fatal_count: number;
+    ase_cameras: number;
+  }>;
+  by_neighbourhood?: Array<{
+    neighbourhood_name: string;
+    ksi_count: number;
+    fatal_count: number;
+    ase_cameras: number;
+  }>;
+  restrictions_by_severity: Array<{ name: string; value: number }>;
+  restrictions_by_road_class: Array<{ name: string; value: number }>;
+  closures_table: Array<{
+    id: string;
+    name: string;
+    road_class: string;
+    impact: string;
+    type: string;
+    lon: number | null;
+    lat: number | null;
+  }>;
+  map_points: MapPointFeature[];
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface TransitResponse {
+  pillar: 'transit';
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  by_mode: Array<{ mode: string; incidents: number; delay_min: number; avg_delay_min: number }>;
+  monthly_trend: Array<{
+    period: string;
+    subway_min: number;
+    bus_min: number;
+    streetcar_min: number;
+    total_incidents: number;
+  }>;
+  top_causes: Array<{ cause: string; mode: string; incidents: number; delay_min: number }>;
+  top_routes: Array<{ mode: string; route: string; incidents: number; delay_min: number }>;
+  live_alerts: Array<{
+    id?: string;
+    header?: string;
+    description?: string;
+    effect?: string;
+    routes?: string[];
+  }>;
+  bikeshare: {
+    summary: LiveOpsSnapshot['bikeshare'] & {
+      mechanical_available?: number;
+      empty_stations?: number;
+      full_stations?: number;
+      utilization_pct?: number;
+    };
+    source_status: string;
+    fetched_at?: string | null;
+    top_stations: Array<{
+      station_id: string;
+      name: string;
+      capacity: number;
+      bikes_available: number;
+      ebikes_available: number;
+      mechanical_available: number;
+      docks_available: number;
+    }>;
+  };
+  map_points: MapPointFeature[];
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface WasteResponse {
+  pillar: 'waste';
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  bins_by_ward: Array<{ ward_number: number; ward_name: string; waste_bins: number }>;
+  bins_by_neighbourhood?: Array<{ neighbourhood_name: string; waste_bins: number }>;
+  by_frequency: Array<{ freq: string; count: number }>;
+  sw_311_monthly: Array<{ period: string; requests: number; open_requests: number }>;
+  sw_311_categories: Array<{ name: string; value: number }>;
+  schedule_by_year: Array<{
+    year: number;
+    garbage: number;
+    recycling: number;
+    green_bin: number;
+    yard_waste: number;
+  }>;
+  capital_plan: Array<{ year: number; cad_millions: number }>;
+  map_points: MapPointFeature[];
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface InfrastructureResponse {
+  pillar: 'infrastructure';
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  sr_monthly: Array<{ period: string; total: number; open: number }>;
+  by_division: Array<{ name: string; total: number; open_cnt: number }>;
+  by_ward: Array<{ ward_number: number; ward_name: string; requests_311: number; open_311: number }>;
+  by_neighbourhood?: Array<{
+    neighbourhood_name: string;
+    watermain_breaks: number;
+    bridges: number;
+    active_permits: number;
+  }>;
+  watermain_trend: Array<{ year: number; breaks: number }>;
+  bridges_by_decade: Array<{ decade: string; count: number }>;
+  capital_by_program: Array<{ name: string; cad_millions: number }>;
+  existing_assets: { active_building_permits: number; municipal_energy_facilities: number };
+  map_points: MapPointFeature[];
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface HospitalsResponse {
+  pillar: 'hospitals';
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  by_type: Array<{ name: string; value: number }>;
+  by_ward: Array<{
+    ward_number: number;
+    ward_name: string;
+    total: number;
+    hospitals: number;
+    ambulance_stations: number;
+  }>;
+  by_neighbourhood?: Array<{
+    neighbourhood_name: string;
+    total: number;
+    hospitals: number;
+    ambulance_stations: number;
+  }>;
+  ems_response_trend: Array<{
+    year: number;
+    SCA?: number;
+    SCA_target?: number;
+    CTAS_1?: number;
+    CTAS_1_target?: number;
+    CTAS_2?: number;
+    CTAS_2_target?: number;
+    CTAS_3?: number;
+  }>;
+  prehospital_trend: Array<{ year: number; requests?: number; transports?: number }>;
+  facilities: Array<{
+    facility_id: string;
+    name: string;
+    facility_type: string;
+    address: string | null;
+    hospital_group: string | null;
+    ward_number: number | null;
+    neighbourhood_name: string | null;
+    lon: number;
+    lat: number;
+  }>;
+  map_points: MapPointFeature[];
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface ParksResponse {
+  pillar: 'parks';
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  by_ward: Array<{
+    ward_number: number;
+    ward_name: string;
+    area_km2: number;
+    parkland_ha: number;
+    parkland_pct: number;
+    green_space_count: number;
+  }>;
+  by_neighbourhood?: Array<{
+    neighbourhood_name: string;
+    area_km2: number;
+    parkland_ha: number;
+    parkland_pct: number;
+    green_space_count: number;
+  }>;
+  by_class: Array<{ name: string; count: number; hectares: number }>;
+  facilities_by_type: Array<{ name: string; value: number }>;
+  top_amenities: Array<{ name: string; value: number }>;
+  top_species: Array<{ species: string; count: number; avg_dbh_cm: number | null }>;
+  map_points: MapPointFeature[];
+  provenance: Record<string, ProvenanceBadge>;
+}

@@ -1,11 +1,12 @@
 /**
- * Proprietary Commercial Entry — Toronto Urban & Subsurface Intelligence
+ * Unified Entry — Toronto Civic Operations Dashboard & 3D Twin
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { WorldApp } from './WorldApp';
+import { AppShell } from './AppShell';
 import './world.css';
+import './dashboard/dashboard.css';
 
 const rootEl = document.getElementById('world-root');
 if (!rootEl) {
@@ -14,6 +15,6 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <WorldApp />
+    <AppShell />
   </StrictMode>
 );

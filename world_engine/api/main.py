@@ -49,7 +49,18 @@ from world_engine.core.billing import (
     verify_stripe_signature,
 )
 from world_engine.core.cascade_physics import CascadeSimulationResult, run_cascade_simulation
+from world_engine.core.bikeshare_live import get_live_bikeshare_feed
 from world_engine.core.civic_copilot import ask_civic_copilot
+from world_engine.core.civic_dashboard import (
+    get_dashboard_meta,
+    get_dashboard_overview,
+    get_pillar_hospitals,
+    get_pillar_infrastructure,
+    get_pillar_parks,
+    get_pillar_roads,
+    get_pillar_transit,
+    get_pillar_waste,
+)
 from world_engine.core.civic_digest import get_civic_change_digest, get_project_change_digest
 from world_engine.core.digest_notifier import render_project_digest_email
 from world_engine.core.civic_workbench import (
@@ -1752,6 +1763,92 @@ def civic_traffic_camera_snapshot(camera_id: str) -> Response:
         media_type=ctype,
         headers={"Cache-Control": "public, max-age=20"},
     )
+
+
+@app.get("/v1/civic/bikeshare-live")
+def civic_bikeshare_live(
+    force_refresh: bool = Query(False),
+    limit: int = Query(1200, ge=1, le=2000),
+) -> dict[str, Any]:
+    """Return live Bike Share Toronto GBFS station availability."""
+    return get_live_bikeshare_feed(force_refresh=force_refresh, limit=limit)
+
+
+@app.get("/v1/dashboard/meta")
+def dashboard_meta() -> dict[str, Any]:
+    """Return 25 wards GeoJSON, 158 neighbourhoods, year bounds, and dataset provenance receipts."""
+    return get_dashboard_meta()
+
+
+@app.get("/v1/dashboard/overview")
+def dashboard_overview(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    """Return cross-pillar executive KPIs, 25-ward & 158-neighbourhood scorecards, live ops strip, and real signals."""
+    return get_dashboard_overview(ward_number=ward, neighbourhood=neighbourhood, year_from=year_from, year_to=year_to)
+
+
+@app.get("/v1/dashboard/roads")
+def dashboard_roads(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_roads(ward_number=ward, neighbourhood=neighbourhood, year_from=year_from, year_to=year_to)
+
+
+@app.get("/v1/dashboard/transit")
+def dashboard_transit(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_transit(ward_number=ward, neighbourhood=neighbourhood, year_from=year_from, year_to=year_to)
+
+
+@app.get("/v1/dashboard/waste")
+def dashboard_waste(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_waste(ward_number=ward, neighbourhood=neighbourhood, year_from=year_from, year_to=year_to)
+
+
+@app.get("/v1/dashboard/infrastructure")
+def dashboard_infrastructure(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_infrastructure(ward_number=ward, neighbourhood=neighbourhood, year_from=year_from, year_to=year_to)
+
+
+@app.get("/v1/dashboard/hospitals")
+def dashboard_hospitals(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_hospitals(ward_number=ward, neighbourhood=neighbourhood, year_from=year_from, year_to=year_to)
+
+
+@app.get("/v1/dashboard/parks")
+def dashboard_parks(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_parks(ward_number=ward, neighbourhood=neighbourhood, year_from=year_from, year_to=year_to)
 
 
 @app.post("/v1/civic/sync")

@@ -38,7 +38,8 @@
     "build:world": "node scripts/prepare-cesium.mjs && tsc -b && vite build --config vite.world.config.ts",
     "start:world": "sh scripts/start_world.sh",
     "test:world": ".venv-world/bin/python -m pytest tests/world_engine -v",
-    "test:e2e:world": "node tests/world_engine/e2e_civic_twin.mjs"
+    "test:e2e:world": "node tests/world_engine/e2e_civic_twin.mjs",
+    "test:e2e:dashboard": "node tests/world_engine/e2e_civic_dashboard.mjs"
   },
   "dependencies": {
     "cesium": "1.145.0",
@@ -46,6 +47,7 @@
     "maplibre-gl": "6.9.0",
     "react": "19.1.1",
     "react-dom": "19.1.1",
+    "recharts": "^3.11.3",
     "three": "^0.180.0"
   },
   "devDependencies": {

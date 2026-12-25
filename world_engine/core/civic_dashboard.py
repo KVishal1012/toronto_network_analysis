@@ -1,0 +1,1824 @@
+"""Read-Only Analytics Engine for the Toronto Civic Operations Dashboard.
+
+Every KPI, time series, ranking, choropleth value, and map feature is computed
+directly from verified official datasets in PostGIS (`127.0.0.1:5433`) plus
+live official adapters (Road Restrictions XML v3, TTC GTFS-RT, Bike Share GBFS,
+RESCU Traffic Cameras). Zero synthetic data or extrapolated ward splits.
+
+Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
+"""
+from __future__ import annotations
+
+import json
+import math
+from typing import Any
+
+from world_engine.core.bikeshare_live import get_live_bikeshare_feed
+from world_engine.core.civic_workbench import load_citywide_road_restrictions_cached
+from world_engine.core.live_transit import get_live_ttc_feed
+from world_engine.core.traffic_cameras import query_traffic_cameras
+from world_engine.db import get_connection
+
+_DASHBOARD_DATASET_IDS = (
+    "toronto-city-wards",
+    "toronto-ksi-collisions",
+    "toronto-ase-cameras",
+    "toronto-ttc-subway-delays",
+    "toronto-ttc-bus-delays",
+    "toronto-ttc-streetcar-delays",
+    "toronto-litter-bins",
+    "toronto-street-receptacles",
+    "toronto-waste-schedule",
+    "toronto-311-requests",
+    "toronto-watermain-breaks",
+    "toronto-bridges",
+    "toronto-capital-budget",
+    "ontario-general-hospitals",
+    "ontario-mohserlo",
+    "toronto-ambulance-stations",
+    "toronto-ems-response-time",
+    "toronto-prehospital-metrics",
+    "toronto-green-spaces",
+    "toronto-park-facilities",
+    "toronto-street-trees",
+)
+
+
+def _num(val: Any, default: float = 0.0) -> float:
+    if val is None:
+        return default
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else default
+    except (ValueError, TypeError):
+        return default
+
+
+def _safe_float_opt(val: Any) -> float | None:
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _pct_delta(curr: float, prev: float) -> float | None:
+    if prev <= 0 or not math.isfinite(curr) or not math.isfinite(prev):
+        return None
+    return round(((curr - prev) / prev) * 100.0, 1)
+
+
+def _get_dataset_receipts(cur: Any, ids: tuple[str, ...] | None = None) -> dict[str, dict[str, Any]]:
+    target = ids or _DASHBOARD_DATASET_IDS
+    cur.execute(
+        """
+        SELECT dataset_id, provider, title, source_url, license,
+               LEFT(content_sha256, 16) AS sha256_prefix,
+               source_crs, retrieved_at, quality_notes
+        FROM datasets
+        WHERE dataset_id = ANY(%s)
+        ORDER BY dataset_id
+        """,
+        (list(target),),
+    )
+    out: dict[str, dict[str, Any]] = {}
+    for row in cur.fetchall():
+        out[str(row["dataset_id"])] = {
+            "dataset_id": row["dataset_id"],
+            "provider": row["provider"],
+            "title": row["title"],
+            "source_url": row["source_url"],
+            "license": row["license"],
+            "sha256_prefix": row["sha256_prefix"],
+            "source_crs": row["source_crs"],
+            "retrieved_at": row["retrieved_at"].isoformat() if row["retrieved_at"] else None,
+            "quality_notes": row["quality_notes"],
+        }
+    return out
+
+
+def _prov(receipts: dict[str, dict[str, Any]], dataset_id: str, coverage: str) -> dict[str, Any]:
+    r = receipts.get(dataset_id) or {}
+    return {
+        "dataset_id": dataset_id,
+        "source": r.get("provider") or "City of Toronto Open Data",
+        "title": r.get("title") or dataset_id,
+        "coverage": coverage,
+        "synced_at": r.get("retrieved_at"),
+        "sha256_prefix": r.get("sha256_prefix"),
+        "source_url": r.get("source_url"),
+    }
+
+
+def _year_bounds_clause(col: str, year_from: int | None, year_to: int | None) -> tuple[str, list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if year_from is not None:
+        clauses.append(f"{col} >= %s")
+        params.append(int(year_from))
+    if year_to is not None:
+        clauses.append(f"{col} <= %s")
+        params.append(int(year_to))
+    return (" AND ".join(clauses), params)
+
+
+def _live_ops_snapshot(*, force_refresh: bool = False) -> dict[str, Any]:
+    """Gather lightweight live ops strip across Road Restrictions, TTC, Bike Share, and Traffic Cams."""
+    roads_data = load_citywide_road_restrictions_cached()
+    items = roads_data.get("items") or []
+    impact_counts = roads_data.get("impact_counts") or {}
+    road_receipt = roads_data.get("receipt") or {}
+    high_impact = int(impact_counts.get("High") or 0)
+
+    ttc = get_live_ttc_feed(force_refresh=force_refresh)
+    bikeshare = get_live_bikeshare_feed(force_refresh=force_refresh, limit=0)
+    cams = query_traffic_cameras(limit=1)
+    cam_total = int(cams.get("total") or 0)
+
+    return {
+        "road_restrictions": {
+            "active_total": int(roads_data.get("total") or len(items)),
+            "high_impact": high_impact,
+            "synced_at": road_receipt.get("retrieved_at"),
+            "status": "live" if items else "unavailable",
+        },
+        "ttc": {
+            "active_vehicles": int(ttc.get("total_vehicles") or len(ttc.get("vehicles") or [])),
+            "active_alerts": int(ttc.get("total_alerts") or len(ttc.get("alerts") or [])),
+            "status": ttc.get("live_status") or "unavailable",
+            "fetched_at": ttc.get("fetched_at"),
+        },
+        "bikeshare": {
+            "stations_total": int((bikeshare.get("summary") or {}).get("stations_total") or 0),
+            "bikes_available": int((bikeshare.get("summary") or {}).get("bikes_available") or 0),
+            "ebikes_available": int((bikeshare.get("summary") or {}).get("ebikes_available") or 0),
+            "docks_available": int((bikeshare.get("summary") or {}).get("docks_available") or 0),
+            "status": bikeshare.get("source_status") or "unavailable",
+            "fetched_at": bikeshare.get("fetched_at"),
+        },
+        "traffic_cameras": {
+            "total": cam_total,
+            "status": "live" if cam_total > 0 else "unavailable",
+        },
+    }
+
+
+def _ward_geojson_featurecollection(cur: Any) -> dict[str, Any]:
+    cur.execute(
+        """
+        SELECT ward_number, ward_name, ward_short_code, area_km2,
+               centroid_lon, centroid_lat,
+               ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom_4326, 0.0008), 5) AS geom_json
+        FROM toronto_wards
+        ORDER BY ward_number
+        """
+    )
+    features = []
+    for row in cur.fetchall():
+        features.append(
+            {
+                "type": "Feature",
+                "id": int(row["ward_number"]),
+                "properties": {
+                    "ward_number": int(row["ward_number"]),
+                    "ward_name": row["ward_name"],
+                    "ward_short_code": row["ward_short_code"],
+                    "area_km2": round(_num(row["area_km2"]), 2),
+                    "centroid_lon": _num(row["centroid_lon"]),
+                    "centroid_lat": _num(row["centroid_lat"]),
+                },
+                "geometry": json.loads(row["geom_json"]) if row["geom_json"] else None,
+            }
+        )
+    return {"type": "FeatureCollection", "features": features}
+
+
+def _neighbourhood_geojson_featurecollection(cur: Any) -> dict[str, Any]:
+    cur.execute(
+        """
+        SELECT n.area_code, n.area_name, n.area_km2, n.centroid_lon, n.centroid_lat,
+               w.ward_number,
+               ST_AsGeoJSON(ST_SimplifyPreserveTopology(ST_Transform(n.geom_2952, 4326), 0.0004), 5) AS geom_json
+        FROM toronto_neighbourhoods n
+        LEFT JOIN LATERAL (
+            SELECT w2.ward_number
+            FROM toronto_wards w2
+            WHERE ST_Intersects(ST_PointOnSurface(n.geom_2952), w2.geom_2952)
+            LIMIT 1
+        ) w ON TRUE
+        ORDER BY n.area_name
+        """
+    )
+    features = []
+    for row in cur.fetchall():
+        features.append(
+            {
+                "type": "Feature",
+                "id": str(row["area_code"]),
+                "properties": {
+                    "area_code": str(row["area_code"]),
+                    "area_name": str(row["area_name"]),
+                    "area_km2": round(_num(row["area_km2"]), 2),
+                    "centroid_lon": _num(row["centroid_lon"]),
+                    "centroid_lat": _num(row["centroid_lat"]),
+                    "ward_number": int(row["ward_number"]) if row.get("ward_number") is not None else None,
+                },
+                "geometry": json.loads(row["geom_json"]) if row["geom_json"] else None,
+            }
+        )
+    return {"type": "FeatureCollection", "features": features}
+
+
+def _resolve_neighbourhood_ward(cur: Any, neighbourhood: str | None) -> tuple[str | None, int | None]:
+    if not neighbourhood:
+        return None, None
+    name = neighbourhood.strip()
+    if not name:
+        return None, None
+    cur.execute(
+        """
+        SELECT n.area_name, w.ward_number
+        FROM toronto_neighbourhoods n
+        LEFT JOIN LATERAL (
+            SELECT w2.ward_number
+            FROM toronto_wards w2
+            WHERE ST_Intersects(ST_PointOnSurface(n.geom_2952), w2.geom_2952)
+            LIMIT 1
+        ) w ON TRUE
+        WHERE LOWER(n.area_name) = LOWER(%s)
+        LIMIT 1
+        """,
+        (name,),
+    )
+    row = cur.fetchone()
+    if not row:
+        return name, None
+    return str(row["area_name"]), (int(row["ward_number"]) if row.get("ward_number") is not None else None)
+
+
+def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
+    """Return wards GeoJSON, neighbourhoods GeoJSON & list, year bounds, and all dataset provenance receipts."""
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            wards_fc = _ward_geojson_featurecollection(cur)
+            wards_list = [f["properties"] for f in wards_fc["features"]]
+            nbhds_fc = _neighbourhood_geojson_featurecollection(cur)
+            nbhd_items = [
+                {
+                    "area_code": f["properties"]["area_code"],
+                    "area_name": f["properties"]["area_name"],
+                    "ward_number": f["properties"]["ward_number"],
+                    "area_km2": f["properties"]["area_km2"],
+                }
+                for f in nbhds_fc["features"]
+            ]
+            neighbourhoods = [i["area_name"] for i in nbhd_items]
+
+            cur.execute("SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ksi_collisions")
+            ksi_yr = cur.fetchone() or {}
+            cur.execute("SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ttc_delays")
+            ttc_yr = cur.fetchone() or {}
+            cur.execute("SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_311_monthly_summary")
+            sr_yr = cur.fetchone() or {}
+            cur.execute("SELECT MIN(break_year)::int AS mn, MAX(break_year)::int AS mx FROM civic_watermain_breaks")
+            wm_yr = cur.fetchone() or {}
+            cur.execute("SELECT MIN(year)::int AS mn, MAX(year)::int AS mx FROM civic_ems_performance")
+            ems_yr = cur.fetchone() or {}
+
+            cur.execute("SELECT * FROM datasets ORDER BY retrieved_at DESC NULLS LAST, dataset_id")
+            all_datasets = [
+                {
+                    "dataset_id": r["dataset_id"],
+                    "provider": r["provider"],
+                    "title": r["title"],
+                    "source_url": r["source_url"],
+                    "license": r["license"],
+                    "sha256_prefix": str(r["content_sha256"] or "")[:16],
+                    "source_crs": r["source_crs"],
+                    "retrieved_at": r["retrieved_at"].isoformat() if r["retrieved_at"] else None,
+                    "quality_notes": r["quality_notes"],
+                }
+                for r in cur.fetchall()
+            ]
+
+    return {
+        "wards": wards_list,
+        "wards_geojson": wards_fc,
+        "neighbourhoods": neighbourhoods,
+        "neighbourhood_items": nbhd_items,
+        "neighbourhoods_geojson": nbhds_fc,
+        "year_ranges": {
+            "ksi": {"min": ksi_yr.get("mn"), "max": ksi_yr.get("mx")},
+            "transit": {"min": ttc_yr.get("mn"), "max": ttc_yr.get("mx")},
+            "requests_311": {"min": sr_yr.get("mn"), "max": sr_yr.get("mx")},
+            "watermain": {"min": wm_yr.get("mn"), "max": wm_yr.get("mx")},
+            "ems": {"min": ems_yr.get("mn"), "max": ems_yr.get("mx")},
+        },
+        "datasets": all_datasets,
+        "live_ops": _live_ops_snapshot(),
+    }
+
+
+def get_dashboard_overview(
+    *,
+    ward_number: int | None = None,
+    neighbourhood: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    """Cross-pillar Executive Overview + 25-Ward & 158-Neighbourhood Scorecards + real civic signals."""
+    live = _live_ops_snapshot()
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            receipts = _get_dataset_receipts(cur)
+            nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
+            eff_ward = nbhd_ward if nbhd_name else ward_number
+
+            # Per-ward scorecard combining all 6 pillars
+            cur.execute(
+                """
+                WITH w AS (
+                    SELECT ward_number, ward_name, area_km2 FROM toronto_wards
+                ),
+                ksi AS (
+                    SELECT ward_number,
+                           COUNT(*)::int AS ksi_total,
+                           COUNT(*) FILTER (WHERE acclass ILIKE 'Fatal%%')::int AS ksi_fatal
+                    FROM civic_ksi_collisions
+                    WHERE ward_number IS NOT NULL
+                      AND (%s::int IS NULL OR year >= %s::int)
+                      AND (%s::int IS NULL OR year <= %s::int)
+                    GROUP BY ward_number
+                ),
+                ase AS (
+                    SELECT ward_number, COUNT(*)::int AS ase_cameras
+                    FROM civic_ase_cameras WHERE ward_number IS NOT NULL GROUP BY ward_number
+                ),
+                waste AS (
+                    SELECT ward_number, COUNT(*)::int AS waste_bins
+                    FROM civic_waste_assets WHERE ward_number IS NOT NULL GROUP BY ward_number
+                ),
+                sr AS (
+                    SELECT ward_number,
+                           SUM(request_count)::int AS requests_311,
+                           SUM(request_count) FILTER (WHERE division ILIKE '%%Solid Waste%%')::int AS waste_311,
+                           SUM(request_count) FILTER (WHERE status NOT IN ('Completed', 'Closed', 'Cancelled'))::int AS open_311
+                    FROM civic_311_monthly_summary
+                    WHERE ward_number BETWEEN 1 AND 25
+                      AND (%s::int IS NULL OR year >= %s::int)
+                      AND (%s::int IS NULL OR year <= %s::int)
+                    GROUP BY ward_number
+                ),
+                wm AS (
+                    SELECT ward_number, COUNT(*)::int AS watermain_breaks
+                    FROM civic_watermain_breaks WHERE ward_number IS NOT NULL GROUP BY ward_number
+                ),
+                br AS (
+                    SELECT ward_number, COUNT(*)::int AS bridges
+                    FROM civic_bridges WHERE ward_number IS NOT NULL GROUP BY ward_number
+                ),
+                hlth AS (
+                    SELECT ward_number,
+                           COUNT(*)::int AS health_facilities,
+                           COUNT(*) FILTER (WHERE facility_type = 'hospital')::int AS hospitals,
+                           COUNT(*) FILTER (WHERE facility_type = 'ambulance_station')::int AS ambulance_stations
+                    FROM civic_health_facilities WHERE ward_number IS NOT NULL GROUP BY ward_number
+                ),
+                gs AS (
+                    SELECT ward_number,
+                           ROUND((SUM(area_m2) / 10000.0)::numeric, 1)::float AS parkland_ha
+                    FROM civic_green_spaces WHERE ward_number IS NOT NULL GROUP BY ward_number
+                ),
+                pf AS (
+                    SELECT ward_number, COUNT(*)::int AS park_facilities
+                    FROM civic_park_facilities WHERE ward_number IS NOT NULL GROUP BY ward_number
+                ),
+                tr AS (
+                    SELECT ward_number, SUM(tree_count)::int AS street_trees
+                    FROM civic_street_trees_ward_summary WHERE ward_number BETWEEN 1 AND 25 GROUP BY ward_number
+                )
+                SELECT
+                    w.ward_number,
+                    w.ward_name,
+                    ROUND(w.area_km2::numeric, 2)::float AS area_km2,
+                    COALESCE(ksi.ksi_total, 0) AS ksi_total,
+                    COALESCE(ksi.ksi_fatal, 0) AS ksi_fatal,
+                    COALESCE(ase.ase_cameras, 0) AS ase_cameras,
+                    COALESCE(waste.waste_bins, 0) AS waste_bins,
+                    COALESCE(sr.requests_311, 0) AS requests_311,
+                    COALESCE(sr.waste_311, 0) AS waste_311,
+                    COALESCE(sr.open_311, 0) AS open_311,
+                    COALESCE(wm.watermain_breaks, 0) AS watermain_breaks,
+                    COALESCE(br.bridges, 0) AS bridges,
+                    COALESCE(hlth.health_facilities, 0) AS health_facilities,
+                    COALESCE(hlth.hospitals, 0) AS hospitals,
+                    COALESCE(hlth.ambulance_stations, 0) AS ambulance_stations,
+                    COALESCE(gs.parkland_ha, 0.0) AS parkland_ha,
+                    CASE WHEN w.area_km2 > 0 THEN ROUND(((COALESCE(gs.parkland_ha, 0.0) / 100.0) / w.area_km2 * 100.0)::numeric, 1)::float ELSE 0.0 END AS parkland_pct,
+                    COALESCE(pf.park_facilities, 0) AS park_facilities,
+                    COALESCE(tr.street_trees, 0) AS street_trees
+                FROM w
+                LEFT JOIN ksi ON ksi.ward_number = w.ward_number
+                LEFT JOIN ase ON ase.ward_number = w.ward_number
+                LEFT JOIN waste ON waste.ward_number = w.ward_number
+                LEFT JOIN sr ON sr.ward_number = w.ward_number
+                LEFT JOIN wm ON wm.ward_number = w.ward_number
+                LEFT JOIN br ON br.ward_number = w.ward_number
+                LEFT JOIN hlth ON hlth.ward_number = w.ward_number
+                LEFT JOIN gs ON gs.ward_number = w.ward_number
+                LEFT JOIN pf ON pf.ward_number = w.ward_number
+                LEFT JOIN tr ON tr.ward_number = w.ward_number
+                ORDER BY w.ward_number
+                """,
+                (year_from, year_from, year_to, year_to, year_from, year_from, year_to, year_to),
+            )
+            ward_scorecard = [dict(r) for r in cur.fetchall()]
+
+            # Per-neighbourhood scorecard (all 158 official Toronto neighbourhoods)
+            cur.execute(
+                """
+                WITH n AS (
+                    SELECT area_code, area_name, area_km2, active_permits, total_apps,
+                           (SELECT w2.ward_number FROM toronto_wards w2 WHERE ST_Intersects(ST_PointOnSurface(tn.geom_2952), w2.geom_2952) LIMIT 1) AS ward_number
+                    FROM toronto_neighbourhoods tn
+                ),
+                ksi AS (
+                    SELECT neighbourhood_name,
+                           COUNT(*)::int AS ksi_total,
+                           COUNT(*) FILTER (WHERE acclass ILIKE 'Fatal%%')::int AS ksi_fatal
+                    FROM civic_ksi_collisions
+                    WHERE neighbourhood_name IS NOT NULL
+                      AND (%s::int IS NULL OR year >= %s::int)
+                      AND (%s::int IS NULL OR year <= %s::int)
+                    GROUP BY neighbourhood_name
+                ),
+                ase AS (
+                    SELECT neighbourhood_name, COUNT(*)::int AS ase_cameras
+                    FROM civic_ase_cameras WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                ),
+                waste AS (
+                    SELECT neighbourhood_name, COUNT(*)::int AS waste_bins
+                    FROM civic_waste_assets WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                ),
+                wm AS (
+                    SELECT neighbourhood_name, COUNT(*)::int AS watermain_breaks
+                    FROM civic_watermain_breaks WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                ),
+                br AS (
+                    SELECT neighbourhood_name, COUNT(*)::int AS bridges
+                    FROM civic_bridges WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                ),
+                hlth AS (
+                    SELECT neighbourhood_name,
+                           COUNT(*)::int AS health_facilities,
+                           COUNT(*) FILTER (WHERE facility_type = 'hospital')::int AS hospitals,
+                           COUNT(*) FILTER (WHERE facility_type = 'ambulance_station')::int AS ambulance_stations
+                    FROM civic_health_facilities WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                ),
+                gs AS (
+                    SELECT neighbourhood_name,
+                           ROUND((SUM(area_m2) / 10000.0)::numeric, 1)::float AS parkland_ha
+                    FROM civic_green_spaces WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                ),
+                pf AS (
+                    SELECT neighbourhood_name, COUNT(*)::int AS park_facilities
+                    FROM civic_park_facilities WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                )
+                SELECT
+                    n.area_code,
+                    n.area_name,
+                    n.ward_number,
+                    ROUND(n.area_km2::numeric, 2)::float AS area_km2,
+                    COALESCE(ksi.ksi_total, 0) AS ksi_total,
+                    COALESCE(ksi.ksi_fatal, 0) AS ksi_fatal,
+                    COALESCE(ase.ase_cameras, 0) AS ase_cameras,
+                    COALESCE(waste.waste_bins, 0) AS waste_bins,
+                    COALESCE(wm.watermain_breaks, 0) AS watermain_breaks,
+                    COALESCE(br.bridges, 0) AS bridges,
+                    COALESCE(hlth.health_facilities, 0) AS health_facilities,
+                    COALESCE(hlth.hospitals, 0) AS hospitals,
+                    COALESCE(hlth.ambulance_stations, 0) AS ambulance_stations,
+                    COALESCE(gs.parkland_ha, 0.0) AS parkland_ha,
+                    CASE WHEN n.area_km2 > 0 THEN ROUND(((COALESCE(gs.parkland_ha, 0.0) / 100.0) / n.area_km2 * 100.0)::numeric, 1)::float ELSE 0.0 END AS parkland_pct,
+                    COALESCE(pf.park_facilities, 0) AS park_facilities,
+                    COALESCE(n.active_permits, 0)::int AS active_permits,
+                    COALESCE(n.total_apps, 0)::int AS total_apps
+                FROM n
+                LEFT JOIN ksi ON ksi.neighbourhood_name = n.area_name
+                LEFT JOIN ase ON ase.neighbourhood_name = n.area_name
+                LEFT JOIN waste ON waste.neighbourhood_name = n.area_name
+                LEFT JOIN wm ON wm.neighbourhood_name = n.area_name
+                LEFT JOIN br ON br.neighbourhood_name = n.area_name
+                LEFT JOIN hlth ON hlth.neighbourhood_name = n.area_name
+                LEFT JOIN gs ON gs.neighbourhood_name = n.area_name
+                LEFT JOIN pf ON pf.neighbourhood_name = n.area_name
+                ORDER BY n.area_name
+                """,
+                (year_from, year_from, year_to, year_to),
+            )
+            neighbourhood_scorecard = [dict(r) for r in cur.fetchall()]
+
+            # Totals for active scope (single neighbourhood, single ward, or citywide)
+            scoped_wards = (
+                [w for w in ward_scorecard if w["ward_number"] == eff_ward]
+                if eff_ward is not None
+                else ward_scorecard
+            )
+            scoped_nbhd = (
+                next((x for x in neighbourhood_scorecard if x["area_name"].lower() == nbhd_name.lower()), None)
+                if nbhd_name
+                else None
+            )
+
+            if scoped_nbhd:
+                sum_ksi = scoped_nbhd["ksi_total"]
+                sum_fatal = scoped_nbhd["ksi_fatal"]
+                sum_waste_bins = scoped_nbhd["waste_bins"]
+                sum_health = scoped_nbhd["health_facilities"]
+                sum_hospitals = scoped_nbhd["hospitals"]
+                sum_parkland_ha = scoped_nbhd["parkland_ha"]
+                parkland_pct = scoped_nbhd["parkland_pct"]
+                nbhd_scope_note = (
+                    f"Showing exact neighbourhood counts for {nbhd_name}. "
+                    + (f"Ward-only datasets (311 requests, street trees) show containing Ward {eff_ward} context. " if eff_ward else "")
+                    + "TTC delays, EMS compliance & Capital Budget are citywide."
+                )
+                sr_sub_suffix = f" · Ward {eff_ward} (ward-only)" if eff_ward else ""
+                trees_label = f"Ward {eff_ward} trees" if eff_ward else "street trees"
+            else:
+                sum_ksi = sum(w["ksi_total"] for w in scoped_wards)
+                sum_fatal = sum(w["ksi_fatal"] for w in scoped_wards)
+                sum_waste_bins = sum(w["waste_bins"] for w in scoped_wards)
+                sum_health = sum(w["health_facilities"] for w in scoped_wards)
+                sum_hospitals = sum(w["hospitals"] for w in scoped_wards)
+                sum_parkland_ha = round(sum(w["parkland_ha"] for w in scoped_wards), 1)
+                sum_area_km2 = sum(w["area_km2"] for w in scoped_wards)
+                parkland_pct = round((sum_parkland_ha / 100.0) / sum_area_km2 * 100.0, 1) if sum_area_km2 > 0 else 0.0
+                nbhd_scope_note = None
+                sr_sub_suffix = ""
+                trees_label = "street trees"
+
+            sum_311 = sum(w["requests_311"] for w in scoped_wards)
+            sum_open_311 = sum(w["open_311"] for w in scoped_wards)
+            sum_trees = sum(w["street_trees"] for w in scoped_wards)
+
+            # TTC Delays summary (citywide — TTC logs don't include ward polygons)
+            ttc_where, ttc_params = _year_bounds_clause("year", year_from, year_to)
+            ttc_sql = f"SELECT COUNT(*)::int AS incidents, COALESCE(SUM(min_delay), 0)::int AS delay_min FROM civic_ttc_delays"
+            if ttc_where:
+                ttc_sql += f" WHERE {ttc_where}"
+            cur.execute(ttc_sql, ttc_params)
+            ttc_tot = cur.fetchone() or {"incidents": 0, "delay_min": 0}
+
+            cur.execute(
+                """
+                SELECT line_or_route, SUM(min_delay)::int AS delay_min
+                FROM civic_ttc_delays
+                WHERE mode = 'subway' AND line_or_route IS NOT NULL
+                GROUP BY line_or_route
+                ORDER BY delay_min DESC
+                LIMIT 1
+                """
+            )
+            top_subway_line = cur.fetchone()
+
+            # Latest EMS CTAS 1 response time vs provincial target
+            cur.execute(
+                """
+                SELECT year, metric_name, metric_value, target_value
+                FROM civic_ems_performance
+                WHERE metric_source = 'response_time_standard'
+                  AND category = 'Land Ambulance Services'
+                  AND metric_name ILIKE 'CTAS 1%'
+                ORDER BY year DESC
+                LIMIT 1
+                """
+            )
+            latest_ems = cur.fetchone()
+
+            # Capital budget 10-yr total
+            cur.execute("SELECT COALESCE(SUM(amount_thousands_cad), 0)::float AS total_k FROM civic_capital_budget")
+            cap_total_b = round(_num((cur.fetchone() or {}).get("total_k")) / 1_000_000.0, 2)
+
+            # KSI YoY delta using last two full years available
+            if nbhd_name:
+                cur.execute(
+                    """
+                    SELECT year, COUNT(*)::int AS cnt
+                    FROM civic_ksi_collisions
+                    WHERE neighbourhood_name = %s
+                    GROUP BY year
+                    ORDER BY year DESC
+                    LIMIT 3
+                    """,
+                    (nbhd_name,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT year, COUNT(*)::int AS cnt
+                    FROM civic_ksi_collisions
+                    WHERE (%s::int IS NULL OR ward_number = %s::int)
+                    GROUP BY year
+                    ORDER BY year DESC
+                    LIMIT 3
+                    """,
+                    (eff_ward, eff_ward),
+                )
+            ksi_recent = cur.fetchall()
+            ksi_yoy = None
+            if len(ksi_recent) >= 2:
+                ksi_yoy = _pct_delta(ksi_recent[1]["cnt"], ksi_recent[2]["cnt"]) if len(ksi_recent) >= 3 and ksi_recent[0]["cnt"] < ksi_recent[1]["cnt"] * 0.6 else _pct_delta(ksi_recent[0]["cnt"], ksi_recent[1]["cnt"])
+
+            # Notable signals from real data
+            signals: list[dict[str, Any]] = []
+            if ward_scorecard:
+                top_ksi_w = max(ward_scorecard, key=lambda x: x["ksi_total"])
+                signals.append({
+                    "pillar": "roads",
+                    "severity": "warn",
+                    "title": f"Highest KSI collision count: Ward {top_ksi_w['ward_number']}",
+                    "detail": f"{top_ksi_w['ward_name']} recorded {top_ksi_w['ksi_total']:,} KSI collisions ({top_ksi_w['ksi_fatal']} fatal).",
+                    "ward_number": top_ksi_w["ward_number"],
+                })
+                top_311_w = max(ward_scorecard, key=lambda x: x["open_311"])
+                signals.append({
+                    "pillar": "infrastructure",
+                    "severity": "info",
+                    "title": f"Largest open 311 backlog: Ward {top_311_w['ward_number']}",
+                    "detail": f"{top_311_w['ward_name']} has {top_311_w['open_311']:,} non-closed service requests out of {top_311_w['requests_311']:,} total.",
+                    "ward_number": top_311_w["ward_number"],
+                })
+                top_park_w = max(ward_scorecard, key=lambda x: x["parkland_pct"])
+                signals.append({
+                    "pillar": "parks",
+                    "severity": "good",
+                    "title": f"Highest green-space share: Ward {top_park_w['ward_number']}",
+                    "detail": f"{top_park_w['ward_name']} leads at {top_park_w['parkland_pct']}% parkland ({top_park_w['parkland_ha']:,.0f} ha).",
+                    "ward_number": top_park_w["ward_number"],
+                })
+            if top_subway_line:
+                signals.append({
+                    "pillar": "transit",
+                    "severity": "warn",
+                    "title": f"Highest subway delay volume: Line {top_subway_line['line_or_route']}",
+                    "detail": f"{top_subway_line['delay_min']:,} cumulative delay minutes logged across loaded TTC years.",
+                    "ward_number": None,
+                })
+            if latest_ems:
+                met = _num(latest_ems["metric_value"]) >= _num(latest_ems["target_value"])
+                signals.append({
+                    "pillar": "hospitals",
+                    "severity": "good" if met else "warn",
+                    "title": f"EMS CTAS 1 response ({latest_ems['year']}): {latest_ems['metric_value']}%",
+                    "detail": f"Provincial plan target is {latest_ems['target_value']}% ({latest_ems['metric_name']}).",
+                    "ward_number": None,
+                })
+
+            kpis = [
+                {
+                    "id": "roads_ksi",
+                    "pillar": "roads",
+                    "label": "KSI Collisions",
+                    "value": sum_ksi,
+                    "display_value": f"{sum_ksi:,}",
+                    "sublabel": f"{sum_fatal:,} fatal · {live['road_restrictions']['active_total']} live closures",
+                    "delta_pct": ksi_yoy,
+                    "delta_hint": "YoY change (lower is better)",
+                    "good_direction": "down",
+                    "provenance": _prov(receipts, "toronto-ksi-collisions", "2006–present"),
+                },
+                {
+                    "id": "transit_delays",
+                    "pillar": "transit",
+                    "label": "TTC Delay Minutes",
+                    "value": int(ttc_tot["delay_min"]),
+                    "display_value": f"{int(ttc_tot['delay_min']):,}",
+                    "sublabel": f"{int(ttc_tot['incidents']):,} incidents · citywide log",
+                    "delta_pct": None,
+                    "delta_hint": "2023–present (citywide)",
+                    "good_direction": "down",
+                    "provenance": _prov(receipts, "toronto-ttc-subway-delays", "2023–present"),
+                },
+                {
+                    "id": "waste_bins",
+                    "pillar": "waste",
+                    "label": "Public Waste Receptacles",
+                    "value": sum_waste_bins,
+                    "display_value": f"{sum_waste_bins:,}",
+                    "sublabel": "Deduplicated street & litter bins",
+                    "delta_pct": None,
+                    "delta_hint": "Official asset inventory",
+                    "good_direction": "up",
+                    "provenance": _prov(receipts, "toronto-litter-bins", "Current inventory"),
+                },
+                {
+                    "id": "infra_311",
+                    "pillar": "infrastructure",
+                    "label": "311 Service Requests",
+                    "value": sum_311,
+                    "display_value": f"{sum_311:,}",
+                    "sublabel": f"{sum_open_311:,} open/in-progress{sr_sub_suffix} · ${cap_total_b:.1f}B cap",
+                    "delta_pct": None,
+                    "delta_hint": "2024–2026 official logs",
+                    "good_direction": "neutral",
+                    "provenance": _prov(receipts, "toronto-311-requests", "2024–2026"),
+                },
+                {
+                    "id": "health_facilities",
+                    "pillar": "hospitals",
+                    "label": "Health Facilities",
+                    "value": sum_health,
+                    "display_value": f"{sum_health:,}",
+                    "sublabel": f"{sum_hospitals} hospitals · EMS CTAS 1: {latest_ems['metric_value'] if latest_ems else '—'}%",
+                    "delta_pct": None,
+                    "delta_hint": "MOHSERLO + Toronto EMS",
+                    "good_direction": "up",
+                    "provenance": _prov(receipts, "ontario-mohserlo", "Official registry"),
+                },
+                {
+                    "id": "parks_green",
+                    "pillar": "parks",
+                    "label": "Green Space & Parks",
+                    "value": sum_parkland_ha,
+                    "display_value": f"{sum_parkland_ha:,.1f} ha" if nbhd_name else f"{sum_parkland_ha:,.0f} ha",
+                    "sublabel": f"{parkland_pct}% land share · {sum_trees:,} {trees_label}",
+                    "delta_pct": None,
+                    "delta_hint": "Official polygon area (EPSG:2952)",
+                    "good_direction": "up",
+                    "provenance": _prov(receipts, "toronto-green-spaces", "Official inventory"),
+                },
+            ]
+
+    scope_obj: dict[str, Any] = {
+        "ward_number": ward_number,
+        "neighbourhood": nbhd_name,
+        "containing_ward": nbhd_ward,
+        "year_from": year_from,
+        "year_to": year_to,
+    }
+    if nbhd_scope_note:
+        scope_obj["note"] = nbhd_scope_note
+
+    return {
+        "scope": scope_obj,
+        "live_ops": live,
+        "kpis": kpis,
+        "ward_scorecard": ward_scorecard,
+        "neighbourhood_scorecard": neighbourhood_scorecard,
+        "signals": signals,
+        "provenance": _prov(receipts, "toronto-city-wards", "25 Wards / 158 Neighbourhoods"),
+    }
+
+
+def get_pillar_roads(
+    *,
+    ward_number: int | None = None,
+    neighbourhood: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    roads_data = load_citywide_road_restrictions_cached()
+    live_items = roads_data.get("items") or []
+    road_receipt = roads_data.get("receipt") or {}
+
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            receipts = _get_dataset_receipts(cur, ("toronto-ksi-collisions", "toronto-ase-cameras"))
+            nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
+            w_clause = "1=1"
+            params: list[Any] = []
+            if nbhd_name:
+                w_clause += " AND neighbourhood_name = %s"
+                params.append(nbhd_name)
+            elif ward_number is not None:
+                w_clause += " AND ward_number = %s"
+                params.append(ward_number)
+            if year_from is not None:
+                w_clause += " AND year >= %s"
+                params.append(year_from)
+            if year_to is not None:
+                w_clause += " AND year <= %s"
+                params.append(year_to)
+
+            cur.execute(
+                f"""
+                SELECT
+                    COUNT(*)::int AS total,
+                    COUNT(*) FILTER (WHERE LEFT(LOWER(acclass), 5) = 'fatal')::int AS fatal,
+                    COUNT(*) FILTER (WHERE involved_pedestrian)::int AS ped,
+                    COUNT(*) FILTER (WHERE involved_cyclist)::int AS cyc,
+                    COUNT(*) FILTER (WHERE involved_motorcycle)::int AS moto
+                FROM civic_ksi_collisions
+                WHERE {w_clause}
+                """,
+                params,
+            )
+            totals = cur.fetchone() or {"total": 0, "fatal": 0, "ped": 0, "cyc": 0, "moto": 0}
+
+            cur.execute(
+                f"""
+                SELECT year,
+                       COUNT(*) FILTER (WHERE LEFT(LOWER(acclass), 5) = 'fatal')::int AS fatal,
+                       COUNT(*) FILTER (WHERE LEFT(LOWER(acclass), 5) <> 'fatal')::int AS non_fatal,
+                       COUNT(*) FILTER (WHERE involved_pedestrian)::int AS pedestrian,
+                       COUNT(*) FILTER (WHERE involved_cyclist)::int AS cyclist,
+                       COUNT(*) FILTER (WHERE involved_automobile)::int AS automobile,
+                       COUNT(*) FILTER (WHERE involved_motorcycle)::int AS motorcycle
+                FROM civic_ksi_collisions
+                WHERE {w_clause}
+                GROUP BY year
+                ORDER BY year
+                """,
+                params,
+            )
+            annual_trend = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT w.ward_number, w.ward_name,
+                       COALESCE(k.cnt, 0)::int AS ksi_count,
+                       COALESCE(k.fatal_cnt, 0)::int AS fatal_count,
+                       COALESCE(a.ase_cnt, 0)::int AS ase_cameras
+                FROM toronto_wards w
+                LEFT JOIN (
+                    SELECT ward_number, COUNT(*)::int AS cnt,
+                           COUNT(*) FILTER (WHERE LEFT(LOWER(acclass), 5) = 'fatal')::int AS fatal_cnt
+                    FROM civic_ksi_collisions
+                    WHERE ward_number IS NOT NULL
+                      AND (%s::int IS NULL OR year >= %s::int)
+                      AND (%s::int IS NULL OR year <= %s::int)
+                    GROUP BY ward_number
+                ) k ON k.ward_number = w.ward_number
+                LEFT JOIN (
+                    SELECT ward_number, COUNT(*)::int AS ase_cnt
+                    FROM civic_ase_cameras WHERE ward_number IS NOT NULL GROUP BY ward_number
+                ) a ON a.ward_number = w.ward_number
+                ORDER BY ksi_count DESC
+                """,
+                (year_from, year_from, year_to, year_to),
+            )
+            by_ward = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT camera_id, location_name, ward_number, neighbourhood_name, status, lon, lat
+                FROM civic_ase_cameras
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                ORDER BY ward_number NULLS LAST, location_name
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            ase_points = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT n.area_name AS neighbourhood_name,
+                       COALESCE(k.cnt, 0)::int AS ksi_count,
+                       COALESCE(k.fatal_cnt, 0)::int AS fatal_count,
+                       COALESCE(a.ase_cnt, 0)::int AS ase_cameras
+                FROM toronto_neighbourhoods n
+                LEFT JOIN (
+                    SELECT neighbourhood_name, COUNT(*)::int AS cnt,
+                           COUNT(*) FILTER (WHERE LEFT(LOWER(acclass), 5) = 'fatal')::int AS fatal_cnt
+                    FROM civic_ksi_collisions
+                    WHERE neighbourhood_name IS NOT NULL
+                      AND (%s::int IS NULL OR year >= %s::int)
+                      AND (%s::int IS NULL OR year <= %s::int)
+                    GROUP BY neighbourhood_name
+                ) k ON k.neighbourhood_name = n.area_name
+                LEFT JOIN (
+                    SELECT neighbourhood_name, COUNT(*)::int AS ase_cnt
+                    FROM civic_ase_cameras WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                ) a ON a.neighbourhood_name = n.area_name
+                ORDER BY ksi_count DESC
+                """,
+                (year_from, year_from, year_to, year_to),
+            )
+            by_neighbourhood = [dict(r) for r in cur.fetchall()]
+
+    # Live road restriction breakdowns
+    by_severity: dict[str, int] = {}
+    by_road_class: dict[str, int] = {}
+    closures_table: list[dict[str, Any]] = []
+    map_points: list[dict[str, Any]] = []
+    for item in live_items:
+        row = item.get("row") or {}
+        imp = str(row.get("max_impact") or "Unspecified").strip()
+        rcls = str(row.get("source_category") or row.get("work_event_type") or "Other").strip()
+        by_severity[imp] = by_severity.get(imp, 0) + 1
+        by_road_class[rcls] = by_road_class.get(rcls, 0) + 1
+        lon = _safe_float_opt(row.get("lon"))
+        lat = _safe_float_opt(row.get("lat"))
+        if len(closures_table) < 120:
+            closures_table.append({
+                "id": str(row.get("id") or ""),
+                "name": str(row.get("name") or row.get("road") or "Closure"),
+                "road_class": rcls,
+                "impact": imp,
+                "type": str(row.get("work_event_type") or ""),
+                "lon": lon,
+                "lat": lat,
+            })
+        if lon is not None and lat is not None and len(map_points) < 250:
+            map_points.append({
+                "id": str(row.get("id") or ""),
+                "label": str(row.get("name") or "Road Restriction"),
+                "category": imp,
+                "lon": lon,
+                "lat": lat,
+            })
+
+    for a in ase_points[:120]:
+        map_points.append({
+            "id": a["camera_id"],
+            "label": f"ASE: {a['location_name'] or 'Speed Camera'}",
+            "category": "ASE Camera",
+            "lon": a["lon"],
+            "lat": a["lat"],
+        })
+
+    cams = query_traffic_cameras(limit=1)
+    scope_roads: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
+    if nbhd_name:
+        scope_roads["note"] = f"KSI collisions and ASE speed cameras are exact counts for {nbhd_name}. Live road restrictions are citywide."
+    return {
+        "pillar": "roads",
+        "scope": scope_roads,
+        "kpis": [
+            {"id": "ksi_total", "label": "KSI Collisions", "display_value": f"{totals['total']:,}", "sublabel": f"{totals['fatal']:,} fatal collisions", "provenance": _prov(receipts, "toronto-ksi-collisions", "2006–present")},
+            {"id": "ksi_ped_cyc", "label": "Vulnerable Road Users", "display_value": f"{totals['ped'] + totals['cyc']:,}", "sublabel": f"{totals['ped']:,} pedestrians · {totals['cyc']:,} cyclists", "provenance": _prov(receipts, "toronto-ksi-collisions", "2006–present")},
+            {"id": "ase_cams", "label": "ASE Speed Cameras", "display_value": f"{len(ase_points):,}", "sublabel": "Automated speed enforcement sites", "provenance": _prov(receipts, "toronto-ase-cameras", "Current")},
+            {"id": "live_closures", "label": "Active Road Restrictions", "display_value": f"{len(live_items):,}", "sublabel": f"{by_severity.get('High', 0)} high impact · {int(cams.get('total') or 0)} RESCU cams", "provenance": {"dataset_id": "road-restrictions-v3", "source": "City of Toronto XML v3", "title": "Live Road Restrictions", "coverage": "Live", "synced_at": road_receipt.get("retrieved_at"), "sha256_prefix": str(road_receipt.get("sha256") or "")[:16], "source_url": road_receipt.get("source_url")}},
+        ],
+        "annual_trend": annual_trend,
+        "by_ward": by_ward,
+        "by_neighbourhood": by_neighbourhood,
+        "restrictions_by_severity": [{"name": k, "value": v} for k, v in sorted(by_severity.items(), key=lambda x: -x[1])],
+        "restrictions_by_road_class": [{"name": k, "value": v} for k, v in sorted(by_road_class.items(), key=lambda x: -x[1])[:8]],
+        "closures_table": closures_table,
+        "map_points": map_points,
+        "provenance": {
+            "ksi": _prov(receipts, "toronto-ksi-collisions", "2006–present"),
+            "ase": _prov(receipts, "toronto-ase-cameras", "Current"),
+        },
+    }
+
+
+def get_pillar_transit(
+    *,
+    ward_number: int | None = None,  # Citywide transit datasets; retained for API uniformity
+    neighbourhood: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    ttc_live = get_live_ttc_feed()
+    bikeshare = get_live_bikeshare_feed(limit=300)
+
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            receipts = _get_dataset_receipts(
+                cur, ("toronto-ttc-subway-delays", "toronto-ttc-bus-delays", "toronto-ttc-streetcar-delays")
+            )
+            yc, yp = _year_bounds_clause("year", year_from, year_to)
+            where = f"WHERE {yc}" if yc else ""
+
+            cur.execute(
+                f"""
+                SELECT mode, COUNT(*)::int AS incidents, COALESCE(SUM(min_delay), 0)::int AS delay_min,
+                       ROUND(AVG(NULLIF(min_delay, 0))::numeric, 1)::float AS avg_delay_min
+                FROM civic_ttc_delays {where}
+                GROUP BY mode
+                """,
+                yp,
+            )
+            by_mode = {r["mode"]: dict(r) for r in cur.fetchall()}
+
+            cur.execute(
+                f"""
+                SELECT year, month, mode,
+                       COUNT(*)::int AS incidents,
+                       COALESCE(SUM(min_delay), 0)::int AS delay_min
+                FROM civic_ttc_delays {where}
+                GROUP BY year, month, mode
+                ORDER BY year, month
+                """,
+                yp,
+            )
+            monthly_map: dict[str, dict[str, Any]] = {}
+            for r in cur.fetchall():
+                ym = f"{r['year']}-{int(r['month']):02d}"
+                if ym not in monthly_map:
+                    monthly_map[ym] = {"period": ym, "subway_min": 0, "bus_min": 0, "streetcar_min": 0, "total_incidents": 0}
+                monthly_map[ym][f"{r['mode']}_min"] += int(r["delay_min"])
+                monthly_map[ym]["total_incidents"] += int(r["incidents"])
+            monthly_trend = list(monthly_map.values())
+
+            cur.execute(
+                f"""
+                SELECT COALESCE(NULLIF(incident_desc, ''), incident_code, 'Unspecified') AS cause,
+                       mode,
+                       COUNT(*)::int AS incidents,
+                       COALESCE(SUM(min_delay), 0)::int AS delay_min
+                FROM civic_ttc_delays {where}
+                GROUP BY 1, 2
+                ORDER BY delay_min DESC
+                LIMIT 12
+                """,
+                yp,
+            )
+            top_causes = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                f"""
+                SELECT mode, COALESCE(NULLIF(line_or_route, ''), 'Unspecified') AS route,
+                       COUNT(*)::int AS incidents,
+                       COALESCE(SUM(min_delay), 0)::int AS delay_min
+                FROM civic_ttc_delays {where}
+                GROUP BY mode, route
+                ORDER BY delay_min DESC
+                LIMIT 15
+                """,
+                yp,
+            )
+            top_routes = [dict(r) for r in cur.fetchall()]
+
+    tot_incidents = sum(m["incidents"] for m in by_mode.values())
+    tot_delay_min = sum(m["delay_min"] for m in by_mode.values())
+    bs_sum = bikeshare.get("summary") or {}
+    map_points = [
+        {
+            "id": f"bs:{s['station_id']}",
+            "label": f"{s['name']} ({s['bikes_available']} bikes / {s['docks_available']} docks)",
+            "category": "Bike Share",
+            "lon": s["lon"],
+            "lat": s["lat"],
+        }
+        for s in (bikeshare.get("stations") or [])[:200]
+    ]
+
+    return {
+        "pillar": "transit",
+        "scope": {"ward_number": ward_number, "neighbourhood": neighbourhood, "year_from": year_from, "year_to": year_to, "note": "TTC delay logs are citywide official datasets (not ward- or neighbourhood-indexed)."},
+        "kpis": [
+            {"id": "ttc_delay_min", "label": "TTC Delay Minutes", "display_value": f"{tot_delay_min:,}", "sublabel": f"{tot_incidents:,} total incidents", "provenance": _prov(receipts, "toronto-ttc-subway-delays", "2023–present")},
+            {"id": "ttc_subway", "label": "Subway Delays", "display_value": f"{int((by_mode.get('subway') or {}).get('delay_min', 0)):,} min", "sublabel": f"Avg {(by_mode.get('subway') or {}).get('avg_delay_min', 0)} min/incident", "provenance": _prov(receipts, "toronto-ttc-subway-delays", "2023–present")},
+            {"id": "ttc_live", "label": "Live TTC Vehicles", "display_value": f"{int(ttc_live.get('total_vehicles') or len(ttc_live.get('vehicles') or [])):,}", "sublabel": f"{int(ttc_live.get('total_alerts') or len(ttc_live.get('alerts') or []))} active alerts ({ttc_live.get('live_status')})", "provenance": {"dataset_id": "ttc-gtfs-rt", "source": "TTC GTFS-RT", "title": "Live Surface Vehicles & Alerts", "coverage": "Live", "synced_at": ttc_live.get("fetched_at"), "sha256_prefix": None, "source_url": "https://bustime.ttc.ca/gtfsrt/vehicles"}},
+            {"id": "bikeshare", "label": "Bike Share Available", "display_value": f"{int(bs_sum.get('bikes_available') or 0):,}", "sublabel": f"{int(bs_sum.get('ebikes_available') or 0):,} e-bikes · {int(bs_sum.get('stations_total') or 0)} stations", "provenance": {"dataset_id": "bikeshare-gbfs", "source": "Bike Share Toronto GBFS", "title": "Live Station Status", "coverage": "Live", "synced_at": bikeshare.get("fetched_at"), "sha256_prefix": None, "source_url": bikeshare.get("source_url")}},
+        ],
+        "by_mode": list(by_mode.values()),
+        "monthly_trend": monthly_trend,
+        "top_causes": top_causes,
+        "top_routes": top_routes,
+        "live_alerts": (ttc_live.get("alerts") or [])[:15],
+        "bikeshare": {
+            "summary": bs_sum,
+            "source_status": bikeshare.get("source_status"),
+            "fetched_at": bikeshare.get("fetched_at"),
+            "top_stations": (bikeshare.get("stations") or [])[:25],
+        },
+        "map_points": map_points,
+        "provenance": {
+            "subway": _prov(receipts, "toronto-ttc-subway-delays", "2023–present"),
+            "bus": _prov(receipts, "toronto-ttc-bus-delays", "2023–present"),
+            "streetcar": _prov(receipts, "toronto-ttc-streetcar-delays", "2023–present"),
+        },
+    }
+
+
+def get_pillar_waste(
+    *,
+    ward_number: int | None = None,
+    neighbourhood: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            receipts = _get_dataset_receipts(
+                cur, ("toronto-litter-bins", "toronto-street-receptacles", "toronto-waste-schedule", "toronto-311-requests", "toronto-capital-budget")
+            )
+            nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
+            eff_ward = nbhd_ward if nbhd_name else ward_number
+
+            cur.execute(
+                """
+                SELECT COUNT(*)::int AS total_bins,
+                       COUNT(*) FILTER (WHERE asset_type = 'litter_bin')::int AS litter_bins,
+                       COUNT(*) FILTER (WHERE asset_type = 'street_receptacle')::int AS street_receptacles
+                FROM civic_waste_assets
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            bin_tot = cur.fetchone() or {"total_bins": 0, "litter_bins": 0, "street_receptacles": 0}
+
+            cur.execute(
+                """
+                SELECT w.ward_number, w.ward_name,
+                       COUNT(a.asset_id)::int AS waste_bins
+                FROM toronto_wards w
+                LEFT JOIN civic_waste_assets a ON a.ward_number = w.ward_number
+                GROUP BY w.ward_number, w.ward_name
+                ORDER BY waste_bins DESC
+                """
+            )
+            bins_by_ward = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT n.area_name AS neighbourhood_name,
+                       COUNT(a.asset_id)::int AS waste_bins
+                FROM toronto_neighbourhoods n
+                LEFT JOIN civic_waste_assets a ON a.neighbourhood_name = n.area_name
+                GROUP BY n.area_name
+                ORDER BY waste_bins DESC
+                """
+            )
+            bins_by_neighbourhood = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT COALESCE(NULLIF(collection_freq, ''), 'Unspecified') AS freq,
+                       COUNT(*)::int AS count
+                FROM civic_waste_assets
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                GROUP BY 1
+                ORDER BY count DESC
+                LIMIT 10
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            by_freq = [dict(r) for r in cur.fetchall()]
+
+            # Solid Waste 311 monthly trend & top request types (ward-level dataset)
+            sw_cond = "POSITION('solid waste' IN LOWER(division)) > 0"
+            sw_params: list[Any] = []
+            if eff_ward is not None:
+                sw_cond += " AND ward_number = %s"
+                sw_params.append(eff_ward)
+            if year_from is not None:
+                sw_cond += " AND year >= %s"
+                sw_params.append(year_from)
+            if year_to is not None:
+                sw_cond += " AND year <= %s"
+                sw_params.append(year_to)
+
+            cur.execute(
+                f"""
+                SELECT year, month,
+                       SUM(request_count)::int AS requests,
+                       SUM(request_count) FILTER (WHERE status NOT IN ('Completed', 'Closed', 'Cancelled'))::int AS open_requests
+                FROM civic_311_monthly_summary
+                WHERE {sw_cond}
+                GROUP BY year, month
+                ORDER BY year, month
+                """,
+                sw_params,
+            )
+            sw_monthly = [
+                {"period": f"{r['year']}-{int(r['month']):02d}", "requests": r["requests"], "open_requests": r["open_requests"]}
+                for r in cur.fetchall()
+            ]
+            sw_total = sum(r["requests"] for r in sw_monthly)
+
+            cur.execute(
+                f"""
+                SELECT service_request_type AS name, SUM(request_count)::int AS value
+                FROM civic_311_monthly_summary
+                WHERE {sw_cond}
+                GROUP BY 1
+                ORDER BY value DESC
+                LIMIT 12
+                """,
+                sw_params,
+            )
+            sw_categories = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT year,
+                       SUM(garbage_pickups)::int AS garbage,
+                       SUM(recycling_pickups)::int AS recycling,
+                       SUM(green_bin_pickups)::int AS green_bin,
+                       SUM(yard_waste_pickups)::int AS yard_waste
+                FROM civic_waste_schedule_summary
+                GROUP BY year
+                ORDER BY year
+                """
+            )
+            schedule_by_year = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT budget_year AS year, ROUND((SUM(amount_thousands_cad) / 1000.0)::numeric, 2)::float AS cad_millions
+                FROM civic_capital_budget
+                WHERE POSITION('solid waste' IN LOWER(program_name)) > 0
+                GROUP BY budget_year
+                ORDER BY budget_year
+                """
+            )
+            sw_capital = [dict(r) for r in cur.fetchall()]
+            sw_cap_total_m = round(sum(r["cad_millions"] for r in sw_capital), 1)
+
+            cur.execute(
+                """
+                SELECT asset_id, location_desc, collection_freq, lon, lat
+                FROM civic_waste_assets
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                LIMIT 220
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            map_points = [
+                {"id": r["asset_id"], "label": r["location_desc"] or "Waste Receptacle", "category": r["collection_freq"] or "Bin", "lon": r["lon"], "lat": r["lat"]}
+                for r in cur.fetchall()
+            ]
+
+    scope_waste: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
+    if nbhd_name:
+        scope_waste["note"] = (
+            f"Waste receptacles are exact counts for {nbhd_name}. "
+            + (f"Solid Waste 311 logs are ward-only and show containing Ward {eff_ward} context. " if eff_ward else "")
+            + "Curbside schedule & Capital Plan are citywide."
+        )
+    return {
+        "pillar": "waste",
+        "scope": scope_waste,
+        "kpis": [
+            {"id": "waste_bins", "label": "Public Waste Receptacles", "display_value": f"{bin_tot['total_bins']:,}", "sublabel": f"{bin_tot['litter_bins']:,} litter bins · {bin_tot['street_receptacles']:,} street furniture", "provenance": _prov(receipts, "toronto-litter-bins", "Current")},
+            {"id": "waste_311", "label": "Solid Waste 311 Requests", "display_value": f"{sw_total:,}", "sublabel": f"Ward {eff_ward} context (ward-only)" if nbhd_name and eff_ward else "Missed pickups, bins, dumping", "provenance": _prov(receipts, "toronto-311-requests", "2024–2026")},
+            {"id": "waste_sched", "label": "Collection Calendar Years", "display_value": f"{len(schedule_by_year)}", "sublabel": "Garbage · Recycling · Green Bin · Yard", "provenance": _prov(receipts, "toronto-waste-schedule", "2023–2026")},
+            {"id": "waste_cap", "label": "10-Yr Solid Waste Capital", "display_value": f"${sw_cap_total_m:,.1f}M", "sublabel": "Approved 2026–2035 citywide plan", "provenance": _prov(receipts, "toronto-capital-budget", "2026–2035")},
+        ],
+        "bins_by_ward": bins_by_ward,
+        "bins_by_neighbourhood": bins_by_neighbourhood,
+        "by_frequency": by_freq,
+        "sw_311_monthly": sw_monthly,
+        "sw_311_categories": sw_categories,
+        "schedule_by_year": schedule_by_year,
+        "capital_plan": sw_capital,
+        "map_points": map_points,
+        "provenance": {
+            "bins": _prov(receipts, "toronto-litter-bins", "Current"),
+            "requests_311": _prov(receipts, "toronto-311-requests", "2024–2026"),
+            "schedule": _prov(receipts, "toronto-waste-schedule", "2023–2026"),
+            "capital": _prov(receipts, "toronto-capital-budget", "2026–2035"),
+        },
+    }
+
+
+def get_pillar_infrastructure(
+    *,
+    ward_number: int | None = None,
+    neighbourhood: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            receipts = _get_dataset_receipts(
+                cur, ("toronto-311-requests", "toronto-watermain-breaks", "toronto-bridges", "toronto-capital-budget")
+            )
+            nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
+            eff_ward = nbhd_ward if nbhd_name else ward_number
+
+            cond = "1=1"
+            params: list[Any] = []
+            if eff_ward is not None:
+                cond += " AND ward_number = %s"
+                params.append(eff_ward)
+            if year_from is not None:
+                cond += " AND year >= %s"
+                params.append(year_from)
+            if year_to is not None:
+                cond += " AND year <= %s"
+                params.append(year_to)
+
+            cur.execute(
+                f"""
+                SELECT SUM(request_count)::int AS total,
+                       SUM(request_count) FILTER (WHERE status NOT IN ('Completed', 'Closed', 'Cancelled'))::int AS open_cnt
+                FROM civic_311_monthly_summary WHERE {cond}
+                """,
+                params,
+            )
+            sr_tot = cur.fetchone() or {"total": 0, "open_cnt": 0}
+
+            cur.execute(
+                f"""
+                SELECT year, month,
+                       SUM(request_count)::int AS total,
+                       SUM(request_count) FILTER (WHERE status NOT IN ('Completed', 'Closed', 'Cancelled'))::int AS open_cnt
+                FROM civic_311_monthly_summary WHERE {cond}
+                GROUP BY year, month ORDER BY year, month
+                """,
+                params,
+            )
+            sr_monthly = [
+                {"period": f"{r['year']}-{int(r['month']):02d}", "total": r["total"], "open": r["open_cnt"]}
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                f"""
+                SELECT division AS name,
+                       SUM(request_count)::int AS total,
+                       SUM(request_count) FILTER (WHERE status NOT IN ('Completed', 'Closed', 'Cancelled'))::int AS open_cnt
+                FROM civic_311_monthly_summary WHERE {cond}
+                GROUP BY 1 ORDER BY total DESC LIMIT 10
+                """,
+                params,
+            )
+            by_division = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT w.ward_number, w.ward_name,
+                       COALESCE(SUM(s.request_count), 0)::int AS requests_311,
+                       COALESCE(SUM(s.request_count) FILTER (WHERE s.status NOT IN ('Completed', 'Closed', 'Cancelled')), 0)::int AS open_311
+                FROM toronto_wards w
+                LEFT JOIN civic_311_monthly_summary s
+                  ON s.ward_number = w.ward_number
+                 AND (%s::int IS NULL OR s.year >= %s::int)
+                 AND (%s::int IS NULL OR s.year <= %s::int)
+                GROUP BY w.ward_number, w.ward_name
+                ORDER BY requests_311 DESC
+                """,
+                (year_from, year_from, year_to, year_to),
+            )
+            by_ward = [dict(r) for r in cur.fetchall()]
+
+            # Watermain breaks
+            cur.execute(
+                """
+                SELECT break_year AS year, COUNT(*)::int AS breaks
+                FROM civic_watermain_breaks
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                GROUP BY break_year ORDER BY break_year
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            wm_trend = [dict(r) for r in cur.fetchall()]
+            wm_total = sum(r["breaks"] for r in wm_trend)
+
+            # Bridges by decade & condition
+            cur.execute(
+                """
+                SELECT COUNT(*)::int AS total,
+                       COUNT(*) FILTER (WHERE POSITION('good' IN LOWER(structure_type)) > 0)::int AS good_cnt,
+                       COUNT(*) FILTER (WHERE POSITION('fair' IN LOWER(structure_type)) > 0)::int AS fair_cnt,
+                       COUNT(*) FILTER (WHERE POSITION('poor' IN LOWER(structure_type)) > 0)::int AS poor_cnt
+                FROM civic_bridges
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            br_tot = cur.fetchone() or {"total": 0, "good_cnt": 0, "fair_cnt": 0, "poor_cnt": 0}
+
+            cur.execute(
+                """
+                SELECT (year_built / 10 * 10)::text || 's' AS decade, COUNT(*)::int AS count
+                FROM civic_bridges
+                WHERE year_built IS NOT NULL
+                  AND ((%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                    OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int)))
+                GROUP BY 1 ORDER BY 1
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            bridges_by_decade = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT n.area_name AS neighbourhood_name,
+                       COALESCE(wm.cnt, 0)::int AS watermain_breaks,
+                       COALESCE(br.cnt, 0)::int AS bridges,
+                       COALESCE(n.active_permits, 0)::int AS active_permits
+                FROM toronto_neighbourhoods n
+                LEFT JOIN (
+                    SELECT neighbourhood_name, COUNT(*)::int AS cnt
+                    FROM civic_watermain_breaks WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                ) wm ON wm.neighbourhood_name = n.area_name
+                LEFT JOIN (
+                    SELECT neighbourhood_name, COUNT(*)::int AS cnt
+                    FROM civic_bridges WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
+                ) br ON br.neighbourhood_name = n.area_name
+                ORDER BY watermain_breaks DESC
+                """
+            )
+            by_neighbourhood = [dict(r) for r in cur.fetchall()]
+
+            # Capital budget 10-yr (citywide)
+            cur.execute(
+                """
+                SELECT program_name AS name,
+                       ROUND((SUM(amount_thousands_cad) / 1000.0)::numeric, 1)::float AS cad_millions
+                FROM civic_capital_budget
+                GROUP BY program_name ORDER BY cad_millions DESC LIMIT 12
+                """
+            )
+            cap_by_program = [dict(r) for r in cur.fetchall()]
+            cap_total_b = round(sum(r["cad_millions"] for r in cap_by_program) / 1000.0, 2)
+            cur.execute("SELECT ROUND((SUM(amount_thousands_cad) / 1000000.0)::numeric, 2)::float AS total_b FROM civic_capital_budget")
+            cap_all_b = _num((cur.fetchone() or {}).get("total_b"))
+
+            cur.execute("SELECT COUNT(*)::int AS cnt FROM citywide_building_permits")
+            permits_total = int((cur.fetchone() or {}).get("cnt") or 0)
+            cur.execute("SELECT COUNT(*)::int AS cnt FROM energy_facilities")
+            energy_total = int((cur.fetchone() or {}).get("cnt") or 0)
+
+            cur.execute(
+                """
+                SELECT bridge_id, structure_name, structure_type, lon, lat
+                FROM civic_bridges
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                LIMIT 180
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            map_points = [
+                {"id": r["bridge_id"], "label": r["structure_name"] or "Bridge", "category": r["structure_type"] or "Structure", "lon": r["lon"], "lat": r["lat"]}
+                for r in cur.fetchall()
+            ]
+
+    scope_infra: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
+    if nbhd_name:
+        scope_infra["note"] = (
+            f"Watermain breaks and bridges are exact counts for {nbhd_name}. "
+            + (f"311 logs are ward-only and show containing Ward {eff_ward} context. " if eff_ward else "")
+            + "10-Yr Capital Plan is citywide."
+        )
+    return {
+        "pillar": "infrastructure",
+        "scope": scope_infra,
+        "kpis": [
+            {"id": "sr_total", "label": "311 Service Requests", "display_value": f"{sr_tot['total'] or 0:,}", "sublabel": f"{sr_tot['open_cnt'] or 0:,} open · Ward {eff_ward} (ward-only)" if nbhd_name and eff_ward else f"{sr_tot['open_cnt'] or 0:,} non-closed requests", "provenance": _prov(receipts, "toronto-311-requests", "2024–2026")},
+            {"id": "cap_plan", "label": "10-Yr Capital Plan", "display_value": f"${cap_all_b:.1f}B", "sublabel": f"Top 12 programs: ${cap_total_b:.1f}B (citywide)", "provenance": _prov(receipts, "toronto-capital-budget", "2026–2035")},
+            {"id": "watermain", "label": "Watermain Breaks", "display_value": f"{wm_total:,}", "sublabel": "Historical record (1990–2016)", "provenance": _prov(receipts, "toronto-watermain-breaks", "1990–2016")},
+            {"id": "bridges", "label": "Bridges & Culverts", "display_value": f"{br_tot['total']:,}", "sublabel": f"{br_tot['good_cnt']} good · {br_tot['fair_cnt']} fair · {br_tot['poor_cnt']} poor", "provenance": _prov(receipts, "toronto-bridges", "Current")},
+        ],
+        "sr_monthly": sr_monthly,
+        "by_division": by_division,
+        "by_ward": by_ward,
+        "by_neighbourhood": by_neighbourhood,
+        "watermain_trend": wm_trend,
+        "bridges_by_decade": bridges_by_decade,
+        "capital_by_program": cap_by_program,
+        "existing_assets": {"active_building_permits": permits_total, "municipal_energy_facilities": energy_total},
+        "map_points": map_points,
+        "provenance": {
+            "requests_311": _prov(receipts, "toronto-311-requests", "2024–2026"),
+            "watermain": _prov(receipts, "toronto-watermain-breaks", "1990–2016"),
+            "bridges": _prov(receipts, "toronto-bridges", "Current"),
+            "capital": _prov(receipts, "toronto-capital-budget", "2026–2035"),
+        },
+    }
+
+
+def get_pillar_hospitals(
+    *,
+    ward_number: int | None = None,
+    neighbourhood: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            receipts = _get_dataset_receipts(
+                cur, ("ontario-mohserlo", "ontario-general-hospitals", "toronto-ambulance-stations", "toronto-ems-response-time", "toronto-prehospital-metrics")
+            )
+            nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
+
+            cur.execute(
+                """
+                SELECT facility_type AS name, COUNT(*)::int AS value
+                FROM civic_health_facilities
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                GROUP BY 1 ORDER BY value DESC
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            by_type = [dict(r) for r in cur.fetchall()]
+            type_map = {r["name"]: r["value"] for r in by_type}
+
+            cur.execute(
+                """
+                SELECT w.ward_number, w.ward_name,
+                       COUNT(h.facility_id)::int AS total,
+                       COUNT(h.facility_id) FILTER (WHERE h.facility_type = 'hospital')::int AS hospitals,
+                       COUNT(h.facility_id) FILTER (WHERE h.facility_type = 'ambulance_station')::int AS ambulance_stations
+                FROM toronto_wards w
+                LEFT JOIN civic_health_facilities h ON h.ward_number = w.ward_number
+                GROUP BY w.ward_number, w.ward_name
+                ORDER BY total DESC
+                """
+            )
+            by_ward = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT n.area_name AS neighbourhood_name,
+                       COUNT(h.facility_id)::int AS total,
+                       COUNT(h.facility_id) FILTER (WHERE h.facility_type = 'hospital')::int AS hospitals,
+                       COUNT(h.facility_id) FILTER (WHERE h.facility_type = 'ambulance_station')::int AS ambulance_stations
+                FROM toronto_neighbourhoods n
+                LEFT JOIN civic_health_facilities h ON h.neighbourhood_name = n.area_name
+                GROUP BY n.area_name
+                ORDER BY total DESC
+                """
+            )
+            by_neighbourhood = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT facility_id, name, facility_type, address, hospital_group, ward_number, neighbourhood_name, lon, lat
+                FROM civic_health_facilities
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                ORDER BY CASE facility_type WHEN 'hospital' THEN 0 WHEN 'ambulance_station' THEN 1 WHEN 'community_health' THEN 2 ELSE 3 END, name
+                LIMIT 250
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            facilities_dir = [dict(r) for r in cur.fetchall()]
+
+            # EMS Response time standard trend
+            cur.execute(
+                """
+                SELECT year, metric_name, metric_value, target_value
+                FROM civic_ems_performance
+                WHERE metric_source = 'response_time_standard'
+                  AND category = 'Land Ambulance Services'
+                  AND (%s::int IS NULL OR year >= %s::int)
+                  AND (%s::int IS NULL OR year <= %s::int)
+                ORDER BY year, metric_name
+                """,
+                (year_from, year_from, year_to, year_to),
+            )
+            rt_by_yr: dict[int, dict[str, Any]] = {}
+            for r in cur.fetchall():
+                yr = int(r["year"])
+                if yr not in rt_by_yr:
+                    rt_by_yr[yr] = {"year": yr}
+                mn = str(r["metric_name"])
+                if mn.startswith("SCA"):
+                    rt_by_yr[yr]["SCA"] = _num(r["metric_value"])
+                    rt_by_yr[yr]["SCA_target"] = _num(r["target_value"])
+                elif mn.startswith("CTAS 1"):
+                    rt_by_yr[yr]["CTAS_1"] = _num(r["metric_value"])
+                    rt_by_yr[yr]["CTAS_1_target"] = _num(r["target_value"])
+                elif mn.startswith("CTAS 2"):
+                    rt_by_yr[yr]["CTAS_2"] = _num(r["metric_value"])
+                    rt_by_yr[yr]["CTAS_2_target"] = _num(r["target_value"])
+                elif mn.startswith("CTAS 3"):
+                    rt_by_yr[yr]["CTAS_3"] = _num(r["metric_value"])
+            ems_rt_trend = list(rt_by_yr.values())
+
+            cur.execute(
+                """
+                SELECT year, metric_name, metric_value, unit
+                FROM civic_ems_performance
+                WHERE metric_source = 'prehospital_care'
+                  AND (%s::int IS NULL OR year >= %s::int)
+                  AND (%s::int IS NULL OR year <= %s::int)
+                ORDER BY year, metric_name
+                """,
+                (year_from, year_from, year_to, year_to),
+            )
+            ph_by_yr: dict[int, dict[str, Any]] = {}
+            for r in cur.fetchall():
+                yr = int(r["year"])
+                if yr not in ph_by_yr:
+                    ph_by_yr[yr] = {"year": yr}
+                mn = str(r["metric_name"]).lower()
+                if "request for service" in mn:
+                    ph_by_yr[yr]["requests"] = int(_num(r["metric_value"]))
+                elif "transport" in mn:
+                    ph_by_yr[yr]["transports"] = int(_num(r["metric_value"]))
+            prehospital_trend = list(ph_by_yr.values())
+
+    latest_rt = ems_rt_trend[-1] if ems_rt_trend else {}
+    map_points = [
+        {"id": f["facility_id"], "label": f["name"], "category": f["facility_type"], "lon": f["lon"], "lat": f["lat"]}
+        for f in facilities_dir
+    ]
+
+    scope_hlth: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
+    if nbhd_name:
+        scope_hlth["note"] = f"Hospital, clinic, and ambulance station counts are exact for {nbhd_name}. EMS response-time trends are citywide."
+    return {
+        "pillar": "hospitals",
+        "scope": scope_hlth,
+        "kpis": [
+            {"id": "hospitals", "label": "Hospital Sites", "display_value": f"{type_map.get('hospital', 0):,}", "sublabel": "Ontario MOHSERLO verified", "provenance": _prov(receipts, "ontario-mohserlo", "Official registry")},
+            {"id": "all_health", "label": "Health Facilities", "display_value": f"{sum(type_map.values()):,}", "sublabel": f"{type_map.get('community_health', 0)} community · {type_map.get('ltc', 0)} LTC", "provenance": _prov(receipts, "ontario-mohserlo", "Official registry")},
+            {"id": "ems_stations", "label": "Ambulance Stations", "display_value": f"{type_map.get('ambulance_station', 0):,}", "sublabel": "Toronto Paramedic Services", "provenance": _prov(receipts, "toronto-ambulance-stations", "Current")},
+            {"id": "ems_ctas1", "label": "EMS CTAS 1 Compliance", "display_value": f"{latest_rt.get('CTAS_1', '—')}%", "sublabel": f"Target {latest_rt.get('CTAS_1_target', 75)}% ({latest_rt.get('year', '')})", "provenance": _prov(receipts, "toronto-ems-response-time", "2013–2025")},
+        ],
+        "by_type": by_type,
+        "by_ward": by_ward,
+        "by_neighbourhood": by_neighbourhood,
+        "ems_response_trend": ems_rt_trend,
+        "prehospital_trend": prehospital_trend,
+        "facilities": [f for f in facilities_dir if f["facility_type"] in ("hospital", "ambulance_station", "community_health")][:120],
+        "map_points": map_points,
+        "provenance": {
+            "mohserlo": _prov(receipts, "ontario-mohserlo", "Official registry"),
+            "ambulance": _prov(receipts, "toronto-ambulance-stations", "Current"),
+            "ems_rt": _prov(receipts, "toronto-ems-response-time", "2013–2025"),
+            "prehospital": _prov(receipts, "toronto-prehospital-metrics", "2014–2025"),
+        },
+    }
+
+
+def get_pillar_parks(
+    *,
+    ward_number: int | None = None,
+    neighbourhood: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    with get_connection(dsn) as conn:
+        with conn.cursor() as cur:
+            receipts = _get_dataset_receipts(
+                cur, ("toronto-green-spaces", "toronto-park-facilities", "toronto-street-trees")
+            )
+            nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
+            eff_ward = nbhd_ward if nbhd_name else ward_number
+
+            cur.execute(
+                """
+                SELECT w.ward_number, w.ward_name,
+                       ROUND(w.area_km2::numeric, 2)::float AS area_km2,
+                       COALESCE(ROUND((SUM(g.area_m2) / 10000.0)::numeric, 1)::float, 0.0) AS parkland_ha,
+                       CASE WHEN w.area_km2 > 0
+                            THEN ROUND(((COALESCE(SUM(g.area_m2), 0) / 1000000.0) / w.area_km2 * 100.0)::numeric, 1)::float
+                            ELSE 0.0 END AS parkland_pct,
+                       COUNT(g.space_id)::int AS green_space_count
+                FROM toronto_wards w
+                LEFT JOIN civic_green_spaces g ON g.ward_number = w.ward_number
+                GROUP BY w.ward_number, w.ward_name, w.area_km2
+                ORDER BY parkland_ha DESC
+                """
+            )
+            by_ward = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT n.area_name AS neighbourhood_name,
+                       ROUND(n.area_km2::numeric, 2)::float AS area_km2,
+                       COALESCE(ROUND((SUM(g.area_m2) / 10000.0)::numeric, 1)::float, 0.0) AS parkland_ha,
+                       CASE WHEN n.area_km2 > 0
+                            THEN ROUND(((COALESCE(SUM(g.area_m2), 0) / 1000000.0) / n.area_km2 * 100.0)::numeric, 1)::float
+                            ELSE 0.0 END AS parkland_pct,
+                       COUNT(g.space_id)::int AS green_space_count
+                FROM toronto_neighbourhoods n
+                LEFT JOIN civic_green_spaces g ON g.neighbourhood_name = n.area_name
+                GROUP BY n.area_name, n.area_km2
+                ORDER BY parkland_ha DESC
+                """
+            )
+            by_neighbourhood = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT COALESCE(NULLIF(area_class, ''), 'Park') AS name,
+                       COUNT(*)::int AS count,
+                       ROUND((SUM(area_m2) / 10000.0)::numeric, 1)::float AS hectares
+                FROM civic_green_spaces
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                GROUP BY 1 ORDER BY hectares DESC LIMIT 10
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            by_class = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT COALESCE(NULLIF(facility_type, ''), 'Park') AS name, COUNT(*)::int AS value
+                FROM civic_park_facilities
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                GROUP BY 1 ORDER BY value DESC LIMIT 10
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            fac_by_type = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT amenities FROM civic_park_facilities
+                WHERE amenities IS NOT NULL
+                  AND ((%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                    OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int)))
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            amenity_counts: dict[str, int] = {}
+            for r in cur.fetchall():
+                for part in str(r["amenities"]).split(","):
+                    label = part.strip()
+                    if label and label.lower() != "none":
+                        amenity_counts[label] = amenity_counts.get(label, 0) + 1
+            top_amenities = [
+                {"name": k, "value": v}
+                for k, v in sorted(amenity_counts.items(), key=lambda x: -x[1])[:12]
+            ]
+
+            cur.execute(
+                """
+                SELECT common_name AS species,
+                       SUM(tree_count)::int AS count,
+                       ROUND(AVG(avg_dbh_cm)::numeric, 1)::float AS avg_dbh_cm
+                FROM civic_street_trees_ward_summary
+                WHERE (%s::int IS NULL OR ward_number = %s::int)
+                GROUP BY 1 ORDER BY count DESC LIMIT 15
+                """,
+                (eff_ward, eff_ward),
+            )
+            top_species = [dict(r) for r in cur.fetchall()]
+
+            cur.execute(
+                """
+                SELECT COALESCE(SUM(tree_count), 0)::int AS total_trees,
+                       ROUND(AVG(avg_dbh_cm)::numeric, 1)::float AS avg_dbh
+                FROM civic_street_trees_ward_summary
+                WHERE (%s::int IS NULL OR ward_number = %s::int)
+                """,
+                (eff_ward, eff_ward),
+            )
+            tree_tot = cur.fetchone() or {"total_trees": 0, "avg_dbh": 0.0}
+
+            cur.execute(
+                """
+                SELECT facility_id, asset_name, facility_type, lon, lat
+                FROM civic_park_facilities
+                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                LIMIT 220
+                """,
+                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+            )
+            map_points = [
+                {"id": r["facility_id"], "label": r["asset_name"] or "Park", "category": r["facility_type"] or "Park", "lon": r["lon"], "lat": r["lat"]}
+                for r in cur.fetchall()
+            ]
+
+    if nbhd_name:
+        nb_match = next((x for x in by_neighbourhood if x["neighbourhood_name"].lower() == nbhd_name.lower()), None)
+        tot_ha = nb_match["parkland_ha"] if nb_match else 0.0
+        pct = nb_match["parkland_pct"] if nb_match else 0.0
+        tot_gs = nb_match["green_space_count"] if nb_match else 0
+    else:
+        scoped = [w for w in by_ward if w["ward_number"] == ward_number] if ward_number is not None else by_ward
+        tot_ha = round(sum(w["parkland_ha"] for w in scoped), 1)
+        tot_area = sum(w["area_km2"] for w in scoped)
+        pct = round((tot_ha / 100.0) / tot_area * 100.0, 1) if tot_area > 0 else 0.0
+        tot_gs = sum(w["green_space_count"] for w in scoped)
+    tot_pf = sum(r["value"] for r in fac_by_type)
+
+    scope_parks: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
+    if nbhd_name and eff_ward:
+        scope_parks["note"] = f"Green space polygons and park amenities are exact for {nbhd_name}. Street tree species summary is ward-only (showing Ward {eff_ward})."
+
+    return {
+        "pillar": "parks",
+        "scope": scope_parks,
+        "kpis": [
+            {"id": "parkland_ha", "label": "Total Green Space", "display_value": f"{tot_ha:,.1f} ha" if nbhd_name else f"{tot_ha:,.0f} ha", "sublabel": f"{tot_gs:,} polygons · EPSG:2952 area", "provenance": _prov(receipts, "toronto-green-spaces", "Official inventory")},
+            {"id": "parkland_pct", "label": "Green Space Coverage", "display_value": f"{pct}%", "sublabel": "Share of total land area", "provenance": _prov(receipts, "toronto-green-spaces", "Official inventory")},
+            {"id": "park_fac", "label": "Parks & Rec Facilities", "display_value": f"{tot_pf:,}", "sublabel": f"{len(amenity_counts)} distinct amenity types", "provenance": _prov(receipts, "toronto-park-facilities", "Current")},
+            {"id": "street_trees", "label": "Street Trees", "display_value": f"{int(tree_tot['total_trees'] or 0):,}", "sublabel": f"Ward {eff_ward} context · Avg DBH {tree_tot['avg_dbh'] or 0} cm" if nbhd_name and eff_ward else f"Avg DBH {tree_tot['avg_dbh'] or 0} cm", "provenance": _prov(receipts, "toronto-street-trees", "Current inventory")},
+        ],
+        "by_ward": by_ward,
+        "by_neighbourhood": by_neighbourhood,
+        "by_class": by_class,
+        "facilities_by_type": fac_by_type,
+        "top_amenities": top_amenities,
+        "top_species": top_species,
+        "map_points": map_points,
+        "provenance": {
+            "green_spaces": _prov(receipts, "toronto-green-spaces", "Official inventory"),
+            "facilities": _prov(receipts, "toronto-park-facilities", "Current"),
+            "trees": _prov(receipts, "toronto-street-trees", "Current inventory"),
+        },
+    }

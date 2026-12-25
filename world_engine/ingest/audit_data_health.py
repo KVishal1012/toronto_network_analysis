@@ -31,6 +31,21 @@ REQUIRED_TABLES = (
     "coa_decisions",
     "gta_municipalities",
     "gta_planning_applications",
+    "toronto_wards",
+    "civic_ksi_collisions",
+    "civic_ase_cameras",
+    "civic_ttc_delays",
+    "civic_waste_assets",
+    "civic_waste_schedule_summary",
+    "civic_311_monthly_summary",
+    "civic_watermain_breaks",
+    "civic_bridges",
+    "civic_capital_budget",
+    "civic_health_facilities",
+    "civic_ems_performance",
+    "civic_green_spaces",
+    "civic_park_facilities",
+    "civic_street_trees_ward_summary",
 )
 
 GEOMETRY_TABLES = (
@@ -39,6 +54,8 @@ GEOMETRY_TABLES = (
     "zoning_areas",
     "toronto_neighbourhoods",
     "gta_municipalities",
+    "toronto_wards",
+    "civic_green_spaces",
 )
 
 REQUIRED_OVERLAY_TYPES = (

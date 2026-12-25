@@ -1,0 +1,224 @@
+/**
+ * Waste Management Pillar — Solid Waste 311 Requests, Litter Bins, Collection Schedule & Capital Plan.
+ * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
+ */
+import { useMemo } from 'react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { ChartCard } from './ChartCard';
+import { KpiCard } from './KpiCard';
+import { WardChoroplethMap } from './WardChoroplethMap';
+import type { DashboardMeta, DashboardTheme, GeoLevel, WasteResponse } from './dashboardTypes';
+
+interface WasteViewProps {
+  data: WasteResponse;
+  meta: DashboardMeta;
+  theme: DashboardTheme;
+  geoLevel: GeoLevel;
+  onGeoLevelChange: (level: GeoLevel) => void;
+  selectedWard: number | null;
+  onSelectWard: (ward: number | null) => void;
+  selectedNeighbourhood: string | null;
+  onSelectNeighbourhood: (name: string | null) => void;
+}
+
+export function WasteView({
+  data,
+  meta,
+  theme,
+  geoLevel,
+  onGeoLevelChange,
+  selectedWard,
+  onSelectWard,
+  selectedNeighbourhood,
+  onSelectNeighbourhood,
+}: WasteViewProps) {
+  const gridStroke = theme === 'dark' ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
+  const tickFill = theme === 'dark' ? '#cbd5e1' : '#475569';
+
+  const wardMetricValues = useMemo(() => {
+    const rec: Record<number, number> = {};
+    for (const w of data.bins_by_ward) rec[w.ward_number] = w.waste_bins;
+    return rec;
+  }, [data.bins_by_ward]);
+
+  const nbhdMetricValues = useMemo(() => {
+    const rec: Record<string, number> = {};
+    for (const n of data.bins_by_neighbourhood ?? []) rec[n.neighbourhood_name] = n.waste_bins;
+    return rec;
+  }, [data.bins_by_neighbourhood]);
+
+  return (
+    <>
+      <div className="cd-kpi-grid-4">
+        {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
+      </div>
+
+      <div className="cd-grid-2">
+        <ChartCard
+          title="Solid Waste 311 Service Requests (Monthly)"
+          subtitle="Official Solid Waste Management Services division intake & open requests."
+          provenance={data.provenance.requests_311}
+          theme={theme}
+          csvRows={data.sw_311_monthly as unknown as Record<string, unknown>[]}
+        >
+          <div style={{ width: '100%', height: 270 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={data.sw_311_monthly} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                <XAxis dataKey="period" tick={{ fill: tickFill, fontSize: 10.5 }} minTickGap={18} />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
+                <Tooltip />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Area type="monotone" dataKey="requests" name="Total Requests" stroke="#4f46e5" fill="#c7d2fe" fillOpacity={0.6} />
+                <Area type="monotone" dataKey="open_requests" name="Open/Pending" stroke="#d97706" fill="#fde68a" fillOpacity={0.75} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
+
+        <ChartCard
+          title="Top Solid Waste Request Categories"
+          subtitle="Most frequent citizen waste & recycling issues reported to 311."
+          provenance={data.provenance.requests_311}
+          theme={theme}
+          csvRows={data.sw_311_categories as unknown as Record<string, unknown>[]}
+        >
+          <div style={{ width: '100%', height: 310 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.sw_311_categories.slice(0, 10)} layout="vertical" margin={{ left: 10, right: 16 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                <XAxis type="number" tick={{ fill: tickFill, fontSize: 11 }} />
+                <YAxis type="category" dataKey="name" width={190} tick={{ fill: tickFill, fontSize: 10 }} />
+                <Tooltip />
+                <Bar dataKey="value" name="Requests" fill="#6366f1" radius={[0, 4, 4, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
+      </div>
+
+      <div className="cd-grid-map-side">
+        <ChartCard
+          title="Public Waste & Litter Receptacles Map"
+          subtitle="Deduplicated street litter bins & street-furniture receptacles."
+          provenance={data.provenance.bins}
+          theme={theme}
+          showImageExport={false}
+          headerRight={
+            <div className="cd-seg-toggle">
+              <button type="button" className={`cd-seg-btn${geoLevel === 'ward' ? ' active' : ''}`} onClick={() => onGeoLevelChange('ward')}>25 Wards</button>
+              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Nbhd</button>
+            </div>
+          }
+        >
+          <WardChoroplethMap
+            wardsGeoJson={meta.wards_geojson}
+            neighbourhoodsGeoJson={meta.neighbourhoods_geojson}
+            geoLevel={geoLevel}
+            metricValues={wardMetricValues}
+            neighbourhoodMetricValues={nbhdMetricValues}
+            metricLabel="Waste Receptacles"
+            colorRamp={['#e0e7ff', '#6366f1', '#312e81']}
+            selectedWard={selectedWard}
+            onSelectWard={onSelectWard}
+            selectedNeighbourhood={selectedNeighbourhood}
+            onSelectNeighbourhood={onSelectNeighbourhood}
+            points={data.map_points}
+            theme={theme}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title="10-Year Solid Waste Capital Plan"
+          subtitle="Approved 2026–2035 citywide investment (CAD $ Millions)."
+          provenance={data.provenance.capital}
+          theme={theme}
+          csvRows={data.capital_plan as unknown as Record<string, unknown>[]}
+        >
+          <div style={{ width: '100%', height: 320 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.capital_plan} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} unit="M" />
+                <Tooltip formatter={(v) => [`$${Number(v ?? 0).toFixed(1)}M`, 'Approved Spend']} />
+                <Bar dataKey="cad_millions" name="CAD $M" fill="#0d9488" radius={[5, 5, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
+      </div>
+
+      <div className="cd-grid-2">
+        <ChartCard
+          title="Receptacles by Ward"
+          subtitle="Click any bar to cross-filter."
+          provenance={data.provenance.bins}
+          theme={theme}
+          csvRows={data.bins_by_ward as unknown as Record<string, unknown>[]}
+        >
+          <div style={{ width: '100%', height: 250 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.bins_by_ward.map((w) => ({ ...w, label: `W${w.ward_number}` }))}>
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
+                <Tooltip />
+                <Bar
+                  dataKey="waste_bins"
+                  name="Receptacles"
+                  cursor="pointer"
+                  onClick={(entry) => {
+                    const p = (entry as { payload?: { ward_number?: number } })?.payload;
+                    const wn = Number(p?.ward_number);
+                    if (Number.isFinite(wn)) onSelectWard(selectedWard === wn ? null : wn);
+                  }}
+                >
+                  {data.bins_by_ward.map((w) => (
+                    <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? '#f59e0b' : '#4f46e5'} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
+
+        <ChartCard
+          title="Collection Service Frequency & Curbside Calendar"
+          subtitle="Scheduled pickup cycles across Garbage, Recycling, Green Bin & Yard Waste."
+          provenance={data.provenance.schedule}
+          theme={theme}
+          csvRows={data.schedule_by_year as unknown as Record<string, unknown>[]}
+        >
+          <div style={{ width: '100%', height: 250 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.schedule_by_year}>
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                <XAxis dataKey="year" tick={{ fill: tickFill, fontSize: 11 }} />
+                <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
+                <Tooltip />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Bar dataKey="garbage" name="Garbage" fill="#475569" />
+                <Bar dataKey="recycling" name="Blue Bin" fill="#2563eb" />
+                <Bar dataKey="green_bin" name="Green Bin" fill="#16a34a" />
+                <Bar dataKey="yard_waste" name="Yard Waste" fill="#ca8a04" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartCard>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,90 @@
+"""Automated pytest suite for the Toronto Civic Operations Dashboard API & Official Data Integrity."""
+from __future__ import annotations
+
+import json
+
+from fastapi.testclient import TestClient
+
+from world_engine.api.main import app
+from world_engine.ingest.audit_data_health import run_data_health_audit
+
+client = TestClient(app)
+
+
+def test_data_health_audit_includes_dashboard_tables() -> None:
+    report = run_data_health_audit()
+    assert report["status"] == "ok", f"Audit degraded: {[c for c in report['checks'] if not c['ok']]}"
+    assert report["table_counts"]["toronto_wards"] == 25
+    assert report["invalid_geometries"]["toronto_wards"] == 0
+    assert report["invalid_geometries"]["civic_green_spaces"] == 0
+    assert report["table_counts"]["civic_ksi_collisions"] > 5000
+    assert report["table_counts"]["civic_ttc_delays"] > 100000
+    assert report["table_counts"]["civic_311_monthly_summary"] > 50000
+    assert report["table_counts"]["civic_health_facilities"] > 500
+    assert report["table_counts"]["civic_street_trees_ward_summary"] > 1000
+
+
+def test_dashboard_meta_and_provenance() -> None:
+    resp = client.get("/v1/dashboard/meta")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["wards"]) == 25
+    assert len(data["wards_geojson"]["features"]) == 25
+    assert len(data["neighbourhoods"]) == 158
+    assert len(data["neighbourhood_items"]) == 158
+    assert len(data["neighbourhoods_geojson"]["features"]) == 158
+    assert all(i.get("ward_number") is not None for i in data["neighbourhood_items"])
+    assert len(data["datasets"]) >= 20
+    assert all(d.get("sha256_prefix") for d in data["datasets"])
+
+
+def test_dashboard_overview_and_all_pillars_citywide_and_filtered() -> None:
+    endpoints = [
+        "/v1/dashboard/overview",
+        "/v1/dashboard/roads",
+        "/v1/dashboard/transit",
+        "/v1/dashboard/waste",
+        "/v1/dashboard/infrastructure",
+        "/v1/dashboard/hospitals",
+        "/v1/dashboard/parks",
+    ]
+    for path in endpoints:
+        r_city = client.get(path)
+        assert r_city.status_code == 200, f"{path} failed: {r_city.text}"
+        payload = r_city.json()
+        # Enforce zero NaN / Infinity in serialized JSON
+        json.dumps(payload, allow_nan=False)
+        assert payload.get("kpis"), f"{path} returned empty KPIs"
+        assert payload.get("provenance"), f"{path} missing provenance"
+
+        r_w10 = client.get(f"{path}?ward=10&year_from=2024&year_to=2025")
+        assert r_w10.status_code == 200, f"{path} ward filter failed: {r_w10.text}"
+        w_payload = r_w10.json()
+        json.dumps(w_payload, allow_nan=False)
+        assert w_payload["scope"]["ward_number"] == 10
+
+        r_nbhd = client.get(f"{path}?neighbourhood=Yonge-Eglinton")
+        assert r_nbhd.status_code == 200, f"{path} neighbourhood filter failed: {r_nbhd.text}"
+        n_payload = r_nbhd.json()
+        json.dumps(n_payload, allow_nan=False)
+        assert n_payload["scope"]["neighbourhood"] == "Yonge-Eglinton"
+        assert n_payload["scope"].get("note")
+
+
+def test_dashboard_overview_scorecard_has_25_wards() -> None:
+    resp = client.get("/v1/dashboard/overview")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["ward_scorecard"]) == 25
+    assert len(data["neighbourhood_scorecard"]) == 158
+    assert len(data["signals"]) >= 3
+
+
+def test_bikeshare_live_endpoint_schema() -> None:
+    resp = client.get("/v1/civic/bikeshare-live?limit=5")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["source_status"] in ("live", "cached", "unavailable")
+    assert "stations_total" in data["summary"]
+    assert "bikes_available" in data["summary"]
+    assert len(data["stations"]) <= 5

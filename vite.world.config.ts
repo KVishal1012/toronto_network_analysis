@@ -46,6 +46,7 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks: {
             'vendor-react': ['react', 'react-dom', 'lucide-react'],
+            'vendor-charts': ['recharts'],
             'vendor-maplibre': ['maplibre-gl'],
             'vendor-3d': ['three', 'cesium'],
           },
