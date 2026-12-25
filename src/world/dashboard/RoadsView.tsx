@@ -77,8 +77,8 @@ export function RoadsView({
 
       <div className="cd-grid-2">
         <ChartCard
-          title="KSI Collisions Trend (Fatal vs Non-Fatal)"
-          subtitle="Unique Vision Zero collisions deduplicated from person-level records."
+          title="Serious & Fatal Collisions by Year"
+          subtitle="Annual serious injury and fatal collisions across Toronto."
           provenance={data.provenance.ksi}
           theme={theme}
           csvRows={data.annual_trend as unknown as Record<string, unknown>[]}
@@ -126,15 +126,15 @@ export function RoadsView({
 
       <div className="cd-grid-map-side">
         <ChartCard
-          title="KSI Hotspot & Live Closures Map"
-          subtitle="Shaded by KSI collisions with active restrictions & ASE camera points."
+          title="Collisions & Speed Cameras Map"
+          subtitle="Shaded by serious collision counts with live closures and speed camera sites."
           provenance={data.provenance.ase}
           theme={theme}
           showImageExport={false}
           headerRight={
             <div className="cd-seg-toggle">
               <button type="button" className={`cd-seg-btn${geoLevel === 'ward' ? ' active' : ''}`} onClick={() => onGeoLevelChange('ward')}>25 Wards</button>
-              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Nbhd</button>
+              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Neighbourhoods</button>
             </div>
           }
         >
@@ -144,7 +144,7 @@ export function RoadsView({
             geoLevel={geoLevel}
             metricValues={wardMetricValues}
             neighbourhoodMetricValues={nbhdMetricValues}
-            metricLabel="KSI Collisions"
+            metricLabel="Serious Collisions"
             colorRamp={['#fee2e2', '#ef4444', '#7f1d1d']}
             selectedWard={selectedWard}
             onSelectWard={onSelectWard}
@@ -156,8 +156,8 @@ export function RoadsView({
         </ChartCard>
 
         <ChartCard
-          title="Live Restrictions by Severity"
-          subtitle="Official City of Toronto XML v3 active road closures feed."
+          title="Current Road Closures by Impact"
+          subtitle="Live City of Toronto road closures and construction feed."
           theme={theme}
           csvRows={data.restrictions_by_severity as unknown as Record<string, unknown>[]}
         >
@@ -187,8 +187,8 @@ export function RoadsView({
       </div>
 
       <ChartCard
-        title="KSI Collisions & ASE Cameras by Ward"
-        subtitle="Click any ward bar to cross-filter."
+        title="Serious Collisions & Speed Cameras by Ward"
+        subtitle="Click any ward bar to filter."
         provenance={data.provenance.ksi}
         theme={theme}
         csvRows={data.by_ward as unknown as Record<string, unknown>[]}
@@ -206,7 +206,7 @@ export function RoadsView({
               <Legend wrapperStyle={{ fontSize: 11 }} />
               <Bar
                 dataKey="ksi_count"
-                name="KSI Collisions"
+                name="Serious Collisions"
                 cursor="pointer"
                 onClick={(entry) => {
                   const p = (entry as { payload?: { ward_number?: number } })?.payload;
@@ -218,15 +218,15 @@ export function RoadsView({
                   <Cell key={w.ward_number} fill={selectedWard === w.ward_number ? '#f59e0b' : '#ef4444'} />
                 ))}
               </Bar>
-              <Bar dataKey="ase_cameras" name="ASE Cameras" fill="#0ea5e9" />
+              <Bar dataKey="ase_cameras" name="Speed Cameras" fill="#0ea5e9" />
             </BarChart>
           </ResponsiveContainer>
         </div>
       </ChartCard>
 
       <ChartCard
-        title="Active Road Restrictions Directory"
-        subtitle={`${filteredClosures.length} displayed from official XML v3 live sync.`}
+        title="Active Road Closures Directory"
+        subtitle={`${filteredClosures.length} active closures from City of Toronto live feed.`}
         showImageExport={false}
         csvRows={filteredClosures as unknown as Record<string, unknown>[]}
         csvFilename="toronto-road-restrictions.csv"

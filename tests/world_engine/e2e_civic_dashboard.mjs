@@ -103,15 +103,46 @@ try {
   await page.click('button[aria-label="Clear ward filter"]');
   await page.waitForFunction(() => !document.querySelector('[data-testid="active-ward-chip"]'));
 
+  // Verify individual year selector (no preset ranges) & Year Comparison mode
+  const yearOptions = await page.locator('select[aria-label="Select year"] option').allTextContents();
+  assert.ok(yearOptions.includes('2025'), `Expected individual year 2025 option, got ${yearOptions}`);
+  assert.ok(yearOptions.includes('2024'), `Expected individual year 2024 option, got ${yearOptions}`);
+  assert.ok(
+    !yearOptions.some((o) => o.includes('–') || o.includes('Only')),
+    `Unexpected year range option found: ${yearOptions}`
+  );
+  await page.selectOption('select[aria-label="Select year"]', '2025');
+  await page.waitForSelector('.cd-kpi-card', { timeout: 10000 });
+  await page.click('button[aria-label="Compare two years"]');
+  await page.waitForSelector('[data-testid="year-compare-panel"]', { timeout: 10000 });
+  await page.waitForSelector('h2:has-text("Year Comparison: 2025 vs 2024")', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="year-compare-panel"] svg.recharts-surface', { timeout: 10000 });
+  await saveShot(page, 'dash_compare_years_1440.png');
+  await page.selectOption('select[aria-label="Select second comparison year"]', '2023');
+  await page.waitForSelector('h2:has-text("Year Comparison: 2025 vs 2023")', { timeout: 10000 });
+  await page.click('button[aria-label="Close year comparison"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="year-compare-panel"]'));
+  await page.selectOption('select[aria-label="Select year"]', '');
+  await page.waitForSelector('.cd-kpi-card', { timeout: 10000 });
+
   // Verify 158-Neighbourhood drill-down selector + map toggle + honest scope banner
   await page.selectOption('select[aria-label="Filter by Toronto Neighbourhood"]', 'Yonge-Eglinton');
   await page.waitForSelector('[data-testid="active-nbhd-chip"]', { timeout: 10000 });
   await page.waitForSelector('[data-testid="scope-note-banner"]', { timeout: 10000 });
-  await page.waitForSelector('h3:has-text("158-Neighbourhood Civic Comparison Map")', { timeout: 10000 });
+  await page.waitForSelector('h3:has-text("Neighbourhood Comparison Map")', { timeout: 10000 });
   await saveShot(page, 'dash_neighbourhood_1440.png');
   await page.click('button[aria-label="Clear neighbourhood filter"]');
   await page.waitForFunction(() => !document.querySelector('[data-testid="active-nbhd-chip"]'));
   await page.click('.cd-seg-toggle button:has-text("25 Wards")');
+
+  const FORBIDDEN_JARGON = ['EPSG:2952', 'MOHSERLO', 'GBFS', 'XML v3', 'RESCU', 'Pareto', 'DBH'];
+  const checkNoJargon = async (contextName) => {
+    const bodyText = await page.evaluate(() => document.body.innerText || '');
+    for (const term of FORBIDDEN_JARGON) {
+      assert.ok(!bodyText.includes(term), `Found jargon "${term}" on ${contextName}`);
+    }
+  };
+  await checkNoJargon('Overview');
 
   // Visit every single one of the 6 pillar tabs
   const pillars = [
@@ -132,6 +163,7 @@ try {
     assert.ok(ov <= 2, `Horizontal overflow on ${p.label} tab: ${ov}px`);
     const chartCount = await page.locator('svg.recharts-surface').count();
     assert.ok(chartCount >= 2, `Expected >=2 Recharts graphs on ${p.label}, got ${chartCount}`);
+    await checkNoJargon(p.label);
     if (p.label === 'Hospitals') {
       await page.waitForSelector('h3:has-text("Toronto Hospital ER Wait Times")', { timeout: 10000 });
       await page.selectOption('select[aria-label="Select ER wait time indicator"]', 'admit_mean_hrs');
@@ -142,10 +174,10 @@ try {
   }
 
   // Provenance & Scheduled Sync History modal
-  await page.click('button:has-text("Sources (")');
+  await page.click('button:has-text("Data Sources (")');
   await page.waitForSelector('[role="dialog"]', { timeout: 5000 });
   const srcRows = await page.locator('[role="dialog"] tbody tr').count();
-  assert.ok(srcRows >= 20, `Expected >=20 SHA-256 dataset receipts, got ${srcRows}`);
+  assert.ok(srcRows >= 20, `Expected >=20 dataset rows in Data Sources modal, got ${srcRows}`);
   await page.click('[role="dialog"] button:has-text("Scheduled Sync History")');
   await page.waitForSelector('[role="dialog"] td:has-text("scheduled_fast")', { timeout: 8000 });
   await saveShot(page, 'dash_sync_modal_1440.png');

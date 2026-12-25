@@ -70,7 +70,7 @@ export function InfrastructureView({
       <div className="cd-grid-2">
         <ChartCard
           title="311 Service Requests Volume (Monthly)"
-          subtitle="Total vs non-closed requests from official Customer Initiated 311 logs."
+          subtitle="Monthly resident requests to 311 (total vs open)."
           provenance={data.provenance.requests_311}
           theme={theme}
           csvRows={data.sr_monthly as unknown as Record<string, unknown>[]}
@@ -84,15 +84,15 @@ export function InfrastructureView({
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Area type="monotone" dataKey="total" name="Total 311" stroke="#2563eb" fill="#93c5fd" fillOpacity={0.55} />
-                <Area type="monotone" dataKey="open" name="Open/Pending" stroke="#ea580c" fill="#fdba74" fillOpacity={0.7} />
+                <Area type="monotone" dataKey="open" name="Open" stroke="#ea580c" fill="#fdba74" fillOpacity={0.7} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </ChartCard>
 
         <ChartCard
-          title="Top 10 Divisions by 311 Intake"
-          subtitle="Official City of Toronto division workload & open backlog."
+          title="Top 10 City Services by 311 Requests"
+          subtitle="Total requests vs open issues by city department."
           provenance={data.provenance.requests_311}
           theme={theme}
           csvRows={data.by_division as unknown as Record<string, unknown>[]}
@@ -115,15 +115,15 @@ export function InfrastructureView({
 
       <div className="cd-grid-map-side">
         <ChartCard
-          title={geoLevel === 'neighbourhood' ? 'Watermain Breaks & Bridges Map (158 Nbhd)' : '311 Demand & Bridges/Culverts Map'}
-          subtitle={geoLevel === 'neighbourhood' ? 'Neighbourhoods shaded by watermain breaks (1990–2016) with bridge assets.' : 'Wards shaded by 311 volume with geolocated bridge & culvert assets.'}
+          title={geoLevel === 'neighbourhood' ? 'Watermain Breaks & Bridges Map (158 Neighbourhoods)' : '311 Requests & Bridges Map'}
+          subtitle={geoLevel === 'neighbourhood' ? 'Shaded by watermain breaks (1990–2016) with bridge and culvert sites.' : 'Shaded by 311 volume with bridge and culvert locations.'}
           provenance={data.provenance.bridges}
           theme={theme}
           showImageExport={false}
           headerRight={
             <div className="cd-seg-toggle">
               <button type="button" className={`cd-seg-btn${geoLevel === 'ward' ? ' active' : ''}`} onClick={() => onGeoLevelChange('ward')}>25 Wards</button>
-              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Nbhd</button>
+              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Neighbourhoods</button>
             </div>
           }
         >
@@ -145,8 +145,8 @@ export function InfrastructureView({
         </ChartCard>
 
         <ChartCard
-          title="10-Year Capital Plan by Program (2026–2035)"
-          subtitle="Approved citywide capital investment (CAD $ Millions). No ward split published in source sheet."
+          title="10-Year Capital Budget by Program (2026–2035)"
+          subtitle="Approved citywide capital budget (CAD $ Millions). Reported citywide only."
           provenance={data.provenance.capital}
           theme={theme}
           csvRows={data.capital_by_program as unknown as Record<string, unknown>[]}
@@ -168,7 +168,7 @@ export function InfrastructureView({
       <div className="cd-grid-2">
         <ChartCard
           title="Historical Watermain Breaks (1990–2016)"
-          subtitle="Verified City of Toronto Open Data archive (EPSG:2952 reprojected)."
+          subtitle="Historical City of Toronto watermain break records (1990–2016)."
           provenance={data.provenance.watermain}
           theme={theme}
           csvRows={data.watermain_trend as unknown as Record<string, unknown>[]}
@@ -188,7 +188,7 @@ export function InfrastructureView({
 
         <ChartCard
           title="Bridges & Culverts by Decade Built"
-          subtitle={`Plus ${data.existing_assets.active_building_permits.toLocaleString()} active permits & ${data.existing_assets.municipal_energy_facilities} municipal energy sites in DB.`}
+          subtitle={`Also tracking ${data.existing_assets.active_building_permits.toLocaleString()} active building permits & ${data.existing_assets.municipal_energy_facilities} municipal energy sites.`}
           provenance={data.provenance.bridges}
           theme={theme}
           csvRows={data.bridges_by_decade as unknown as Record<string, unknown>[]}

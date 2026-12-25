@@ -92,8 +92,7 @@ export function ChartCard({
             Source: {provenance.source} · {provenance.coverage}
           </span>
           <span>
-            {provenance.synced_at ? `Synced ${provenance.synced_at.slice(0, 10)}` : ''}
-            {provenance.sha256_prefix ? ` · SHA ${provenance.sha256_prefix.slice(0, 8)}` : ''}
+            {provenance.synced_at ? `Updated ${provenance.synced_at.slice(0, 10)}` : ''}
           </span>
         </div>
       )}

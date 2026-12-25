@@ -1,8 +1,9 @@
 /**
- * Sticky Pillar Tabs & Global Ward / Year Range Cross-Filter Bar.
+ * Sticky Pillar Tabs, Geographic Filters, Individual Year Selector & Compare Years Bar.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import {
+  ArrowLeftRight,
   Building2,
   HeartPulse,
   LayoutDashboard,
@@ -11,6 +12,7 @@ import {
   TrainFront,
   Trash2,
   Trees,
+  X,
 } from 'lucide-react';
 import type { DashboardPillar, NeighbourhoodItem, WardFeatureProps } from './dashboardTypes';
 
@@ -29,49 +31,61 @@ interface DashboardFilterBarProps {
   onSelectPillar: (pillar: DashboardPillar) => void;
   wards: WardFeatureProps[];
   neighbourhoods: NeighbourhoodItem[];
+  availableYears: number[];
   selectedWard: number | null;
   onSelectWard: (ward: number | null) => void;
   selectedNeighbourhood: string | null;
   onSelectNeighbourhood: (neighbourhood: string | null) => void;
-  yearFrom: number | null;
-  yearTo: number | null;
-  onYearChange: (from: number | null, to: number | null) => void;
+  selectedYear: number | null;
+  compareYear: number | null;
+  onYearChange: (year: number | null) => void;
+  onCompareYearsChange: (yearA: number | null, yearB: number | null) => void;
   onRefresh: () => void;
   loading: boolean;
 }
 
-const YEAR_OPTIONS = [
-  { label: 'All Years', from: null, to: null },
-  { label: '2024–2026', from: 2024, to: 2026 },
-  { label: '2023–2026', from: 2023, to: 2026 },
-  { label: '2020–2026', from: 2020, to: 2026 },
-  { label: '2014–2025', from: 2014, to: 2025 },
-  { label: '2025 Only', from: 2025, to: 2025 },
-  { label: '2024 Only', from: 2024, to: 2024 },
-];
+const FALLBACK_YEARS = [2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018];
 
 export function DashboardFilterBar({
   activePillar,
   onSelectPillar,
   wards,
   neighbourhoods,
+  availableYears,
   selectedWard,
   onSelectWard,
   selectedNeighbourhood,
   onSelectNeighbourhood,
-  yearFrom,
-  yearTo,
+  selectedYear,
+  compareYear,
   onYearChange,
+  onCompareYearsChange,
   onRefresh,
   loading,
 }: DashboardFilterBarProps) {
   const activeWardObj = wards.find((w) => w.ward_number === selectedWard);
-  const currentYearKey = `${yearFrom ?? ''}-${yearTo ?? ''}`;
+  const yearsList = availableYears.length > 0 ? availableYears : FALLBACK_YEARS;
+  const isComparing = selectedYear != null && compareYear != null;
+
+  const startCompare = () => {
+    if (selectedYear != null) {
+      const prevYear = yearsList.includes(selectedYear - 1)
+        ? selectedYear - 1
+        : (yearsList.find((y) => y !== selectedYear) ?? selectedYear - 1);
+      onCompareYearsChange(selectedYear, prevYear);
+      return;
+    }
+    const defaultA = yearsList.includes(2025) ? 2025 : yearsList[0];
+    const defaultB = yearsList.includes(2024)
+      ? 2024
+      : (yearsList.find((y) => y !== defaultA) ?? defaultA - 1);
+    onCompareYearsChange(defaultA, defaultB);
+  };
 
   return (
     <div className="cd-filter-bar">
       <div className="cd-filter-inner">
-        <nav className="cd-pillar-tabs" aria-label="Civic pillars">
+        <nav className="cd-pillar-tabs" aria-label="Dashboard categories">
           {PILLAR_TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -141,28 +155,81 @@ export function DashboardFilterBar({
             ))}
           </select>
 
-          <select
-            className="cd-select"
-            aria-label="Filter by year range"
-            value={currentYearKey}
-            onChange={(e) => {
-              const found = YEAR_OPTIONS.find((o) => `${o.from ?? ''}-${o.to ?? ''}` === e.target.value);
-              onYearChange(found ? found.from : null, found ? found.to : null);
-            }}
-          >
-            {YEAR_OPTIONS.map((opt) => (
-              <option key={opt.label} value={`${opt.from ?? ''}-${opt.to ?? ''}`}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+          {!isComparing ? (
+            <div className="cd-year-group">
+              <select
+                className="cd-select cd-select-year"
+                aria-label="Select year"
+                value={selectedYear ?? ''}
+                onChange={(e) => onYearChange(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">All Years</option>
+                {yearsList.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                className="cd-btn"
+                aria-label="Compare two years"
+                onClick={startCompare}
+                title="Compare metrics between any two years side by side"
+              >
+                <ArrowLeftRight size={13} /> Compare Years
+              </button>
+            </div>
+          ) : (
+            <div className="cd-year-group cd-year-group-active">
+              <select
+                className="cd-select cd-select-year"
+                aria-label="Select primary comparison year"
+                value={selectedYear ?? ''}
+                onChange={(e) =>
+                  onCompareYearsChange(Number(e.target.value), compareYear)
+                }
+              >
+                {yearsList.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+              <span className="cd-vs-label">vs</span>
+              <select
+                className="cd-select cd-select-year"
+                aria-label="Select second comparison year"
+                value={compareYear ?? ''}
+                onChange={(e) =>
+                  onCompareYearsChange(selectedYear, Number(e.target.value))
+                }
+              >
+                {yearsList.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="cd-btn cd-btn-sm"
+                aria-label="Close year comparison"
+                title="Exit year comparison"
+                onClick={() => onCompareYearsChange(selectedYear, null)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
             className="cd-btn"
             onClick={onRefresh}
             disabled={loading}
-            title="Refresh active pillar and live telemetry"
+            title="Refresh live data"
           >
             <RefreshCw size={13} className={loading ? 'cd-spin-icon' : ''} /> Refresh
           </button>

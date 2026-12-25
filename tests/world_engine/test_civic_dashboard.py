@@ -111,3 +111,35 @@ def test_er_wait_times_and_sync_status_endpoints() -> None:
     assert sync_data["total_datasets"] >= 50
     assert sync_data["verified_sha256_count"] == sync_data["total_datasets"]
     assert len(sync_data["runs"]) >= 1
+
+
+def test_meta_available_years_and_compare_years_endpoint() -> None:
+    r_meta = client.get("/v1/dashboard/meta")
+    assert r_meta.status_code == 200
+    meta = r_meta.json()
+    assert isinstance(meta.get("available_years"), list)
+    assert 2025 in meta["available_years"]
+    assert 2024 in meta["available_years"]
+    assert "roads" in (meta.get("pillar_years") or {})
+    assert "transit" in (meta.get("pillar_years") or {})
+
+    for suffix in ("", "&ward=10", "&neighbourhood=Yonge-Eglinton"):
+        resp = client.get(f"/v1/dashboard/compare-years?year_a=2025&year_b=2024{suffix}")
+        assert resp.status_code == 200, f"compare-years failed ({suffix}): {resp.text}"
+        payload = resp.json()
+        json.dumps(payload, allow_nan=False)
+        assert payload["year_a"] == 2025
+        assert payload["year_b"] == 2024
+        assert len(payload["metrics"]) >= 10
+        assert len(payload["monthly_series"]["roads"]) == 12
+        assert len(payload["monthly_series"]["transit"]) == 12
+
+    # Comparing 2025 vs 2022 must mark 311 requests (2024+ only) as null for 2022
+    r_gap = client.get("/v1/dashboard/compare-years?year_a=2025&year_b=2022")
+    assert r_gap.status_code == 200
+    gap = r_gap.json()
+    json.dumps(gap, allow_nan=False)
+    sr_metric = next(m for m in gap["metrics"] if m["id"] == "infra_311_total")
+    assert sr_metric["value_a"] is not None
+    assert sr_metric["value_b"] is None
+    assert sr_metric["has_both"] is False

@@ -61,6 +61,7 @@ from world_engine.core.civic_dashboard import (
     get_pillar_transit,
     get_pillar_waste,
     get_sync_status,
+    get_year_comparison,
 )
 from world_engine.core.er_wait_times import get_er_wait_times_summary
 from world_engine.core.civic_digest import get_civic_change_digest, get_project_change_digest
@@ -1798,8 +1799,24 @@ def dashboard_sync_status(limit: int = Query(12, ge=1, le=50)) -> dict[str, Any]
 
 @app.get("/v1/dashboard/meta")
 def dashboard_meta() -> dict[str, Any]:
-    """Return 25 wards GeoJSON, 158 neighbourhoods, year bounds, and dataset provenance receipts."""
+    """Return 25 wards GeoJSON, 158 neighbourhoods, individual years, and dataset provenance receipts."""
     return get_dashboard_meta()
+
+
+@app.get("/v1/dashboard/compare-years")
+def dashboard_compare_years(
+    year_a: int = Query(..., ge=1990, le=2035),
+    year_b: int = Query(..., ge=1990, le=2035),
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+) -> dict[str, Any]:
+    """Compare two individual years side-by-side across all civic pillars."""
+    return get_year_comparison(
+        year_a=year_a,
+        year_b=year_b,
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+    )
 
 
 @app.get("/v1/dashboard/overview")

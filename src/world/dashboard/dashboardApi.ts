@@ -13,6 +13,7 @@ import type {
   SyncStatusResponse,
   TransitResponse,
   WasteResponse,
+  YearCompareResponse,
 } from './dashboardTypes';
 
 export interface DashboardQueryFilters {
@@ -66,6 +67,17 @@ export const dashboardApi = {
   },
   getSyncStatus: (signal?: AbortSignal) =>
     fetchJson<SyncStatusResponse>('/v1/dashboard/sync-status', signal),
+  compareYears: (
+    yearA: number,
+    yearB: number,
+    filters?: { ward?: number | null; neighbourhood?: string | null },
+    signal?: AbortSignal
+  ) => {
+    const qs = new URLSearchParams({ year_a: String(yearA), year_b: String(yearB) });
+    if (filters?.neighbourhood) qs.set('neighbourhood', filters.neighbourhood);
+    else if (filters?.ward != null) qs.set('ward', String(filters.ward));
+    return fetchJson<YearCompareResponse>(`/v1/dashboard/compare-years?${qs.toString()}`, signal);
+  },
   refreshLiveBikeshare: () =>
     fetchJson<unknown>('/v1/civic/bikeshare-live?force_refresh=true&limit=10'),
 };

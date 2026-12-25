@@ -45,9 +45,9 @@ export function ProvenanceModal({ open, datasets, onClose }: ProvenanceModalProp
       <div className="cd-modal" onClick={(e) => e.stopPropagation()}>
         <div className="cd-modal-header">
           <div>
-            <h2>Official Data Sources &amp; Scheduled Sync ({datasets.length} datasets)</h2>
+            <h2>Official Data Sources &amp; Update Log ({datasets.length} datasets)</h2>
             <div style={{ fontSize: 12, color: 'var(--cd-text-subtle)', marginTop: 2 }}>
-              Every chart and KPI traces back directly to an official municipal or provincial portal with SHA-256 receipts.
+              Every chart and metric comes directly from City of Toronto and Province of Ontario public records.
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

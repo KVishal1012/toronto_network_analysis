@@ -68,7 +68,7 @@ export function WasteView({
       <div className="cd-grid-2">
         <ChartCard
           title="Solid Waste 311 Service Requests (Monthly)"
-          subtitle="Official Solid Waste Management Services division intake & open requests."
+          subtitle="Monthly garbage, recycling, and bin requests submitted to 311."
           provenance={data.provenance.requests_311}
           theme={theme}
           csvRows={data.sw_311_monthly as unknown as Record<string, unknown>[]}
@@ -111,15 +111,15 @@ export function WasteView({
 
       <div className="cd-grid-map-side">
         <ChartCard
-          title="Public Waste & Litter Receptacles Map"
-          subtitle="Deduplicated street litter bins & street-furniture receptacles."
+          title="Public Litter Bins Map"
+          subtitle="Street and park waste bins across Toronto."
           provenance={data.provenance.bins}
           theme={theme}
           showImageExport={false}
           headerRight={
             <div className="cd-seg-toggle">
               <button type="button" className={`cd-seg-btn${geoLevel === 'ward' ? ' active' : ''}`} onClick={() => onGeoLevelChange('ward')}>25 Wards</button>
-              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Nbhd</button>
+              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Neighbourhoods</button>
             </div>
           }
         >
@@ -129,7 +129,7 @@ export function WasteView({
             geoLevel={geoLevel}
             metricValues={wardMetricValues}
             neighbourhoodMetricValues={nbhdMetricValues}
-            metricLabel="Waste Receptacles"
+            metricLabel="Public Litter Bins"
             colorRamp={['#e0e7ff', '#6366f1', '#312e81']}
             selectedWard={selectedWard}
             onSelectWard={onSelectWard}
@@ -141,8 +141,8 @@ export function WasteView({
         </ChartCard>
 
         <ChartCard
-          title="10-Year Solid Waste Capital Plan"
-          subtitle="Approved 2026–2035 citywide investment (CAD $ Millions)."
+          title="10-Year Solid Waste Capital Budget"
+          subtitle="Approved 2026–2035 citywide budget (CAD $ Millions)."
           provenance={data.provenance.capital}
           theme={theme}
           csvRows={data.capital_plan as unknown as Record<string, unknown>[]}
@@ -163,8 +163,8 @@ export function WasteView({
 
       <div className="cd-grid-2">
         <ChartCard
-          title="Receptacles by Ward"
-          subtitle="Click any bar to cross-filter."
+          title="Public Litter Bins by Ward"
+          subtitle="Click any bar to filter."
           provenance={data.provenance.bins}
           theme={theme}
           csvRows={data.bins_by_ward as unknown as Record<string, unknown>[]}
@@ -178,7 +178,7 @@ export function WasteView({
                 <Tooltip />
                 <Bar
                   dataKey="waste_bins"
-                  name="Receptacles"
+                  name="Litter Bins"
                   cursor="pointer"
                   onClick={(entry) => {
                     const p = (entry as { payload?: { ward_number?: number } })?.payload;

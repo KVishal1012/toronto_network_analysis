@@ -27,6 +27,15 @@ import type { DashboardMeta, DashboardTheme, GeoLevel, HospitalsResponse } from 
 
 const TYPE_COLORS = ['#dc2626', '#2563eb', '#0d9488', '#d97706', '#7c3aed', '#64748b'];
 
+const FACILITY_LABELS: Record<string, string> = {
+  hospital: 'Hospital',
+  ambulance_station: 'Ambulance Station',
+  community_health: 'Community Health',
+  clinic: 'Clinic',
+  ltc: 'Long-Term Care',
+  other: 'Other',
+};
+
 type ErMetricKey = 'pia_mean_hrs' | 'low_mean_hrs' | 'nah_mean_hrs' | 'admit_mean_hrs';
 
 const ER_METRICS: Record<
@@ -41,24 +50,24 @@ const ER_METRICS: Record<
   }
 > = {
   pia_mean_hrs: {
-    label: 'Doctor Initial Assessment (PIA)',
-    short: 'Doctor Assessment',
+    label: 'Time to See a Doctor',
+    short: 'Doctor Wait',
     benchmarkKey: 'PIA',
     torTrendKey: 'toronto_pia',
     onTrendKey: 'ontario_pia',
     color: '#dc2626',
   },
   low_mean_hrs: {
-    label: 'Low Urgency ED Stay (4h Target)',
-    short: 'Low Urgency',
+    label: 'Minor Visits Total Stay (4h Target)',
+    short: 'Minor Visits',
     benchmarkKey: 'L',
     torTrendKey: 'toronto_l',
     onTrendKey: 'ontario_l',
     color: '#0284c7',
   },
   nah_mean_hrs: {
-    label: 'High Urgency Non-Admitted (8h Target)',
-    short: 'High Urgency',
+    label: 'Urgent Visits Total Stay (8h Target)',
+    short: 'Urgent Visits',
     benchmarkKey: 'NAH',
     torTrendKey: 'toronto_nah',
     onTrendKey: 'ontario_nah',
@@ -252,8 +261,8 @@ export function HospitalsView({
           </div>
 
           <ChartCard
-            title={`Toronto Emergency Departments Scorecard (${er.latest_period ?? 'Latest'})`}
-            subtitle="Official Ontario Health (HQO) monthly ER wait times, target compliance %, and patient volumes."
+            title={`Toronto Emergency Departments Comparison (${er.latest_period ?? 'Latest'})`}
+            subtitle="Monthly Ontario Health emergency room wait times, target completion rates, and patient visits."
             provenance={er.provenance ?? undefined}
             showImageExport={false}
             csvRows={er.hospitals_latest as unknown as Record<string, unknown>[]}
@@ -265,11 +274,11 @@ export function HospitalsView({
                   <tr>
                     <th>Hospital Emergency Department</th>
                     <th>Ward</th>
-                    <th className="cd-num">PIA Mean</th>
-                    <th className="cd-num">PIA 90th</th>
-                    <th className="cd-num">Low ≤ 4h</th>
-                    <th className="cd-num">High ≤ 8h</th>
-                    <th className="cd-num">Admit Mean</th>
+                    <th className="cd-num">Avg Doctor Wait</th>
+                    <th className="cd-num">90% Seen Within</th>
+                    <th className="cd-num">Minor ≤ 4h</th>
+                    <th className="cd-num">Urgent ≤ 8h</th>
+                    <th className="cd-num">Admitted Avg</th>
                     <th className="cd-num">Monthly Visits</th>
                   </tr>
                 </thead>
@@ -301,8 +310,8 @@ export function HospitalsView({
 
       <div className="cd-grid-2">
         <ChartCard
-          title="EMS Land Ambulance Response Compliance (%)"
-          subtitle="Official 2013–2025 compliance vs Ontario provincial CTAS 1 (75%) target."
+          title="911 Ambulance Response On-Time Rate (%)"
+          subtitle="Annual performance (2013–2025) vs Ontario 75% target for life-threatening calls."
           provenance={data.provenance.ems_rt}
           theme={theme}
           csvRows={data.ems_response_trend as unknown as Record<string, unknown>[]}
@@ -315,18 +324,18 @@ export function HospitalsView({
                 <YAxis domain={[40, 100]} unit="%" tick={{ fill: tickFill, fontSize: 11 }} />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <ReferenceLine y={75} stroke="#ef4444" strokeDasharray="4 4" label={{ value: 'CTAS 1 Target 75%', fill: '#ef4444', fontSize: 10, position: 'insideBottomRight' }} />
-                <Line type="monotone" dataKey="CTAS_1" name="CTAS 1 (8 min)" stroke="#dc2626" strokeWidth={2.2} dot={{ r: 2.5 }} />
-                <Line type="monotone" dataKey="CTAS_2" name="CTAS 2 (10 min)" stroke="#2563eb" strokeWidth={2.2} dot={{ r: 2.5 }} />
-                <Line type="monotone" dataKey="SCA" name="SCA (6 min)" stroke="#0d9488" strokeWidth={2.2} dot={{ r: 2.5 }} />
+                <ReferenceLine y={75} stroke="#ef4444" strokeDasharray="4 4" label={{ value: '75% Target', fill: '#ef4444', fontSize: 10, position: 'insideBottomLeft' }} />
+                <Line type="monotone" dataKey="CTAS_1" name="Life-Threatening (8 min)" stroke="#dc2626" strokeWidth={2.2} dot={{ r: 2.5 }} />
+                <Line type="monotone" dataKey="CTAS_2" name="Emergency (10 min)" stroke="#2563eb" strokeWidth={2.2} dot={{ r: 2.5 }} />
+                <Line type="monotone" dataKey="SCA" name="Cardiac Arrest (6 min)" stroke="#0d9488" strokeWidth={2.2} dot={{ r: 2.5 }} />
               </LineChart>
             </ResponsiveContainer>
           </div>
         </ChartCard>
 
         <ChartCard
-          title="Pre-Hospital Emergency Requests & Transports"
-          subtitle="Annual Toronto Paramedic Services demand (2014–2025)."
+          title="Ambulance Calls & Hospital Transports"
+          subtitle="Annual Toronto Paramedic Services emergency calls and hospital transports."
           provenance={data.provenance.prehospital}
           theme={theme}
           csvRows={data.prehospital_trend as unknown as Record<string, unknown>[]}
@@ -339,8 +348,8 @@ export function HospitalsView({
                 <YAxis tick={{ fill: tickFill, fontSize: 11 }} />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="requests" name="Emergency Requests" fill="#e11d48" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="transports" name="Patient Transports" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="requests" name="Ambulance Calls" fill="#e11d48" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="transports" name="Hospital Transports" fill="#3b82f6" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -350,14 +359,14 @@ export function HospitalsView({
       <div className="cd-grid-map-side">
         <ChartCard
           title="Hospitals, Clinics & Ambulance Stations Map"
-          subtitle="Ontario GeoHub MOHSERLO + Toronto Paramedic Services registry."
+          subtitle="Ontario Ministry of Health & Toronto Paramedic Services locations."
           provenance={data.provenance.mohserlo}
           theme={theme}
           showImageExport={false}
           headerRight={
             <div className="cd-seg-toggle">
               <button type="button" className={`cd-seg-btn${geoLevel === 'ward' ? ' active' : ''}`} onClick={() => onGeoLevelChange('ward')}>25 Wards</button>
-              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Nbhd</button>
+              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Neighbourhoods</button>
             </div>
           }
         >
@@ -380,7 +389,7 @@ export function HospitalsView({
 
         <ChartCard
           title="Health Facilities by Category"
-          subtitle="Breakdown of official MOHSERLO & EMS registries."
+          subtitle="Ontario Ministry of Health & Toronto Paramedics breakdown."
           provenance={data.provenance.mohserlo}
           theme={theme}
           csvRows={data.by_type as unknown as Record<string, unknown>[]}
@@ -388,7 +397,14 @@ export function HospitalsView({
           <div style={{ width: '100%', height: 320 }}>
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie data={data.by_type} dataKey="value" nameKey="name" innerRadius={58} outerRadius={92} paddingAngle={2}>
+                <Pie
+                  data={data.by_type.map((d) => ({ ...d, displayName: FACILITY_LABELS[d.name] || d.name }))}
+                  dataKey="value"
+                  nameKey="displayName"
+                  innerRadius={58}
+                  outerRadius={92}
+                  paddingAngle={2}
+                >
                   {data.by_type.map((_, i) => <Cell key={i} fill={TYPE_COLORS[i % TYPE_COLORS.length]} />)}
                 </Pie>
                 <Tooltip />
@@ -466,7 +482,7 @@ export function HospitalsView({
                   <td style={{ fontWeight: 600 }}>{f.name}</td>
                   <td>
                     <span className={`cd-badge ${f.facility_type === 'hospital' ? 'high' : f.facility_type === 'ambulance_station' ? 'medium' : 'info'}`}>
-                      {f.facility_type.replace('_', ' ')}
+                      {FACILITY_LABELS[f.facility_type] || f.facility_type.replace('_', ' ')}
                     </span>
                   </td>
                   <td>{f.hospital_group || '—'}</td>

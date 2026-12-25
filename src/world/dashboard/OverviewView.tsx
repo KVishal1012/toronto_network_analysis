@@ -40,11 +40,11 @@ const METRIC_META: Record<
   MapMetricKey,
   { label: string; unit: string; ramp: [string, string, string]; nbhdSupported: boolean }
 > = {
-  ksi_total: { label: 'KSI Collisions', unit: '', ramp: ['#fee2e2', '#ef4444', '#7f1d1d'], nbhdSupported: true },
+  ksi_total: { label: 'Serious & Fatal Collisions', unit: '', ramp: ['#fee2e2', '#ef4444', '#7f1d1d'], nbhdSupported: true },
   requests_311: { label: '311 Requests', unit: '', ramp: ['#dbeafe', '#3b82f6', '#1e3a8a'], nbhdSupported: false },
-  open_311: { label: 'Open 311 Backlog', unit: '', ramp: ['#fef3c7', '#f59e0b', '#92400e'], nbhdSupported: false },
+  open_311: { label: 'Open 311 Requests', unit: '', ramp: ['#fef3c7', '#f59e0b', '#92400e'], nbhdSupported: false },
   parkland_pct: { label: 'Green Space %', unit: '%', ramp: ['#dcfce7', '#22c55e', '#14532d'], nbhdSupported: true },
-  waste_bins: { label: 'Waste Receptacles', unit: '', ramp: ['#e0e7ff', '#6366f1', '#312e81'], nbhdSupported: true },
+  waste_bins: { label: 'Public Litter Bins', unit: '', ramp: ['#e0e7ff', '#6366f1', '#312e81'], nbhdSupported: true },
   health_facilities: { label: 'Health Facilities', unit: '', ramp: ['#fce7f3', '#ec4899', '#831843'], nbhdSupported: true },
   street_trees: { label: 'Street Trees', unit: '', ramp: ['#d1fae5', '#10b981', '#064e3b'], nbhdSupported: false },
 };
@@ -197,8 +197,8 @@ export function OverviewView({
 
       <div className="cd-grid-map-side">
         <ChartCard
-          title={isNbhdView ? '158-Neighbourhood Civic Comparison Map' : '25-Ward Civic Comparison Map'}
-          subtitle={`Click any ${isNbhdView ? 'neighbourhood' : 'ward'} polygon to cross-filter the executive scorecard.`}
+          title={isNbhdView ? 'Neighbourhood Comparison Map' : 'Ward Comparison Map'}
+          subtitle={`Click any ${isNbhdView ? 'neighbourhood' : 'ward'} on the map to filter the dashboard.`}
           provenance={data.provenance}
           theme={theme}
           showImageExport={false}
@@ -224,7 +224,7 @@ export function OverviewView({
                 className="cd-select"
                 value={isNbhdView ? effectiveNbhdMetric : mapMetric}
                 onChange={(e) => setMapMetric(e.target.value as MapMetricKey)}
-                aria-label="Choropleth map metric"
+                aria-label="Map indicator"
               >
                 {Object.entries(METRIC_META)
                   .filter(([, v]) => !isNbhdView || v.nbhdSupported)
@@ -255,8 +255,8 @@ export function OverviewView({
         </ChartCard>
 
         <ChartCard
-          title="Notable Civic Signals"
-          subtitle="Derived directly from verified official portals (no projections)."
+          title="Key City Highlights"
+          subtitle="Notable findings from City of Toronto & Ontario public records."
           showImageExport={false}
         >
           <div className="cd-signals-list">
@@ -280,7 +280,7 @@ export function OverviewView({
 
       <ChartCard
         title={`Top 15 ${isNbhdView ? 'Neighbourhoods' : 'Wards'} — ${activeMetricInfo.label}`}
-        subtitle={`Click any bar to cross-filter by ${isNbhdView ? 'neighbourhood' : 'ward'}.`}
+        subtitle={`Click any bar to filter by ${isNbhdView ? 'neighbourhood' : 'ward'}.`}
         provenance={data.provenance}
         theme={theme}
         csvRows={
@@ -339,11 +339,11 @@ export function OverviewView({
       </ChartCard>
 
       <ChartCard
-        title={isNbhdView ? '158-Neighbourhood Cross-Pillar Scorecard' : '25-Ward Cross-Pillar Scorecard'}
+        title={isNbhdView ? 'Neighbourhood Comparison Table' : 'Ward-by-Ward Comparison Table'}
         subtitle={
           isNbhdView
-            ? 'Click any neighbourhood row to drill into exact spatial metrics (non-neighbourhood layers show containing Ward context).'
-            : 'Sortable multi-domain comparison across official municipal & provincial registries.'
+            ? 'Click any neighbourhood to filter (311 requests and trees reflect the containing ward).'
+            : 'Click any column heading to sort or click a row to filter by ward.'
         }
         provenance={data.provenance}
         showImageExport={false}
@@ -353,7 +353,7 @@ export function OverviewView({
           <input
             type="search"
             className="cd-search-input"
-            placeholder={isNbhdView ? 'Filter 158 neighbourhoods…' : 'Filter wards…'}
+            placeholder={isNbhdView ? 'Search 158 neighbourhoods…' : 'Search wards…'}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -366,13 +366,13 @@ export function OverviewView({
                 <tr>
                   <th className="sortable" onClick={() => toggleNbhdSort('area_name')}>Neighbourhood</th>
                   <th className="sortable" onClick={() => toggleNbhdSort('ward_number')}>Ward</th>
-                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('ksi_total')}>KSI</th>
-                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('waste_bins')}>Waste Bins</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('ksi_total')}>Collisions</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('waste_bins')}>Litter Bins</th>
                   <th className="sortable cd-num" onClick={() => toggleNbhdSort('watermain_breaks')}>Watermain</th>
                   <th className="sortable cd-num" onClick={() => toggleNbhdSort('bridges')}>Bridges</th>
                   <th className="sortable cd-num" onClick={() => toggleNbhdSort('health_facilities')}>Health Sites</th>
                   <th className="sortable cd-num" onClick={() => toggleNbhdSort('parkland_pct')}>Green %</th>
-                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('park_facilities')}>Park Fac.</th>
+                  <th className="sortable cd-num" onClick={() => toggleNbhdSort('park_facilities')}>Park Sites</th>
                 </tr>
               </thead>
               <tbody>
@@ -403,10 +403,10 @@ export function OverviewView({
                 <tr>
                   <th className="sortable" onClick={() => toggleWardSort('ward_number')}>Ward</th>
                   <th className="sortable" onClick={() => toggleWardSort('ward_name')}>Name</th>
-                  <th className="sortable cd-num" onClick={() => toggleWardSort('ksi_total')}>KSI</th>
+                  <th className="sortable cd-num" onClick={() => toggleWardSort('ksi_total')}>Collisions</th>
                   <th className="sortable cd-num" onClick={() => toggleWardSort('requests_311')}>311 Total</th>
                   <th className="sortable cd-num" onClick={() => toggleWardSort('open_311')}>311 Open</th>
-                  <th className="sortable cd-num" onClick={() => toggleWardSort('waste_bins')}>Waste Bins</th>
+                  <th className="sortable cd-num" onClick={() => toggleWardSort('waste_bins')}>Litter Bins</th>
                   <th className="sortable cd-num" onClick={() => toggleWardSort('health_facilities')}>Health Sites</th>
                   <th className="sortable cd-num" onClick={() => toggleWardSort('parkland_pct')}>Green %</th>
                   <th className="sortable cd-num" onClick={() => toggleWardSort('street_trees')}>Trees</th>

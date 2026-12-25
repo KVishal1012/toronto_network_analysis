@@ -40,7 +40,7 @@ export function DashboardHeader({
           <div>
             <h1>Toronto Civic Operations</h1>
             <div className="cd-brand-sub">
-              Official Open Data Command Dashboard · 25 Wards · 158 Neighbourhoods
+              Toronto Public Data · 25 Wards · 158 Neighbourhoods
             </div>
           </div>
         </div>
@@ -59,9 +59,9 @@ export function DashboardHeader({
             type="button"
             className="cd-hdr-icon-btn"
             onClick={onOpenProvenance}
-            title="Inspect official dataset sources and SHA-256 sync receipts"
+            title="View official data sources and update history"
           >
-            <ShieldCheck size={13} /> Sources ({datasetCount})
+            <ShieldCheck size={13} /> Data Sources ({datasetCount})
           </button>
 
           <button
@@ -81,19 +81,19 @@ export function DashboardHeader({
         <div className="cd-telemetry-inner">
           <div className="cd-tele-item">
             <span className={statusDotClass(liveOps?.road_restrictions.status)} />
-            <span>Road Restrictions:</span>
+            <span>Road Closures:</span>
             <strong>{liveOps ? liveOps.road_restrictions.active_total.toLocaleString() : '—'}</strong>
             <span>({liveOps?.road_restrictions.high_impact ?? 0} high impact)</span>
           </div>
           <div className="cd-tele-item">
             <span className={statusDotClass(liveOps?.ttc.status)} />
-            <span>TTC Live Fleet:</span>
+            <span>TTC Live:</span>
             <strong>{liveOps ? liveOps.ttc.active_vehicles.toLocaleString() : '—'}</strong>
             <span>vehicles · {liveOps?.ttc.active_alerts ?? 0} alerts</span>
           </div>
           <div className="cd-tele-item">
             <span className={statusDotClass(liveOps?.bikeshare.status)} />
-            <span>Bike Share Toronto:</span>
+            <span>Bike Share:</span>
             <strong>{liveOps ? liveOps.bikeshare.bikes_available.toLocaleString() : '—'}</strong>
             <span>
               bikes ({liveOps?.bikeshare.ebikes_available ?? 0} e-bikes) ·{' '}
@@ -102,9 +102,9 @@ export function DashboardHeader({
           </div>
           <div className="cd-tele-item">
             <span className={statusDotClass(liveOps?.traffic_cameras.status)} />
-            <span>Traffic Cams:</span>
+            <span>Traffic Cameras:</span>
             <strong>{liveOps ? liveOps.traffic_cameras.total.toLocaleString() : '—'}</strong>
-            <span>RESCU</span>
+            <span>live</span>
           </div>
         </div>
       </div>

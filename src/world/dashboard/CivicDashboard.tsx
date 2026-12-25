@@ -1,6 +1,6 @@
 /**
  * Toronto Civic Operations Dashboard — Main Orchestrator
- * Combines Overview + 6 Official-Data Pillars, Theme Toggle, Cross-Filtering & URL Sync.
+ * Combines Overview + 6 Public-Data Categories, Individual Year Selection, Year Comparison & URL Sync.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -19,6 +19,7 @@ import type {
   RoadsResponse,
   TransitResponse,
   WasteResponse,
+  YearCompareResponse,
 } from './dashboardTypes';
 import { HospitalsView } from './HospitalsView';
 import { InfrastructureView } from './InfrastructureView';
@@ -28,6 +29,7 @@ import { ProvenanceModal } from './ProvenanceModal';
 import { RoadsView } from './RoadsView';
 import { TransitView } from './TransitView';
 import { WasteView } from './WasteView';
+import { YearComparePanel } from './YearComparePanel';
 
 const VALID_PILLARS = new Set<DashboardPillar>([
   'overview',
@@ -47,12 +49,22 @@ function readInitialUrl() {
   const nbhdRaw = params.get('neighbourhood');
   const themeRaw = params.get('theme');
   const geoRaw = params.get('geo');
+  const yearRaw = params.get('year') ?? params.get('year_from');
+  const yearNum = yearRaw ? Number(yearRaw) : null;
+  const compareRaw = params.get('compareYear');
+  const compareNum = compareRaw ? Number(compareRaw) : null;
+
+  const validYear = yearNum && yearNum >= 1990 && yearNum <= 2035 ? yearNum : null;
+  const validCompare = validYear != null && compareNum && compareNum >= 1990 && compareNum <= 2035 ? compareNum : null;
+
   return {
     pillar: p && VALID_PILLARS.has(p) ? p : ('overview' as DashboardPillar),
     ward: !nbhdRaw && wardNum && wardNum >= 1 && wardNum <= 25 ? wardNum : null,
     neighbourhood: nbhdRaw ? nbhdRaw.trim() : null,
     geoLevel: (geoRaw === 'neighbourhood' || nbhdRaw ? 'neighbourhood' : 'ward') as GeoLevel,
     theme: themeRaw === 'dark' ? ('dark' as DashboardTheme) : ('light' as DashboardTheme),
+    selectedYear: validYear,
+    compareYear: validCompare,
   };
 }
 
@@ -67,8 +79,8 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
   const [geoLevel, setGeoLevel] = useState<GeoLevel>(init.geoLevel);
   const [selectedWard, setSelectedWard] = useState<number | null>(init.ward);
   const [selectedNeighbourhood, setSelectedNeighbourhood] = useState<string | null>(init.neighbourhood);
-  const [yearFrom, setYearFrom] = useState<number | null>(null);
-  const [yearTo, setYearTo] = useState<number | null>(null);
+  const [selectedYear, setSelectedYear] = useState<number | null>(init.selectedYear);
+  const [compareYear, setCompareYear] = useState<number | null>(init.compareYear);
   const [provenanceOpen, setProvenanceOpen] = useState(false);
 
   const [meta, setMeta] = useState<DashboardMeta | null>(null);
@@ -79,6 +91,8 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
   const [infra, setInfra] = useState<InfrastructureResponse | null>(null);
   const [hospitals, setHospitals] = useState<HospitalsResponse | null>(null);
   const [parks, setParks] = useState<ParksResponse | null>(null);
+  const [compareData, setCompareData] = useState<YearCompareResponse | null>(null);
+  const [compareLoading, setCompareLoading] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -101,8 +115,16 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
       url.searchParams.delete('ward');
       url.searchParams.delete('neighbourhood');
     }
+    if (selectedYear != null) {
+      url.searchParams.set('year', String(selectedYear));
+      if (compareYear != null) url.searchParams.set('compareYear', String(compareYear));
+      else url.searchParams.delete('compareYear');
+    } else {
+      url.searchParams.delete('year');
+      url.searchParams.delete('compareYear');
+    }
     window.history.replaceState(null, '', url.toString());
-  }, [pillar, selectedWard, selectedNeighbourhood, geoLevel, theme]);
+  }, [pillar, selectedWard, selectedNeighbourhood, geoLevel, theme, selectedYear, compareYear]);
 
   // Load metadata once (plus on manual refresh)
   useEffect(() => {
@@ -124,8 +146,8 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
     const filters = {
       ward: selectedNeighbourhood ? null : selectedWard,
       neighbourhood: selectedNeighbourhood,
-      yearFrom,
-      yearTo,
+      yearFrom: selectedYear,
+      yearTo: selectedYear,
     };
 
     const run = async () => {
@@ -156,7 +178,32 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
     };
     run();
     return () => ctrl.abort();
-  }, [pillar, selectedWard, selectedNeighbourhood, yearFrom, yearTo, refreshTick]);
+  }, [pillar, selectedWard, selectedNeighbourhood, selectedYear, refreshTick]);
+
+  // Load side-by-side comparison data when compare mode is active
+  useEffect(() => {
+    if (selectedYear == null || compareYear == null) {
+      setCompareData(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    setCompareLoading(true);
+    dashboardApi
+      .compareYears(
+        selectedYear,
+        compareYear,
+        { ward: selectedNeighbourhood ? null : selectedWard, neighbourhood: selectedNeighbourhood },
+        ctrl.signal
+      )
+      .then((res) => setCompareData(res))
+      .catch((err) => {
+        if (err?.name !== 'AbortError') setError(`Failed to compare years: ${err.message}`);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setCompareLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [selectedYear, compareYear, selectedWard, selectedNeighbourhood, refreshTick]);
 
   const handleSelectWard = useCallback((w: number | null) => {
     setSelectedNeighbourhood(null);
@@ -175,8 +222,23 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
     window.scrollTo(0, 0);
   }, []);
 
+  const handleYearChange = useCallback((yr: number | null) => {
+    setSelectedYear(yr);
+    if (yr == null) setCompareYear(null);
+  }, []);
+
+  const handleCompareYearsChange = useCallback((yrA: number | null, yrB: number | null) => {
+    setSelectedYear(yrA);
+    setCompareYear(yrB);
+  }, []);
+
   const handleRefresh = useCallback(() => setRefreshTick((t) => t + 1), []);
   const handleToggleTheme = useCallback(() => setTheme((t) => (t === 'light' ? 'dark' : 'light')), []);
+
+  const pillarYearChoices =
+    meta?.pillar_years?.[pillar]?.length
+      ? meta.pillar_years[pillar]!
+      : (meta?.available_years ?? []);
 
   const liveOps = overview?.live_ops || meta?.live_ops || null;
   const activeScopeNote =
@@ -210,18 +272,17 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
         onSelectPillar={handleSelectPillar}
         wards={meta?.wards ?? []}
         neighbourhoods={meta?.neighbourhood_items ?? []}
+        availableYears={pillarYearChoices}
         selectedWard={selectedWard}
         onSelectWard={handleSelectWard}
         selectedNeighbourhood={selectedNeighbourhood}
         onSelectNeighbourhood={handleSelectNeighbourhood}
-        yearFrom={yearFrom}
-        yearTo={yearTo}
-        onYearChange={(f, t) => {
-          setYearFrom(f);
-          setYearTo(t);
-        }}
+        selectedYear={selectedYear}
+        compareYear={compareYear}
+        onYearChange={handleYearChange}
+        onCompareYearsChange={handleCompareYearsChange}
         onRefresh={handleRefresh}
-        loading={loading}
+        loading={loading || compareLoading}
       />
 
       <main className="cd-main">
@@ -230,6 +291,22 @@ export function CivicDashboard({ onSwitchToTwin }: CivicDashboardProps) {
           <div className="cd-note-banner" data-testid="scope-note-banner">
             ℹ️ {activeScopeNote}
           </div>
+        )}
+
+        {selectedYear != null && compareYear != null && (
+          <YearComparePanel
+            activePillar={pillar}
+            data={compareData}
+            loading={compareLoading}
+            theme={theme}
+            yearA={selectedYear}
+            yearB={compareYear}
+            onSwapYears={() => {
+              setSelectedYear(compareYear);
+              setCompareYear(selectedYear);
+            }}
+            onClose={() => setCompareYear(null)}
+          />
         )}
 
         {loading && !meta && (

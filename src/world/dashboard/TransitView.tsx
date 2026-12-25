@@ -54,7 +54,7 @@ export function TransitView({ data, theme }: TransitViewProps) {
 
       <ChartCard
         title="Monthly TTC Delay Minutes by Mode"
-        subtitle="Subway, Bus & Streetcar cumulative delay minutes from official TTC Open Data logs."
+        subtitle="Subway, bus, and streetcar delays from TTC public records."
         provenance={data.provenance.bus}
         theme={theme}
         csvRows={data.monthly_trend as unknown as Record<string, unknown>[]}
@@ -78,8 +78,8 @@ export function TransitView({ data, theme }: TransitViewProps) {
 
       <div className="cd-grid-2">
         <ChartCard
-          title="Top Delay Causes (Cumulative Minutes)"
-          subtitle="Ranked Pareto view across official TTC incident code descriptions."
+          title="Top Delay Causes (Total Minutes)"
+          subtitle="Most common reasons for TTC delays."
           provenance={data.provenance.subway}
           theme={theme}
           csvRows={data.top_causes as unknown as Record<string, unknown>[]}
@@ -147,8 +147,8 @@ export function TransitView({ data, theme }: TransitViewProps) {
         </ChartCard>
 
         <ChartCard
-          title="Top Bike Share Stations (Live Bikes)"
-          subtitle="Real-time GBFS v1 feed — stations with the highest current bike supply."
+          title="Top Bike Share Stations (Bikes Ready)"
+          subtitle="Live station availability — stations with the most bikes right now."
           showImageExport={false}
           csvRows={data.bikeshare.top_stations as unknown as Record<string, unknown>[]}
         >

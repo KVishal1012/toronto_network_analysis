@@ -117,9 +117,49 @@ export interface DashboardMeta {
   neighbourhoods: string[];
   neighbourhood_items?: NeighbourhoodItem[];
   neighbourhoods_geojson?: GeoJSON.FeatureCollection<GeoJSON.Geometry, NeighbourhoodFeatureProps>;
+  available_years?: number[];
+  pillar_years?: Partial<Record<DashboardPillar, number[]>>;
   year_ranges: Record<string, { min: number | null; max: number | null }>;
   datasets: DatasetReceipt[];
   live_ops: LiveOpsSnapshot;
+}
+
+export interface YearCompareMetric {
+  id: string;
+  pillar: DashboardPillar;
+  label: string;
+  unit: string;
+  value_a: number | null;
+  value_b: number | null;
+  diff: number | null;
+  pct_change: number | null;
+  good_direction: 'up' | 'down' | 'neutral';
+  coverage_note: string;
+  has_both: boolean;
+}
+
+export interface YearCompareMonthlyPoint {
+  month: string;
+  value_a: number | null;
+  value_b: number | null;
+}
+
+export interface YearCompareResponse {
+  year_a: number;
+  year_b: number;
+  scope: {
+    ward_number: number | null;
+    neighbourhood: string | null;
+    containing_ward: number | null;
+    label: string;
+  };
+  metrics: YearCompareMetric[];
+  monthly_series: {
+    roads: YearCompareMonthlyPoint[];
+    transit: YearCompareMonthlyPoint[];
+    waste: YearCompareMonthlyPoint[];
+    infrastructure: YearCompareMonthlyPoint[];
+  };
 }
 
 export interface DashboardKpi {

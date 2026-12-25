@@ -69,15 +69,15 @@ export function ParksView({
 
       <div className="cd-grid-map-side">
         <ChartCard
-          title="Green Space Share (%) & Park Facilities Map"
-          subtitle="Shaded by parkland % (EPSG:2952 polygon area) with recreation facility pins."
+          title="Green Space Share (%) & Park Sites Map"
+          subtitle="Shaded by green space share (%) with parks and recreation locations."
           provenance={data.provenance.green_spaces}
           theme={theme}
           showImageExport={false}
           headerRight={
             <div className="cd-seg-toggle">
               <button type="button" className={`cd-seg-btn${geoLevel === 'ward' ? ' active' : ''}`} onClick={() => onGeoLevelChange('ward')}>25 Wards</button>
-              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Nbhd</button>
+              <button type="button" className={`cd-seg-btn${geoLevel === 'neighbourhood' ? ' active' : ''}`} onClick={() => onGeoLevelChange('neighbourhood')}>158 Neighbourhoods</button>
             </div>
           }
         >
@@ -176,7 +176,7 @@ export function ParksView({
 
         <ChartCard
           title="Top 15 Street Tree Species"
-          subtitle="Exact counts & average trunk diameter (DBH cm) from 663k+ street tree inventory."
+          subtitle="Counts & average trunk width (cm) across 663k+ city street trees."
           provenance={data.provenance.trees}
           theme={theme}
           csvRows={data.top_species as unknown as Record<string, unknown>[]}
