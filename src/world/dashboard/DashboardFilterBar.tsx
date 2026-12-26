@@ -5,15 +5,19 @@
 import {
   ArrowLeftRight,
   Building2,
+  ChevronDown,
+  ChevronUp,
   HeartPulse,
   LayoutDashboard,
   RefreshCw,
   Route,
+  SlidersHorizontal,
   TrainFront,
   Trash2,
   Trees,
   X,
 } from 'lucide-react';
+import { useState } from 'react';
 import type { DashboardPillar, NeighbourhoodItem, WardFeatureProps } from './dashboardTypes';
 
 const PILLAR_TABS: Array<{ id: DashboardPillar; label: string; icon: typeof LayoutDashboard }> = [
@@ -65,9 +69,17 @@ export function DashboardFilterBar({
   loading,
   hasAnnualData = true,
 }: DashboardFilterBarProps) {
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const activeWardObj = wards.find((w) => w.ward_number === selectedWard);
   const yearsList = availableYears.length > 0 ? availableYears : FALLBACK_YEARS;
   const isComparing = selectedYear != null && compareYear != null;
+
+  const mobileSummaryParts: string[] = [];
+  if (selectedNeighbourhood) mobileSummaryParts.push(selectedNeighbourhood);
+  else if (selectedWard != null) mobileSummaryParts.push(`Ward ${selectedWard}`);
+  if (selectedYear != null && compareYear != null) mobileSummaryParts.push(`${selectedYear} vs ${compareYear}`);
+  else if (selectedYear != null) mobileSummaryParts.push(String(selectedYear));
+  const mobileSummary = mobileSummaryParts.join(' · ');
 
   const startCompare = () => {
     if (selectedYear != null) {
@@ -100,7 +112,21 @@ export function DashboardFilterBar({
           ))}
         </nav>
 
-        <div className="cd-controls">
+        <div className="cd-mobile-filter-row">
+          <button
+            type="button"
+            className="cd-btn cd-mobile-filters-toggle"
+            data-testid="mobile-filters-toggle"
+            aria-expanded={mobileFiltersOpen}
+            onClick={() => setMobileFiltersOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={13} />
+            <span>Filters{mobileSummary ? ` · ${mobileSummary}` : ''}</span>
+            {mobileFiltersOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
+        </div>
+
+        <div className={`cd-controls${mobileFiltersOpen ? ' open' : ''}`}>
           {selectedNeighbourhood && (
             <span className="cd-filter-chip" data-testid="active-nbhd-chip">
               Neighbourhood: {selectedNeighbourhood}

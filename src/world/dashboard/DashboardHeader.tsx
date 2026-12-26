@@ -3,7 +3,7 @@
  * Optional Suite Switcher (ASTER Civic ↔ ASTER Twin), Export Report, Theme Toggle & Data Sources.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
-import { BarChart3, Box, FileText, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { BarChart3, Box, Check, FileText, Moon, Share2, ShieldCheck, Sun } from 'lucide-react';
 import { TWIN_COMING_SOON } from '../edition';
 import type { DashboardTheme, LiveOpsSnapshot } from './dashboardTypes';
 
@@ -13,6 +13,8 @@ interface DashboardHeaderProps {
   onSwitchToTwin: () => void;
   onOpenProvenance: () => void;
   onExportReport: () => void;
+  onShareLink: () => void;
+  shareCopied: boolean;
   liveOps?: LiveOpsSnapshot | null;
   datasetCount: number;
 }
@@ -30,6 +32,8 @@ export function DashboardHeader({
   onSwitchToTwin,
   onOpenProvenance,
   onExportReport,
+  onShareLink,
+  shareCopied,
   liveOps,
   datasetCount,
 }: DashboardHeaderProps) {
@@ -71,6 +75,18 @@ export function DashboardHeader({
               {TWIN_COMING_SOON && <span className="cd-soon-pill">Coming Soon</span>}
             </button>
           </div>
+
+          <button
+            type="button"
+            className={`cd-hdr-icon-btn${shareCopied ? ' copied' : ''}`}
+            data-testid="share-link-btn"
+            onClick={onShareLink}
+            aria-label="Copy shareable link to current view"
+            title="Copy deep link preserving current pillar, area filter, and years"
+          >
+            {shareCopied ? <Check size={13} /> : <Share2 size={13} />}
+            {shareCopied ? 'Link Copied!' : 'Share Link'}
+          </button>
 
           <button
             type="button"

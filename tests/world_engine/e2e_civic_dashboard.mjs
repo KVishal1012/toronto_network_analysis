@@ -62,6 +62,34 @@ try {
   assert.ok(await reportBtn.isVisible(), 'Expected Export Report button visible');
   assert.ok(await reportBtn.isEnabled(), 'Expected Export Report button enabled');
 
+  // Verify OpenGraph social card metadata, Twitter Card & favicon
+  const headMeta = await page.evaluate(() => ({
+    ogImage: document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '',
+    twitterCard: document.querySelector('meta[name="twitter:card"]')?.getAttribute('content') || '',
+    favicon: document.querySelector('link[rel="icon"]')?.getAttribute('href') || '',
+  }));
+  assert.ok(headMeta.ogImage.includes('/og-card.png'), `Expected og:image to include /og-card.png, got: ${headMeta.ogImage}`);
+  assert.equal(headMeta.twitterCard, 'summary_large_image', `Expected summary_large_image twitter card`);
+  assert.ok(headMeta.favicon.includes('favicon.svg'), `Expected favicon.svg link, got: ${headMeta.favicon}`);
+
+  // Verify Share Link button feedback
+  await page.click('[data-testid="share-link-btn"]');
+  await page.waitForSelector('[data-testid="share-link-btn"]:has-text("Link Copied!")', { timeout: 5000 });
+
+  // Verify Grounded Civic Q&A ("Ask ASTER Civic") + Jump to View navigation
+  await page.waitForSelector('[data-testid="ask-civic-bar"]', { timeout: 10000 });
+  await page.fill('input[aria-label="Ask ASTER Civic a question"]', 'Which hospital has the shortest ER wait time?');
+  await page.click('[data-testid="ask-civic-submit"]');
+  await page.waitForSelector('[data-testid="ask-civic-answer"]', { timeout: 15000 });
+  const askAnswerText = await page.locator('[data-testid="ask-civic-answer"]').innerText();
+  assert.ok(askAnswerText.toLowerCase().includes('verified from official postgres data'), `Expected verified badge in Ask answer, got: ${askAnswerText}`);
+  assert.ok(askAnswerText.toLowerCase().includes('hrs'), `Expected grounded ER wait hours in answer, got: ${askAnswerText}`);
+  await saveShot(page, 'dash_ask_civic_1440.png');
+  await page.click('[data-testid="ask-civic-jump-btn"]');
+  await page.waitForSelector('.cd-pillar-hero:has-text("Hospitals")', { timeout: 10000 });
+  await page.click('.cd-pillar-tabs button:has-text("Overview")');
+  await page.waitForSelector('.cd-pillar-hero:has-text("Toronto Civic Pulse")', { timeout: 10000 });
+
   const overflow1440 = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth
   );
@@ -293,10 +321,34 @@ try {
   );
   assert.ok(ov1280 <= 2, `Horizontal overflow at 1280x800: ${ov1280}px`);
 
+  // Mobile 390x844 responsive HUD QA check (Overview, Roads, Hospitals, collapsible Filters & Ask HUD)
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(500);
+  const mobileOverviewOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+  );
+  assert.ok(mobileOverviewOverflow <= 2, `Horizontal overflow on mobile Overview (390px): ${mobileOverviewOverflow}px`);
+  await page.waitForSelector('[data-testid="mobile-filters-toggle"]', { timeout: 5000 });
+  await page.click('[data-testid="mobile-filters-toggle"]');
+  await page.selectOption('select[aria-label="Filter by Toronto Ward"]', '10');
+  await page.waitForSelector('[data-testid="active-ward-chip"]', { timeout: 10000 });
+  await saveShot(page, 'dash_mobile_overview_390.png');
+  await page.click('button[aria-label="Clear ward filter"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="active-ward-chip"]'));
+  for (const mobPillar of ['Roads', 'Hospitals']) {
+    await page.click(`.cd-pillar-tabs button:has-text("${mobPillar}")`);
+    await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
+    await page.waitForTimeout(400);
+    const mobOv = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    assert.ok(mobOv <= 2, `Horizontal overflow on mobile ${mobPillar} (390px): ${mobOv}px`);
+  }
+
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(' | ')}`);
   assert.equal(serverErrors.length, 0, `5xx responses: ${serverErrors.join(' | ')}`);
 
-  console.log('✓ Playwright E2E Dashboard QA passed across 1440x900 & 1280x800 (all 6 pillars, theme toggle, ward filter, provenance, 3D Twin switch)');
+  console.log('✓ Playwright E2E Dashboard QA passed across 1440x900, 1280x800 & 390x844 mobile (all 6 pillars, Ask ASTER Civic, Share Link, OG tags, Filters, ASTER Twin modal)');
 } finally {
   await browser.close();
 }

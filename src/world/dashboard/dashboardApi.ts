@@ -3,7 +3,9 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import type {
+  AskCivicResponse,
   DashboardMeta,
+  DashboardPillar,
   ErWaitTimesSummary,
   HospitalsResponse,
   InfrastructureResponse,
@@ -80,4 +82,21 @@ export const dashboardApi = {
   },
   refreshLiveBikeshare: () =>
     fetchJson<unknown>('/v1/civic/bikeshare-live?force_refresh=true&limit=10'),
+  askCivic: (
+    question: string,
+    context?: {
+      pillar?: DashboardPillar;
+      ward?: number | null;
+      neighbourhood?: string | null;
+      year?: number | null;
+    },
+    signal?: AbortSignal
+  ) => {
+    const qs = new URLSearchParams({ q: question });
+    if (context?.pillar) qs.set('pillar', context.pillar);
+    if (context?.neighbourhood) qs.set('neighbourhood', context.neighbourhood);
+    else if (context?.ward != null) qs.set('ward', String(context.ward));
+    if (context?.year != null) qs.set('year', String(context.year));
+    return fetchJson<AskCivicResponse>(`/v1/dashboard/ask?${qs.toString()}`, signal);
+  },
 };

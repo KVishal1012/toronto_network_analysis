@@ -63,6 +63,7 @@ from world_engine.core.civic_dashboard import (
     get_sync_status,
     get_year_comparison,
 )
+from world_engine.core.civic_qa import answer_civic_question
 from world_engine.core.er_wait_times import get_er_wait_times_summary
 from world_engine.core.civic_digest import get_civic_change_digest, get_project_change_digest
 from world_engine.core.digest_notifier import render_project_digest_email
@@ -1801,6 +1802,24 @@ def dashboard_sync_status(limit: int = Query(12, ge=1, le=50)) -> dict[str, Any]
 def dashboard_meta() -> dict[str, Any]:
     """Return 25 wards GeoJSON, 158 neighbourhoods, individual years, and dataset provenance receipts."""
     return get_dashboard_meta()
+
+
+@app.get("/v1/dashboard/ask")
+def dashboard_ask(
+    q: str = Query(..., min_length=1, max_length=320),
+    pillar: str | None = Query(None),
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    """Answer natural-language civic questions strictly from verified Postgres records."""
+    return answer_civic_question(
+        q,
+        pillar=pillar,
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+        year=year,
+    )
 
 
 @app.get("/v1/dashboard/compare-years")

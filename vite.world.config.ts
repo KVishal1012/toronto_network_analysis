@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: '/',
-    publicDir: isCivicStandalone ? false : 'public',
+    publicDir: isCivicStandalone ? 'public-civic' : 'public',
     define: {
       CESIUM_BASE_URL: JSON.stringify('/cesium/'),
       'import.meta.env.VITE_GOOGLE_MAPS_API_KEY': JSON.stringify(googleMapsApiKey),

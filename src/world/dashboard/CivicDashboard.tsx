@@ -3,14 +3,16 @@
  * Combines Overview + 6 Public-Data Categories, Individual Year Selection, Year Comparison & URL Sync.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TWIN_COMING_SOON } from '../edition';
+import { AskCivicBar } from './AskCivicBar';
 import { dashboardApi } from './dashboardApi';
 import { DashboardFilterBar } from './DashboardFilterBar';
 import { DashboardHeader } from './DashboardHeader';
 import { printCivicDashboardReport } from './dashboardReport';
 import { TwinComingSoonModal } from './TwinComingSoonModal';
 import type {
+  AskCivicNavigation,
   DashboardMeta,
   DashboardPillar,
   DashboardTheme,
@@ -103,6 +105,8 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [shareCopied, setShareCopied] = useState(false);
+  const shareTimerRef = useRef<number | null>(null);
 
   // Sync URL state cleanly
   useEffect(() => {
@@ -241,6 +245,59 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   const handleRefresh = useCallback(() => setRefreshTick((t) => t + 1), []);
   const handleToggleTheme = useCallback(() => setTheme((t) => (t === 'light' ? 'dark' : 'light')), []);
 
+  const handleShareLink = useCallback(() => {
+    const shareUrl = window.location.href;
+    const markCopied = () => {
+      setShareCopied(true);
+      if (shareTimerRef.current) window.clearTimeout(shareTimerRef.current);
+      shareTimerRef.current = window.setTimeout(() => setShareCopied(false), 2200);
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(shareUrl).then(markCopied).catch(() => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = shareUrl;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          markCopied();
+        } catch {
+          markCopied();
+        }
+      });
+    } else {
+      markCopied();
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current) window.clearTimeout(shareTimerRef.current);
+    };
+  }, []);
+
+  const handleAskNavigate = useCallback((nav: AskCivicNavigation) => {
+    setPillar(nav.pillar);
+    if (nav.neighbourhood) {
+      setSelectedWard(null);
+      setSelectedNeighbourhood(nav.neighbourhood);
+      setGeoLevel('neighbourhood');
+    } else if (nav.ward != null) {
+      setSelectedNeighbourhood(null);
+      setSelectedWard(nav.ward);
+      setGeoLevel('ward');
+    } else {
+      setSelectedNeighbourhood(null);
+      setSelectedWard(null);
+    }
+    setSelectedYear(nav.year ?? null);
+    setCompareYear(nav.compare_year ?? null);
+    window.scrollTo(0, 0);
+  }, []);
+
   const handleExportReport = useCallback(() => {
     const activeKpis =
       pillar === 'overview'
@@ -365,6 +422,8 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
         }}
         onOpenProvenance={() => setProvenanceOpen(true)}
         onExportReport={handleExportReport}
+        onShareLink={handleShareLink}
+        shareCopied={shareCopied}
         liveOps={liveOps}
         datasetCount={meta?.datasets.length ?? 0}
       />
@@ -395,6 +454,14 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
           timeLabel={heroTimeLabel}
           datasetCount={meta?.datasets.length ?? 60}
           onOpenProvenance={() => setProvenanceOpen(true)}
+        />
+
+        <AskCivicBar
+          activePillar={pillar}
+          selectedWard={selectedWard}
+          selectedNeighbourhood={selectedNeighbourhood}
+          selectedYear={selectedYear}
+          onNavigate={handleAskNavigate}
         />
 
         {error && <div className="cd-error-banner">{error}</div>}

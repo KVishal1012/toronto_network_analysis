@@ -18,3 +18,15 @@ createRoot(rootEl).render(
     <AppShell />
   </StrictMode>
 );
+
+if (
+  typeof window !== 'undefined' &&
+  window.location.hostname !== '127.0.0.1' &&
+  window.location.hostname !== 'localhost' &&
+  !document.querySelector('script[src="/_vercel/insights/script.js"]')
+) {
+  const vaScript = document.createElement('script');
+  vaScript.defer = true;
+  vaScript.src = '/_vercel/insights/script.js';
+  document.head.appendChild(vaScript);
+}

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#071329"/>
+      <stop offset="100%" stop-color="#030712"/>
+    </linearGradient>
+    <linearGradient id="cyanBlue" x1="12" y1="16" x2="52" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="barAccent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#67e8f9"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="url(#bg)" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="2"/>
+  <path d="M10 17V10H17M54 17V10H47M10 47V54H17M54 47V54H47" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="1.8" stroke-linecap="round"/>
+  <rect x="16" y="33" width="7" height="16" rx="2.5" fill="url(#cyanBlue)"/>
+  <rect x="28.5" y="23" width="7" height="26" rx="2.5" fill="url(#barAccent)"/>
+  <rect x="41" y="15" width="7" height="34" rx="2.5" fill="url(#cyanBlue)"/>
+  <circle cx="44.5" cy="11.5" r="2.5" fill="#34d399"/>
+</svg>

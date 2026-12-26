@@ -581,3 +581,36 @@ export interface ParksResponse {
   map_points: MapPointFeature[];
   provenance: Record<string, ProvenanceBadge>;
 }
+
+export interface AskCivicHighlight {
+  label: string;
+  value: string;
+  detail: string;
+}
+
+export interface AskCivicTable {
+  title: string;
+  columns: string[];
+  rows: string[][];
+}
+
+export interface AskCivicNavigation {
+  label: string;
+  pillar: DashboardPillar;
+  ward: number | null;
+  neighbourhood: string | null;
+  year: number | null;
+  compare_year: number | null;
+}
+
+export interface AskCivicResponse {
+  question: string;
+  intent: string;
+  headline: string;
+  answer: string;
+  highlights: AskCivicHighlight[];
+  table: AskCivicTable | null;
+  sources: string[];
+  navigate: AskCivicNavigation | null;
+  follow_ups: string[];
+}

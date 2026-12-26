@@ -299,3 +299,35 @@ def test_deep_dive_qa_parity_and_single_year_accuracy() -> None:
     assert hosp_24["highlighted_year"] == 2024
     ctas_kpi = next(k for k in hosp_24["kpis"] if k["id"] == "ems_ctas1")
     assert "(2024)" in ctas_kpi["sublabel"]
+
+
+def test_grounded_civic_qa_ask_endpoint_and_vercel_parity() -> None:
+    from api.index import app as vercel_app
+
+    v_client = TestClient(vercel_app)
+    queries = [
+        ("Which hospital has the shortest ER wait time?", "er_wait_times", "hospitals"),
+        ("Compare Ward 10 vs Ward 14", "compare_areas", "overview"),
+        ("Which ward had the biggest drop in collisions from 2023 to 2024?", "compare_years", "roads"),
+        ("Which ward has the most parkland?", "ranking_wards", "parks"),
+        ("What are the top TTC delay causes?", "pillar_summary", "transit"),
+        ("Summarize Yonge-Eglinton", "area_profile", "overview"),
+        ("How many speed cameras are in Toronto?", "unsupported", "roads"),
+    ]
+    for q, exp_intent, exp_pillar in queries:
+        r_main = client.get("/v1/dashboard/ask", params={"q": q})
+        assert r_main.status_code == 200, f"/v1/dashboard/ask failed for '{q}': {r_main.text}"
+        data = r_main.json()
+        json.dumps(data, allow_nan=False)
+        assert data["intent"] == exp_intent, f"Expected intent {exp_intent} for '{q}', got {data['intent']}"
+        assert data["headline"] and data["answer"]
+        assert data["sources"]
+        if exp_pillar:
+            assert data["navigate"]["pillar"] == exp_pillar
+
+        r_vercel = v_client.get("/v1/dashboard/ask", params={"q": q})
+        assert r_vercel.status_code == 200, f"Vercel /v1/dashboard/ask failed for '{q}': {r_vercel.text}"
+        v_data = r_vercel.json()
+        json.dumps(v_data, allow_nan=False)
+        assert v_data["intent"] == exp_intent
+        assert v_data["headline"] == data["headline"]
