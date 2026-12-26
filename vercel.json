@@ -7,6 +7,22 @@
     "api/index.py": {
       "maxDuration": 60,
       "excludeFiles": "{data/**,docs/**,design/**,scripts/**,server/**,tests/**,src/**,public/**,dist/**,dist-world/**,legacy_3d/**,node_modules/**}"
+    },
+    "api/sync_civic.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{data/**,docs/**,design/**,scripts/**,server/**,tests/**,src/**,public/**,dist/**,dist-world/**,legacy_3d/**,node_modules/**}",
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  },
+  "schedules": {
+    "civic-daily-sync": {
+      "schedule": "0 6 * * *",
+      "timezone": "America/Toronto",
+      "function": "api/sync_civic"
     }
   },
   "rewrites": [

@@ -331,3 +331,89 @@ def test_grounded_civic_qa_ask_endpoint_and_vercel_parity() -> None:
         json.dumps(v_data, allow_nan=False)
         assert v_data["intent"] == exp_intent
         assert v_data["headline"] == data["headline"]
+
+
+def test_bikeshare_ebikes_dynamic_cameras_and_serverless_schedule_sync(monkeypatch) -> None:
+    from world_engine.core import bikeshare_live, civic_qa, serverless_sync
+    from world_engine.db import get_connection
+    from api.sync_civic import app as sync_app
+
+    # 1. Bike Share Toronto GBFS v1 exposes e-bikes under num_bikes_available_types
+    fake_info = {
+        "data": {
+            "stations": [
+                {"station_id": "7000", "name": "Fort York / Capreol Ct", "lat": 43.6398, "lon": -79.3959, "capacity": 25},
+                {"station_id": "7001", "name": "Wellesley Station", "lat": 43.6649, "lon": -79.3835, "capacity": 19},
+            ]
+        }
+    }
+    fake_status = {
+        "data": {
+            "stations": [
+                {
+                    "station_id": "7000",
+                    "num_bikes_available": 14,
+                    "num_bikes_available_types": {"mechanical": 11, "ebike": 3},
+                    "num_docks_available": 11,
+                    "is_renting": 1,
+                },
+                {
+                    "station_id": "7001",
+                    "num_bikes_available": 8,
+                    "num_bikes_available_types": {"mechanical": 6, "ebike": 2},
+                    "num_docks_available": 10,
+                    "is_renting": 1,
+                },
+            ]
+        }
+    }
+    monkeypatch.setattr(
+        bikeshare_live,
+        "_fetch_json",
+        lambda url, timeout_s=8.0: fake_info if "station_information" in url else fake_status,
+    )
+    bs = bikeshare_live.get_live_bikeshare_feed(force_refresh=True, limit=10)
+    assert bs["source_status"] == "live"
+    assert bs["summary"]["bikes_available"] == 22
+    assert bs["summary"]["ebikes_available"] == 5
+    assert bs["summary"]["mechanical_available"] == 17
+    # Clear synthetic monkeypatch state before subsequent tests
+    bikeshare_live._STATE["payload"] = None
+    bikeshare_live._STATE["status_ts"] = 0.0
+
+    # 2. Speed-camera policy response reads traffic camera count dynamically (no hardcoded 336)
+    monkeypatch.setattr(civic_qa, "_traffic_camera_count", lambda dsn=None: 412)
+    qa_resp = civic_qa.answer_civic_question("Are there speed cameras in Toronto?")
+    assert "412" in qa_resp["answer"]
+    assert qa_resp["highlights"][1]["value"] == "412 live"
+
+    # 3. Private schedule sync endpoint (api/sync_civic.py) executes sync & deduplicates executionId
+    monkeypatch.setattr(
+        serverless_sync,
+        "sync_ontario_er_wait_times",
+        lambda dsn=None: {"dataset": "ontario-health-ed-wait-times", "rows_upserted": 884},
+    )
+    monkeypatch.setattr(
+        serverless_sync,
+        "sync_traffic_cameras_serverless",
+        lambda dsn=None: {"dataset": "toronto-traffic-cameras", "upserted": 336},
+    )
+    s_client = TestClient(sync_app)
+    exec_id = "test_exec_idempotent_001"
+    run_id = f"vercel-sched-{exec_id}"
+    try:
+        r1 = s_client.post("/", headers={"x-vercel-schedule-execution-id": exec_id})
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["status"] == "ok"
+        assert d1["run_id"] == run_id
+        assert set(d1["datasets_updated"]) == {"ontario-health-ed-wait-times", "toronto-traffic-cameras"}
+
+        r2 = s_client.post("/", headers={"x-vercel-schedule-execution-id": exec_id})
+        assert r2.status_code == 200
+        assert r2.json()["status"] == "skipped_duplicate"
+    finally:
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM open_data_sync_runs WHERE run_id = %s", (run_id,))
+            conn.commit()

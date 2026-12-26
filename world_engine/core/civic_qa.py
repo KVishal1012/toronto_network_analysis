@@ -16,6 +16,7 @@ from typing import Any
 from world_engine.core.civic_dashboard import (
     _live_ops_snapshot,
     _normalize_ttc_cause,
+    _traffic_camera_count,
     get_year_comparison,
 )
 from world_engine.core.er_wait_times import TORONTO_ED_HOSPITALS, get_er_wait_times_summary
@@ -1485,6 +1486,7 @@ def answer_civic_question(
 
     # Discontinued Ontario ASE speed cameras policy guard
     if any(k in q_low for k in ("speed camera", "speed cameras", "ase camera", "photo radar")):
+        cam_count = _traffic_camera_count(dsn)
         return {
             "question": q,
             "intent": "unsupported",
@@ -1492,11 +1494,11 @@ def answer_civic_question(
             "answer": (
                 "Ontario discontinued municipal Automated Speed Enforcement (ASE) speed cameras province-wide on November 14, 2025, "
                 "so speed camera data has been removed from ASTER Civic. Explore verified Toronto collision trends, "
-                "midblock traffic speeds/volumes, the cycling network, and 336 live traffic monitoring cameras under Roads."
+                f"midblock traffic speeds/volumes, the cycling network, and {cam_count:,} live traffic monitoring cameras under Roads."
             ),
             "highlights": [
                 {"label": "Province-Wide Ban", "value": "Nov 14, 2025", "detail": "Ontario ASE cameras removed"},
-                {"label": "Traffic Cameras", "value": "336 live", "detail": "City of Toronto monitoring"},
+                {"label": "Traffic Cameras", "value": f"{cam_count:,} live", "detail": "City of Toronto monitoring"},
             ],
             "table": None,
             "sources": ["Province of Ontario Policy & City of Toronto Open Data"],

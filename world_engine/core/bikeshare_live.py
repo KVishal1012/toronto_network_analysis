@@ -87,8 +87,13 @@ def get_live_bikeshare_feed(*, force_refresh: bool = False, limit: int = 1200) -
             if not meta:
                 continue
             bikes = int(st.get("num_bikes_available") or 0)
-            ebikes = int(st.get("num_ebikes_available") or 0)
-            mech = max(0, bikes - ebikes)
+            bike_types = st.get("num_bikes_available_types") or {}
+            ebikes_raw = bike_types.get("ebike") if isinstance(bike_types, dict) else None
+            if ebikes_raw is None:
+                ebikes_raw = st.get("num_ebikes_available")
+            ebikes = int(ebikes_raw or 0)
+            mech_raw = bike_types.get("mechanical") if isinstance(bike_types, dict) else None
+            mech = int(mech_raw) if mech_raw is not None else max(0, bikes - ebikes)
             docks = int(st.get("num_docks_available") or 0)
             renting = bool(st.get("is_renting", 1))
             if renting and bikes == 0:
