@@ -160,7 +160,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('[data-testid="active-nbhd-chip"]'));
   await page.click('.cd-seg-toggle button:has-text("25 Wards")');
 
-  const FORBIDDEN_JARGON = ['EPSG:2952', 'MOHSERLO', 'GBFS', 'XML v3', 'RESCU', 'Pareto', 'DBH'];
+  const FORBIDDEN_JARGON = ['EPSG:2952', 'MOHSERLO', 'GBFS', 'XML v3', 'RESCU', 'Pareto', 'DBH', 'Speed Cameras'];
   const checkNoJargon = async (contextName) => {
     const bodyText = await page.evaluate(() => document.body.innerText || '');
     for (const term of FORBIDDEN_JARGON) {

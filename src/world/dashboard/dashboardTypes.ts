@@ -39,7 +39,7 @@ export interface NeighbourhoodScorecardRow {
   area_km2: number;
   ksi_total: number;
   ksi_fatal: number;
-  ase_cameras: number;
+  ase_cameras?: number;
   waste_bins: number;
   watermain_breaks: number;
   bridges: number;
@@ -190,7 +190,7 @@ export interface WardScorecardRow {
   area_km2: number;
   ksi_total: number;
   ksi_fatal: number;
-  ase_cameras: number;
+  ase_cameras?: number;
   waste_bins: number;
   requests_311: number;
   waste_311: number;
@@ -268,13 +268,13 @@ export interface RoadsResponse {
     ward_name: string;
     ksi_count: number;
     fatal_count: number;
-    ase_cameras: number;
+    ase_cameras?: number;
   }>;
   by_neighbourhood?: Array<{
     neighbourhood_name: string;
     ksi_count: number;
     fatal_count: number;
-    ase_cameras: number;
+    ase_cameras?: number;
   }>;
   restrictions_by_severity: Array<{ name: string; value: number }>;
   restrictions_by_road_class: Array<{ name: string; value: number }>;

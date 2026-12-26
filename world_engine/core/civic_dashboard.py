@@ -22,7 +22,6 @@ from world_engine.db import get_connection
 _DASHBOARD_DATASET_IDS = (
     "toronto-city-wards",
     "toronto-ksi-collisions",
-    "toronto-ase-cameras",
     "toronto-cycling-network",
     "toronto-traffic-volumes",
     "toronto-ttc-subway-delays",
@@ -413,7 +412,7 @@ def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
             wm_yr = {"mn": min(wm_years) if wm_years else None, "mx": max(wm_years) if wm_years else None}
             ems_yr = {"mn": min(ems_years) if ems_years else None, "mx": max(ems_years) if ems_years else None}
 
-            cur.execute("SELECT * FROM datasets ORDER BY retrieved_at DESC NULLS LAST, dataset_id")
+            cur.execute("SELECT * FROM datasets WHERE dataset_id <> 'toronto-ase-cameras' ORDER BY retrieved_at DESC NULLS LAST, dataset_id")
             all_datasets = [
                 {
                     "dataset_id": r["dataset_id"],
@@ -504,10 +503,6 @@ def get_dashboard_overview(
                       AND (%s::int IS NULL OR year <= %s::int)
                     GROUP BY ward_number
                 ),
-                ase AS (
-                    SELECT ward_number, COUNT(*)::int AS ase_cameras
-                    FROM civic_ase_cameras WHERE ward_number IS NOT NULL GROUP BY ward_number
-                ),
                 waste AS (
                     SELECT ward_number, COUNT(*)::int AS waste_bins
                     FROM civic_waste_assets WHERE ward_number IS NOT NULL GROUP BY ward_number
@@ -557,7 +552,7 @@ def get_dashboard_overview(
                     ROUND(w.area_km2::numeric, 2)::float AS area_km2,
                     COALESCE(ksi.ksi_total, 0) AS ksi_total,
                     COALESCE(ksi.ksi_fatal, 0) AS ksi_fatal,
-                    COALESCE(ase.ase_cameras, 0) AS ase_cameras,
+                    0::int AS ase_cameras,
                     COALESCE(waste.waste_bins, 0) AS waste_bins,
                     COALESCE(sr.requests_311, 0) AS requests_311,
                     COALESCE(sr.waste_311, 0) AS waste_311,
@@ -573,7 +568,6 @@ def get_dashboard_overview(
                     COALESCE(tr.street_trees, 0) AS street_trees
                 FROM w
                 LEFT JOIN ksi ON ksi.ward_number = w.ward_number
-                LEFT JOIN ase ON ase.ward_number = w.ward_number
                 LEFT JOIN waste ON waste.ward_number = w.ward_number
                 LEFT JOIN sr ON sr.ward_number = w.ward_number
                 LEFT JOIN wm ON wm.ward_number = w.ward_number
@@ -605,10 +599,6 @@ def get_dashboard_overview(
                       AND (%s::int IS NULL OR year >= %s::int)
                       AND (%s::int IS NULL OR year <= %s::int)
                     GROUP BY neighbourhood_name
-                ),
-                ase AS (
-                    SELECT neighbourhood_name, COUNT(*)::int AS ase_cameras
-                    FROM civic_ase_cameras WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
                 ),
                 waste AS (
                     SELECT neighbourhood_name, COUNT(*)::int AS waste_bins
@@ -645,7 +635,7 @@ def get_dashboard_overview(
                     ROUND(n.area_km2::numeric, 2)::float AS area_km2,
                     COALESCE(ksi.ksi_total, 0) AS ksi_total,
                     COALESCE(ksi.ksi_fatal, 0) AS ksi_fatal,
-                    COALESCE(ase.ase_cameras, 0) AS ase_cameras,
+                    0::int AS ase_cameras,
                     COALESCE(waste.waste_bins, 0) AS waste_bins,
                     COALESCE(wm.watermain_breaks, 0) AS watermain_breaks,
                     COALESCE(br.bridges, 0) AS bridges,
@@ -659,7 +649,6 @@ def get_dashboard_overview(
                     COALESCE(n.total_apps, 0)::int AS total_apps
                 FROM n
                 LEFT JOIN ksi ON ksi.neighbourhood_name = n.area_name
-                LEFT JOIN ase ON ase.neighbourhood_name = n.area_name
                 LEFT JOIN waste ON waste.neighbourhood_name = n.area_name
                 LEFT JOIN wm ON wm.neighbourhood_name = n.area_name
                 LEFT JOIN br ON br.neighbourhood_name = n.area_name
@@ -970,7 +959,7 @@ def get_pillar_roads(
         with conn.cursor() as cur:
             receipts = _get_dataset_receipts(
                 cur,
-                ("toronto-ksi-collisions", "toronto-ase-cameras", "toronto-cycling-network", "toronto-traffic-volumes"),
+                ("toronto-ksi-collisions", "toronto-cycling-network", "toronto-traffic-volumes"),
             )
             nbhd_name, nbhd_ward = _resolve_neighbourhood_ward(cur, neighbourhood)
             ksi_y0, ksi_y1, ksi_note = _resolve_dataset_years(
@@ -1062,8 +1051,7 @@ def get_pillar_roads(
                 """
                 SELECT w.ward_number, w.ward_name,
                        COALESCE(k.cnt, 0)::int AS ksi_count,
-                       COALESCE(k.fatal_cnt, 0)::int AS fatal_count,
-                       COALESCE(a.ase_cnt, 0)::int AS ase_cameras
+                       COALESCE(k.fatal_cnt, 0)::int AS fatal_count
                 FROM toronto_wards w
                 LEFT JOIN (
                     SELECT ward_number, COUNT(*)::int AS cnt,
@@ -1074,10 +1062,6 @@ def get_pillar_roads(
                       AND (%s::int IS NULL OR year <= %s::int)
                     GROUP BY ward_number
                 ) k ON k.ward_number = w.ward_number
-                LEFT JOIN (
-                    SELECT ward_number, COUNT(*)::int AS ase_cnt
-                    FROM civic_ase_cameras WHERE ward_number IS NOT NULL GROUP BY ward_number
-                ) a ON a.ward_number = w.ward_number
                 ORDER BY ksi_count DESC
                 """,
                 (ksi_y0, ksi_y0, ksi_y1, ksi_y1),
@@ -1086,22 +1070,9 @@ def get_pillar_roads(
 
             cur.execute(
                 """
-                SELECT camera_id, location_name, ward_number, neighbourhood_name, status, lon, lat
-                FROM civic_ase_cameras
-                WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
-                   OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
-                ORDER BY ward_number NULLS LAST, location_name
-                """,
-                (nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
-            )
-            ase_points = [dict(r) for r in cur.fetchall()]
-
-            cur.execute(
-                """
                 SELECT n.area_name AS neighbourhood_name,
                        COALESCE(k.cnt, 0)::int AS ksi_count,
-                       COALESCE(k.fatal_cnt, 0)::int AS fatal_count,
-                       COALESCE(a.ase_cnt, 0)::int AS ase_cameras
+                       COALESCE(k.fatal_cnt, 0)::int AS fatal_count
                 FROM toronto_neighbourhoods n
                 LEFT JOIN (
                     SELECT neighbourhood_name, COUNT(*)::int AS cnt,
@@ -1112,10 +1083,6 @@ def get_pillar_roads(
                       AND (%s::int IS NULL OR year <= %s::int)
                     GROUP BY neighbourhood_name
                 ) k ON k.neighbourhood_name = n.area_name
-                LEFT JOIN (
-                    SELECT neighbourhood_name, COUNT(*)::int AS ase_cnt
-                    FROM civic_ase_cameras WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
-                ) a ON a.neighbourhood_name = n.area_name
                 ORDER BY ksi_count DESC
                 """,
                 (ksi_y0, ksi_y0, ksi_y1, ksi_y1),
@@ -1235,19 +1202,10 @@ def get_pillar_roads(
                 "lat": lat,
             })
 
-    for a in ase_points[:120]:
-        map_points.append({
-            "id": a["camera_id"],
-            "label": f"ASE: {a['location_name'] or 'Speed Camera'}",
-            "category": "ASE Camera",
-            "lon": a["lon"],
-            "lat": a["lat"],
-        })
-
     cam_total = _traffic_camera_count(dsn)
     scope_roads: dict[str, Any] = {"ward_number": ward_number, "neighbourhood": nbhd_name, "containing_ward": nbhd_ward, "year_from": year_from, "year_to": year_to}
     roads_note = _merge_notes(
-        f"Serious collision counts and speed cameras are exact for {nbhd_name}. Live road closures are citywide." if nbhd_name else None,
+        f"Serious collision counts, cycling routes, and traffic volume counts are exact for {nbhd_name}. Live road closures are citywide." if nbhd_name else None,
         [ksi_note] if ksi_note else [],
     )
     if roads_note:
@@ -1258,7 +1216,7 @@ def get_pillar_roads(
         "kpis": [
             {"id": "ksi_total", "label": "Serious & Fatal Collisions", "display_value": f"{totals['total']:,}", "sublabel": f"{totals['fatal']:,} fatal collisions", "provenance": _prov(receipts, "toronto-ksi-collisions", "2016–present")},
             {"id": "ksi_ped_cyc", "label": "Pedestrians & Cyclists", "display_value": f"{totals['ped'] + totals['cyc']:,}", "sublabel": f"{totals['ped']:,} pedestrians · {totals['cyc']:,} cyclists", "provenance": _prov(receipts, "toronto-ksi-collisions", "2016–present")},
-            {"id": "ase_cams", "label": "Speed Cameras", "display_value": f"{len(ase_points):,}", "sublabel": f"Active cameras · {cyc_tot['total_km']} km bike lanes", "provenance": _prov(receipts, "toronto-ase-cameras", "Current")},
+            {"id": "cycling_network", "label": "Cycling Network", "display_value": f"{cyc_tot['total_km']:,.1f} km", "sublabel": f"{cyc_tot['segments']:,} bikeway segments · {tv_tot['total_sites']:,} traffic count sites", "provenance": _prov(receipts, "toronto-cycling-network", "Current network")},
             {"id": "live_closures", "label": "Active Road Closures", "display_value": f"{len(live_items):,}", "sublabel": f"{by_severity.get('High', 0)} high impact · {cam_total} traffic cameras", "provenance": {"dataset_id": "road-restrictions-v3", "source": "City of Toronto Live Feed", "title": "Live Road Restrictions", "coverage": "Live", "synced_at": road_receipt.get("retrieved_at"), "sha256_prefix": str(road_receipt.get("sha256") or "")[:16], "source_url": road_receipt.get("source_url")}},
         ],
         "annual_trend": annual_trend,
@@ -1285,7 +1243,6 @@ def get_pillar_roads(
         "map_points": map_points,
         "provenance": {
             "ksi": _prov(receipts, "toronto-ksi-collisions", "2016–present"),
-            "ase": _prov(receipts, "toronto-ase-cameras", "Current"),
             "cycling": _prov(receipts, "toronto-cycling-network", "Current network"),
             "traffic_volumes": _prov(receipts, "toronto-traffic-volumes", "Latest counts"),
         },

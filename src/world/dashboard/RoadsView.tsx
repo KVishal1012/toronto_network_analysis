@@ -196,9 +196,9 @@ export function RoadsView({
 
       <div className="cd-grid-map-side">
         <ChartCard
-          title="Collisions & Speed Cameras Map"
-          subtitle="Shaded by serious collision counts with live closures and speed camera sites."
-          provenance={data.provenance.ase}
+          title="Collisions & Road Closures Map"
+          subtitle="Shaded by serious collision counts with live road closure locations."
+          provenance={data.provenance.ksi}
           theme={theme}
           showImageExport={false}
           headerRight={
@@ -269,7 +269,7 @@ export function RoadsView({
       </div>
 
       <ChartCard
-        title="Serious Collisions & Speed Cameras by Ward"
+        title="Serious & Fatal Collisions by Ward"
         subtitle="Click any ward bar to filter."
         provenance={data.provenance.ksi}
         theme={theme}
@@ -286,9 +286,9 @@ export function RoadsView({
                   <stop offset="0%" stopColor={FUTURISTIC_COLORS.crimson} stopOpacity={0.96} />
                   <stop offset="100%" stopColor="#9f1239" stopOpacity={0.55} />
                 </linearGradient>
-                <linearGradient id="holo-roads-ward-cam" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={FUTURISTIC_COLORS.cyan} stopOpacity={0.96} />
-                  <stop offset="100%" stopColor="#0369a1" stopOpacity={0.55} />
+                <linearGradient id="holo-roads-ward-fatal" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={FUTURISTIC_COLORS.amber} stopOpacity={0.96} />
+                  <stop offset="100%" stopColor="#b45309" stopOpacity={0.55} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
@@ -314,7 +314,7 @@ export function RoadsView({
                   />
                 ))}
               </Bar>
-              <Bar dataKey="ase_cameras" name="Speed Cameras" fill="url(#holo-roads-ward-cam)" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="fatal_count" name="Fatal Collisions" fill="url(#holo-roads-ward-fatal)" radius={[6, 6, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>

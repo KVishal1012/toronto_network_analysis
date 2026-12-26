@@ -268,11 +268,18 @@ def test_deep_dive_qa_parity_and_single_year_accuracy() -> None:
     assert next(k for k in in_16["kpis"] if k["id"] == "watermain")["display_value"] == "883"
     assert len(in_16["watermain_trend"]) >= 25
 
-    # 2. Roads single-year returns 12 monthly points + speed-monitored busiest corridors
+    # 2. Roads single-year returns 12 monthly points + speed-monitored busiest corridors,
+    #    and excludes discontinued Ontario ASE speed cameras.
     roads_24 = client.get("/v1/dashboard/roads?year_from=2024&year_to=2024").json()
     assert len(roads_24["monthly_trend"]) == 12
     assert sum(m["fatal"] + m["non_fatal"] for m in roads_24["monthly_trend"]) > 0
     assert roads_24["traffic_volumes"]["busiest_corridors"][0]["avg_speed"] is not None
+    roads_kpi_ids = {k["id"] for k in roads_24["kpis"]}
+    roads_kpi_labels = {k["label"] for k in roads_24["kpis"]}
+    assert "ase_cams" not in roads_kpi_ids
+    assert "Speed Cameras" not in roads_kpi_labels
+    assert "cycling_network" in roads_kpi_ids
+    assert all(p.get("category") != "ASE Camera" for p in roads_24["map_points"])
 
     # 3. Transit top causes are case/alias deduplicated
     transit_all = client.get("/v1/dashboard/transit").json()

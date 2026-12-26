@@ -229,13 +229,12 @@ function buildSectionHtml(args: CivicReportArgs): string {
     parts.push('<h2>Top Wards by Serious &amp; Fatal Collisions</h2>');
     parts.push(
       renderTable(
-        ['Ward', 'Name', '#Collisions', '#Fatal', '#Speed Cameras'],
+        ['Ward', 'Name', '#Collisions', '#Fatal'],
         args.roads.by_ward.slice(0, 12).map((w) => [
           { text: `W${w.ward_number}` },
           { text: w.ward_name },
           { text: w.ksi_count.toLocaleString(), num: true },
           { text: w.fatal_count.toLocaleString(), num: true },
-          { text: w.ase_cameras.toLocaleString(), num: true },
         ])
       )
     );

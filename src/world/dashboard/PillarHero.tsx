@@ -32,7 +32,7 @@ const PILLAR_HERO_META: Record<DashboardPillar, PillarHeroMeta> = {
   roads: {
     title: 'Roads & Vision Zero Safety',
     subtitle:
-      'Serious collision trends, active road closures, cycling infrastructure, speed cameras, and corridor traffic volumes.',
+      'Serious collision trends, active road closures, cycling infrastructure, and corridor traffic volumes.',
     icon: Route,
   },
   transit: {

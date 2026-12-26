@@ -110,7 +110,7 @@ export function TwinComingSoonModal({ onClose }: TwinComingSoonModalProps) {
 
           <div className="cd-twin-soon-footer">
             <span>
-              In the meantime, explore all 60 verified public datasets across 25 Wards and 158 Neighbourhoods in{' '}
+              In the meantime, explore verified Toronto &amp; Ontario public datasets across 25 Wards and 158 Neighbourhoods in{' '}
               <strong>ASTER Civic</strong>.
             </span>
             <button type="button" className="cd-twin-soon-cta" onClick={onClose}>
