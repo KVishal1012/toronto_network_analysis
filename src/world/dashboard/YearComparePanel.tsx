@@ -17,6 +17,8 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { getBreakpointsForYearSpan } from './civicBreakpoints';
+import { ContinuityNotesStrip } from './ContinuityNotesStrip';
 import {
   formatCompactNumber,
   FUTURISTIC_COLORS,
@@ -162,6 +164,10 @@ export function YearComparePanel({
     ? (data?.monthly_series?.[activeSeriesInfo.key] ?? [])
     : [];
   const hasMonthlyValues = monthlyData.some((p) => p.value_a != null || p.value_b != null);
+  const spanBreakpoints = useMemo(
+    () => getBreakpointsForYearSpan(activePillar, yearA, yearB),
+    [activePillar, yearA, yearB]
+  );
 
   return (
     <section className="cd-compare-panel" data-testid="year-compare-panel">
@@ -190,6 +196,16 @@ export function YearComparePanel({
           </button>
         </div>
       </div>
+
+      {activePillar !== 'parks' && spanBreakpoints.length > 0 && (
+        <ContinuityNotesStrip
+          breakpoints={spanBreakpoints}
+          title={`Data Continuity Notice (${Math.min(yearA, yearB)}–${Math.max(yearA, yearB)})`}
+          compact
+          defaultExpanded
+          testId="year-compare-continuity"
+        />
+      )}
 
       {activePillar === 'parks' ? (
         <div className="cd-note-banner">

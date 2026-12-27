@@ -163,6 +163,9 @@ try {
   await saveShot(page, 'dash_compare_years_1440.png');
   await page.selectOption('select[aria-label="Select second comparison year"]', '2023');
   await page.waitForSelector('h2:has-text("Year Comparison: 2025 vs 2023")', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="year-compare-continuity"]', { timeout: 10000 });
+  const ycContText = await page.locator('[data-testid="year-compare-continuity"]').innerText();
+  assert.ok(ycContText.includes('2023'), `Expected 2023 continuity notice in Year Compare, got: ${ycContText}`);
   // Switch to Roads tab and verify Year Comparison panel scopes strictly to Roads
   await page.click('.cd-pillar-tabs button:has-text("Roads")');
   await page.waitForSelector('h2:has-text("Roads Year Comparison: 2025 vs 2023")', { timeout: 10000 });
@@ -242,6 +245,9 @@ try {
     const chartCount = await page.locator('svg.recharts-surface').count();
     assert.ok(chartCount >= 2, `Expected >=2 Recharts graphs on ${p.label}, got ${chartCount}`);
     await checkNoJargon(p.label);
+    if (['Roads', 'Transit', 'Waste', 'Infrastructure', 'Safety', 'Housing'].includes(p.label)) {
+      await page.waitForSelector('[data-testid="continuity-notes-strip"]', { timeout: 10000 });
+    }
     if (p.label === 'Infrastructure') {
       const infraYearOpts = await page.locator('select[aria-label="Select year"] option').allTextContents();
       assert.ok(infraYearOpts.includes('2016'), `Expected 2016 in Infrastructure years: ${infraYearOpts}`);
@@ -274,6 +280,8 @@ try {
       await page.waitForTimeout(500);
     }
     if (p.label === 'Waste') {
+      await page.waitForSelector('[data-testid="waste-operations-panel"]', { timeout: 10000 });
+      await page.waitForSelector('[data-testid="waste-operations-panel"] svg.recharts-surface', { timeout: 10000 });
       await page.selectOption('select[aria-label="Select year"]', '2024');
       await page.waitForTimeout(700);
       await page.selectOption('select[aria-label="Select year"]', '');

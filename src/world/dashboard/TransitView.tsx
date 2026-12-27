@@ -14,12 +14,15 @@ import {
   Line,
   Pie,
   PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { getBreakpointsForPillar, resolveBreakpointX } from './civicBreakpoints';
+import { ContinuityNotesStrip } from './ContinuityNotesStrip';
 import {
   formatCompactNumber,
   FUTURISTIC_COLORS,
@@ -68,6 +71,8 @@ export function TransitView({ data, theme }: TransitViewProps) {
         {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} pillar="transit" />)}
       </div>
 
+      <ContinuityNotesStrip breakpoints={getBreakpointsForPillar('transit')} />
+
       <ChartCard
         title="Monthly TTC Delay Minutes by Mode"
         subtitle="Subway, bus, streetcar, and LRT delays from TTC public records."
@@ -109,6 +114,28 @@ export function TransitView({ data, theme }: TransitViewProps) {
               <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
               <Tooltip {...tooltipStyle} cursor={lineCursor} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
+              {getBreakpointsForPillar('transit').map((bp) => {
+                const xVal = resolveBreakpointX(
+                  bp,
+                  data.monthly_trend.map((d) => d.period),
+                  'ym'
+                );
+                if (xVal == null) return null;
+                return (
+                  <ReferenceLine
+                    key={bp.id}
+                    x={xVal}
+                    stroke="rgba(192, 132, 252, 0.85)"
+                    strokeDasharray="4 4"
+                    label={{
+                      value: bp.shortLabel,
+                      position: 'insideTopRight',
+                      fill: '#c084fc',
+                      fontSize: 9.5,
+                    }}
+                  />
+                );
+              })}
               <Area type="monotone" dataKey="bus_min" stackId="1" name="Bus (min)" stroke={FUTURISTIC_COLORS.cobalt} strokeWidth={2} fill="url(#grad-ttc-bus)" />
               <Area type="monotone" dataKey="streetcar_min" stackId="1" name="Streetcar (min)" stroke={FUTURISTIC_COLORS.crimson} strokeWidth={2} fill="url(#grad-ttc-streetcar)" />
               <Area type="monotone" dataKey="subway_min" stackId="1" name="Subway (min)" stroke={FUTURISTIC_COLORS.cyan} strokeWidth={2.2} fill="url(#grad-ttc-subway)" filter={theme === 'dark' ? 'url(#glow-ttc)' : undefined} />

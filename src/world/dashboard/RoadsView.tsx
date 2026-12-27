@@ -12,12 +12,15 @@ import {
   CartesianGrid,
   Cell,
   Legend,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { getBreakpointsForPillar, resolveBreakpointX } from './civicBreakpoints';
+import { ContinuityNotesStrip } from './ContinuityNotesStrip';
 import {
   formatCompactNumber,
   FUTURISTIC_COLORS,
@@ -156,6 +159,8 @@ export function RoadsView({
         {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} pillar="roads" />)}
       </div>
 
+      <ContinuityNotesStrip breakpoints={getBreakpointsForPillar('roads')} />
+
       <div className="cd-grid-2">
         <ChartCard
           title={singleYear ? `Serious & Fatal Collisions in ${singleYear} (Monthly)` : 'Serious & Fatal Collisions by Year'}
@@ -190,6 +195,29 @@ export function RoadsView({
                 <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
                 <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
+                {!useMonthly &&
+                  getBreakpointsForPillar('roads').map((bp) => {
+                    const xVal = resolveBreakpointX(
+                      bp,
+                      seriesData.map((d) => d.periodLabel),
+                      'year_str'
+                    );
+                    if (xVal == null) return null;
+                    return (
+                      <ReferenceLine
+                        key={bp.id}
+                        x={xVal}
+                        stroke="rgba(251, 191, 36, 0.72)"
+                        strokeDasharray="4 4"
+                        label={{
+                          value: bp.shortLabel,
+                          position: 'insideTopRight',
+                          fill: '#fbbf24',
+                          fontSize: 9.5,
+                        }}
+                      />
+                    );
+                  })}
                 <Area
                   type="monotone"
                   dataKey="non_fatal"

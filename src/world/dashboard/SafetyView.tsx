@@ -13,12 +13,15 @@ import {
   Legend,
   Pie,
   PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { getBreakpointsForPillar, resolveBreakpointX } from './civicBreakpoints';
+import { ContinuityNotesStrip } from './ContinuityNotesStrip';
 import {
   formatCompactNumber,
   FUTURISTIC_COLORS,
@@ -123,6 +126,8 @@ export function SafetyView({
         ))}
       </div>
 
+      <ContinuityNotesStrip breakpoints={getBreakpointsForPillar('safety')} />
+
       <div className="cd-grid-2">
         <ChartCard
           title={
@@ -158,6 +163,29 @@ export function SafetyView({
                 <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
                 <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
+                {!useMonthly &&
+                  getBreakpointsForPillar('safety').map((bp) => {
+                    const xVal = resolveBreakpointX(
+                      bp,
+                      trendSeries.map((d) => d.periodLabel),
+                      'year_str'
+                    );
+                    if (xVal == null) return null;
+                    return (
+                      <ReferenceLine
+                        key={bp.id}
+                        x={xVal}
+                        stroke="rgba(251, 191, 36, 0.72)"
+                        strokeDasharray="4 4"
+                        label={{
+                          value: bp.shortLabel,
+                          position: 'insideTopRight',
+                          fill: '#fbbf24',
+                          fontSize: 9.5,
+                        }}
+                      />
+                    );
+                  })}
                 <Area type="monotone" dataKey="assault" stackId="1" name="Assault" stroke={FUTURISTIC_COLORS.amber} strokeWidth={2.2} fill="url(#grad-saf-assault)" />
                 <Area type="monotone" dataKey="auto_theft" stackId="1" name="Auto Theft" stroke={FUTURISTIC_COLORS.crimson} strokeWidth={2.2} fill="url(#grad-saf-auto)" />
                 <Area type="monotone" dataKey="break_enter" stackId="1" name="Break & Enter" stroke={FUTURISTIC_COLORS.cyan} strokeWidth={2.2} fill="url(#grad-saf-be)" />

@@ -20,6 +20,8 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { getBreakpointsForPillar, resolveBreakpointX } from './civicBreakpoints';
+import { ContinuityNotesStrip } from './ContinuityNotesStrip';
 import {
   formatCompactNumber,
   FUTURISTIC_COLORS,
@@ -81,6 +83,8 @@ export function InfrastructureView({
         {data.kpis.map((kpi) => <KpiCard key={kpi.id} kpi={kpi} pillar="infrastructure" />)}
       </div>
 
+      <ContinuityNotesStrip breakpoints={getBreakpointsForPillar('infrastructure')} />
+
       <div className="cd-grid-2">
         <ChartCard
           title="311 Service Requests Volume (Monthly)"
@@ -114,6 +118,28 @@ export function InfrastructureView({
                 <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
                 <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
+                {getBreakpointsForPillar('infrastructure').map((bp) => {
+                  const xVal = resolveBreakpointX(
+                    bp,
+                    data.sr_monthly.map((d) => d.period),
+                    'ym'
+                  );
+                  if (xVal == null) return null;
+                  return (
+                    <ReferenceLine
+                      key={bp.id}
+                      x={xVal}
+                      stroke={bp.category === 'boundary' ? 'rgba(251, 191, 36, 0.72)' : 'rgba(56, 189, 248, 0.72)'}
+                      strokeDasharray="4 4"
+                      label={{
+                        value: bp.shortLabel,
+                        position: 'insideTopRight',
+                        fill: bp.category === 'boundary' ? '#fbbf24' : '#38bdf8',
+                        fontSize: 9,
+                      }}
+                    />
+                  );
+                })}
                 <Area type="monotone" dataKey="total" name="Total 311" stroke={FUTURISTIC_COLORS.sky} strokeWidth={2.2} fill="url(#grad-infra-total)" filter={theme === 'dark' ? 'url(#glow-infra)' : undefined} />
                 <Area type="monotone" dataKey="open" name="Open" stroke={FUTURISTIC_COLORS.amber} strokeWidth={2} fill="url(#grad-infra-open)" />
               </AreaChart>

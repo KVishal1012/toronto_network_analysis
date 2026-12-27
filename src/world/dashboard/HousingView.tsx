@@ -12,12 +12,15 @@ import {
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { getBreakpointsForPillar, resolveBreakpointX } from './civicBreakpoints';
+import { ContinuityNotesStrip } from './ContinuityNotesStrip';
 import {
   formatCompactNumber,
   FUTURISTIC_COLORS,
@@ -94,6 +97,8 @@ export function HousingView({
         ))}
       </div>
 
+      <ContinuityNotesStrip breakpoints={getBreakpointsForPillar('housing')} />
+
       <div className="cd-grid-2">
         <ChartCard
           title="Toronto Shelter System Flow (Monthly)"
@@ -111,6 +116,28 @@ export function HousingView({
                 <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
                 <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
+                {getBreakpointsForPillar('housing').map((bp) => {
+                  const xVal = resolveBreakpointX(
+                    bp,
+                    data.shelter_monthly.map((d) => d.period),
+                    'ym'
+                  );
+                  if (xVal == null) return null;
+                  return (
+                    <ReferenceLine
+                      key={bp.id}
+                      x={xVal}
+                      stroke={bp.category === 'boundary' ? 'rgba(251, 191, 36, 0.72)' : 'rgba(56, 189, 248, 0.72)'}
+                      strokeDasharray="4 4"
+                      label={{
+                        value: bp.shortLabel,
+                        position: 'insideTopRight',
+                        fill: bp.category === 'boundary' ? '#fbbf24' : '#38bdf8',
+                        fontSize: 9,
+                      }}
+                    />
+                  );
+                })}
                 <Line type="monotone" dataKey="actively_homeless" name="Actively Homeless" stroke={FUTURISTIC_COLORS.violet} strokeWidth={2.5} dot={false} />
                 <Line type="monotone" dataKey="newly_identified" name="Newly Identified" stroke={FUTURISTIC_COLORS.amber} strokeWidth={2} dot={false} />
                 <Line type="monotone" dataKey="moved_to_housing" name="Moved to Housing" stroke={FUTURISTIC_COLORS.emerald} strokeWidth={2.2} dot={false} />
