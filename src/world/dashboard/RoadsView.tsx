@@ -2,7 +2,8 @@
  * Roads Pillar — Vision Zero KSI Collisions, Vulnerable Road Users, ASE Cameras & Live Closures.
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Camera, RefreshCw } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -26,9 +27,16 @@ import {
   getLineCursor,
   getTooltipStyle,
 } from './chartFormat';
+import { dashboardApi } from './dashboardApi';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
-import type { DashboardMeta, DashboardTheme, GeoLevel, RoadsResponse } from './dashboardTypes';
+import type {
+  DashboardMeta,
+  DashboardTheme,
+  GeoLevel,
+  RoadsResponse,
+  TrafficCameraItem,
+} from './dashboardTypes';
 
 interface RoadsViewProps {
   data: RoadsResponse;
@@ -54,6 +62,45 @@ export function RoadsView({
   onSelectNeighbourhood,
 }: RoadsViewProps) {
   const [search, setSearch] = useState('');
+  const [cameras, setCameras] = useState<TrafficCameraItem[]>([]);
+  const [camSearch, setCamSearch] = useState('');
+  const [selectedCamId, setSelectedCamId] = useState<string>('');
+  const [camTick, setCamTick] = useState(() => Date.now());
+  const [camError, setCamError] = useState(false);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    dashboardApi
+      .getTrafficCameras(undefined, 350, ctrl.signal)
+      .then((res) => {
+        setCameras(res.rows || []);
+        if (res.rows?.length && !selectedCamId) {
+          const yongeCam = res.rows.find((c) => c.name.toLowerCase().includes('yonge') && c.name.toLowerCase().includes('eglinton'));
+          setSelectedCamId((yongeCam || res.rows[0]).camera_id);
+        }
+      })
+      .catch(() => {
+        /* Camera feed optional on offline runs */
+      });
+    return () => ctrl.abort();
+  }, []);
+
+  const filteredCameras = useMemo(() => {
+    const q = camSearch.trim().toLowerCase();
+    if (!q) return cameras;
+    return cameras.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        (c.main_road || '').toLowerCase().includes(q) ||
+        (c.cross_road || '').toLowerCase().includes(q) ||
+        (c.district || '').toLowerCase().includes(q)
+    );
+  }, [cameras, camSearch]);
+
+  const activeCamera = useMemo(
+    () => cameras.find((c) => c.camera_id === selectedCamId) || filteredCameras[0] || cameras[0] || null,
+    [cameras, filteredCameras, selectedCamId]
+  );
   const gridStroke = getGridStroke(theme);
   const axisTick = getAxisTick(theme, 11);
   const axisTickSmall = getAxisTick(theme, 10);
@@ -390,6 +437,104 @@ export function RoadsView({
           )}
         </div>
       )}
+
+      <ChartCard
+        title="Live Traffic Cameras"
+        subtitle={
+          cameras.length > 0
+            ? `${cameras.length.toLocaleString()} City of Toronto intersections · select a camera to inspect the current official snapshot.`
+            : 'Loading City of Toronto traffic monitoring cameras…'
+        }
+        showImageExport={false}
+        headerRight={
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              type="search"
+              className="cd-search-input"
+              placeholder="Filter intersection…"
+              value={camSearch}
+              onChange={(e) => setCamSearch(e.target.value)}
+            />
+            {activeCamera && (
+              <button
+                type="button"
+                className="cd-btn cd-btn-sm"
+                onClick={() => {
+                  setCamError(false);
+                  setCamTick(Date.now());
+                }}
+              >
+                <RefreshCw size={12} /> Refresh Feed
+              </button>
+            )}
+          </div>
+        }
+      >
+        <div className="cd-cam-viewer" data-testid="traffic-cameras-viewer">
+          <div className="cd-cam-list">
+            <select
+              className="cd-select"
+              style={{ maxWidth: '100%', width: '100%' }}
+              aria-label="Select Toronto traffic camera"
+              value={activeCamera?.camera_id || ''}
+              onChange={(e) => {
+                setCamError(false);
+                setSelectedCamId(e.target.value);
+                setCamTick(Date.now());
+              }}
+            >
+              {filteredCameras.slice(0, 120).map((c) => (
+                <option key={c.camera_id} value={c.camera_id}>
+                  {c.name} {c.district ? `(${c.district})` : ''}
+                </option>
+              ))}
+            </select>
+            <div className="cd-cam-pills">
+              {filteredCameras.slice(0, 8).map((c) => (
+                <button
+                  key={c.camera_id}
+                  type="button"
+                  className={`cd-ask-pill${activeCamera?.camera_id === c.camera_id ? ' active' : ''}`}
+                  onClick={() => {
+                    setCamError(false);
+                    setSelectedCamId(c.camera_id);
+                    setCamTick(Date.now());
+                  }}
+                >
+                  <Camera size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
+                  {c.name}
+                </button>
+              ))}
+            </div>
+            {activeCamera && (
+              <div className="cd-cam-meta">
+                <span><strong>Intersection:</strong> {activeCamera.name}</span>
+                <span><strong>District:</strong> {activeCamera.district || 'City of Toronto'}</span>
+                <span><strong>Corridors:</strong> {[activeCamera.main_road, activeCamera.cross_road].filter(Boolean).join(' / ') || 'Toronto Arterial'}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="cd-cam-frame">
+            {activeCamera && !camError ? (
+              <img
+                src={`/v1/civic/traffic-cameras/${encodeURIComponent(activeCamera.camera_id)}/snapshot.jpg?t=${camTick}`}
+                alt={`Live traffic camera view at ${activeCamera.name}`}
+                onError={() => setCamError(true)}
+              />
+            ) : (
+              <div className="cd-cam-placeholder">
+                <Camera size={24} />
+                <span>
+                  {camError
+                    ? 'Camera image temporarily unavailable from City of Toronto feed.'
+                    : 'Select a traffic camera to preview its snapshot.'}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      </ChartCard>
 
       <ChartCard
         title="Active Road Closures Directory"

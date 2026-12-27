@@ -39,6 +39,12 @@ CIVIC_TABLES=(
   -t civic_traffic_volumes
   -t civic_ttc_ridership
   -t civic_park_waste_assets
+  -t civic_safety_monthly
+  -t civic_safety_premises
+  -t civic_safety_neighbourhood_annual
+  -t civic_shelter_flow
+  -t civic_affordable_housing_pipeline
+  -t civic_social_housing_quarterly
 )
 
 echo "1/4 Dumping 24 ASTER Civic tables from local PostGIS to ${DUMP_PATH}..."

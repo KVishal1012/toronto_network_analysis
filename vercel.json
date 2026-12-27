@@ -16,6 +16,15 @@
           "type": "schedule/v1beta"
         }
       ]
+    },
+    "api/sync_weekly.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{data/**,docs/**,design/**,scripts/**,server/**,tests/**,src/**,public/**,dist/**,dist-world/**,legacy_3d/**,node_modules/**}",
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
     }
   },
   "schedules": {
@@ -23,6 +32,11 @@
       "schedule": "0 6 * * *",
       "timezone": "America/Toronto",
       "function": "api/sync_civic"
+    },
+    "civic-weekly-sync": {
+      "schedule": "0 5 * * 0",
+      "timezone": "America/Toronto",
+      "function": "api/sync_weekly"
     }
   },
   "rewrites": [

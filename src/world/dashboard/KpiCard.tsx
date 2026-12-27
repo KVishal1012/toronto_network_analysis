@@ -6,7 +6,9 @@ import {
   Activity,
   Building2,
   HeartPulse,
+  Home,
   Route,
+  ShieldAlert,
   TrainFront,
   Trash2,
   Trees,
@@ -22,6 +24,8 @@ interface KpiCardProps {
 const PILLAR_ICONS = {
   roads: Route,
   transit: TrainFront,
+  safety: ShieldAlert,
+  housing: Home,
   waste: Trash2,
   infrastructure: Building2,
   hospitals: HeartPulse,

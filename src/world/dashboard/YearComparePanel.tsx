@@ -72,12 +72,21 @@ const SERIES_BY_PILLAR: Record<DashboardPillar, SeriesOption[]> = {
     { key: 'hospitals_er', label: 'Avg ER Doctor Wait Time', short: 'ER Doctor Wait', unit: 'hrs' },
   ],
   parks: [],
+  safety: [
+    { key: 'safety', label: 'Major Crime Indicators', short: 'Major Crime', unit: 'incidents' },
+  ],
+  housing: [
+    { key: 'housing_homeless', label: 'Actively Homeless', short: 'Actively Homeless', unit: 'people' },
+    { key: 'housing_moved', label: 'Moved to Housing', short: 'Moved to Housing', unit: 'people' },
+  ],
 };
 
 const PILLAR_HEADING_PREFIX: Record<DashboardPillar, string> = {
   overview: 'Year Comparison',
   roads: 'Roads Year Comparison',
   transit: 'Transit Year Comparison',
+  safety: 'Public Safety Year Comparison',
+  housing: 'Housing & Shelter Year Comparison',
   waste: 'Waste Year Comparison',
   infrastructure: 'Infrastructure Year Comparison',
   hospitals: 'Hospitals & Paramedics Year Comparison',

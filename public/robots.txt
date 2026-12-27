@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://aster-civic.vercel.app/sitemap.xml

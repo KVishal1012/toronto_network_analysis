@@ -3,16 +3,22 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import type {
+  AreaCompareResponse,
+  AreaReportCardResponse,
   AskCivicResponse,
   DashboardMeta,
   DashboardPillar,
   ErWaitTimesSummary,
   HospitalsResponse,
+  HousingResponse,
   InfrastructureResponse,
+  LocateAreaResponse,
   OverviewResponse,
   ParksResponse,
   RoadsResponse,
+  SafetyResponse,
   SyncStatusResponse,
+  TrafficCamerasResponse,
   TransitResponse,
   WasteResponse,
   YearCompareResponse,
@@ -62,6 +68,35 @@ export const dashboardApi = {
     fetchJson<HospitalsResponse>(`/v1/dashboard/hospitals${buildParams(filters)}`, signal),
   getParks: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
     fetchJson<ParksResponse>(`/v1/dashboard/parks${buildParams(filters)}`, signal),
+  getSafety: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<SafetyResponse>(`/v1/dashboard/safety${buildParams(filters)}`, signal),
+  getHousing: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<HousingResponse>(`/v1/dashboard/housing${buildParams(filters)}`, signal),
+  locateArea: (query: string, signal?: AbortSignal) =>
+    fetchJson<LocateAreaResponse>(`/v1/dashboard/locate?q=${encodeURIComponent(query)}`, signal),
+  getReportCard: (
+    params: { ward?: number | null; neighbourhood?: string | null },
+    signal?: AbortSignal
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.neighbourhood) qs.set('neighbourhood', params.neighbourhood);
+    else if (params.ward != null) qs.set('ward', String(params.ward));
+    return fetchJson<AreaReportCardResponse>(`/v1/dashboard/report-card?${qs.toString()}`, signal);
+  },
+  compareAreas: (
+    level: 'ward' | 'neighbourhood',
+    areaA: string,
+    areaB: string,
+    signal?: AbortSignal
+  ) => {
+    const qs = new URLSearchParams({ level, area_a: areaA, area_b: areaB });
+    return fetchJson<AreaCompareResponse>(`/v1/dashboard/compare-areas?${qs.toString()}`, signal);
+  },
+  getTrafficCameras: (q?: string, limit = 350, signal?: AbortSignal) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (q && q.trim()) qs.set('q', q.trim());
+    return fetchJson<TrafficCamerasResponse>(`/v1/civic/traffic-cameras?${qs.toString()}`, signal);
+  },
   getErWaitTimes: (filters?: DashboardQueryFilters & { forceRefresh?: boolean }, signal?: AbortSignal) => {
     const base = `/v1/civic/er-wait-times${buildParams(filters)}`;
     const url = filters?.forceRefresh ? `${base}${base.includes('?') ? '&' : '?'}force_refresh=true` : base;

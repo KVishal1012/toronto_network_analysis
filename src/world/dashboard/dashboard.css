@@ -419,9 +419,9 @@
   border: 1px solid transparent;
   background: transparent;
   color: var(--cd-text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
-  padding: 6px 12px;
+  padding: 6px 10px;
   border-radius: 9px;
   cursor: pointer;
   display: inline-flex;
@@ -645,6 +645,12 @@
 .cd-pillar-hero[data-pillar='parks'] {
   background: linear-gradient(120deg, rgba(16, 185, 129, 0.11) 0%, rgba(20, 184, 166, 0.04) 50%, var(--cd-surface) 100%);
 }
+.cd-pillar-hero[data-pillar='safety'] {
+  background: linear-gradient(120deg, rgba(245, 158, 11, 0.12) 0%, rgba(251, 55, 103, 0.04) 50%, var(--cd-surface) 100%);
+}
+.cd-pillar-hero[data-pillar='housing'] {
+  background: linear-gradient(120deg, rgba(168, 85, 247, 0.12) 0%, rgba(34, 211, 238, 0.05) 50%, var(--cd-surface) 100%);
+}
 
 .cd-root[data-theme='dark'] .cd-pillar-hero {
   background: linear-gradient(120deg, rgba(6, 182, 212, 0.16) 0%, rgba(10, 17, 34, 0.9) 62%, var(--cd-surface) 100%);
@@ -666,6 +672,12 @@
 }
 .cd-root[data-theme='dark'] .cd-pillar-hero[data-pillar='parks'] {
   background: linear-gradient(120deg, rgba(16, 185, 129, 0.18) 0%, rgba(10, 17, 34, 0.9) 62%, var(--cd-surface) 100%);
+}
+.cd-root[data-theme='dark'] .cd-pillar-hero[data-pillar='safety'] {
+  background: linear-gradient(120deg, rgba(245, 158, 11, 0.18) 0%, rgba(10, 17, 34, 0.9) 62%, var(--cd-surface) 100%);
+}
+.cd-root[data-theme='dark'] .cd-pillar-hero[data-pillar='housing'] {
+  background: linear-gradient(120deg, rgba(168, 85, 247, 0.18) 0%, rgba(10, 17, 34, 0.9) 62%, var(--cd-surface) 100%);
 }
 
 .cd-pillar-hero-left {
@@ -713,6 +725,14 @@
 .cd-pillar-medallion[data-pillar='parks'] {
   background: linear-gradient(135deg, #10b981 0%, #0d9488 100%);
   box-shadow: 0 0 22px rgba(16, 185, 129, 0.38);
+}
+.cd-pillar-medallion[data-pillar='safety'] {
+  background: linear-gradient(135deg, #f59e0b 0%, #fb3767 100%);
+  box-shadow: 0 0 22px rgba(245, 158, 11, 0.38);
+}
+.cd-pillar-medallion[data-pillar='housing'] {
+  background: linear-gradient(135deg, #a855f7 0%, #06b6d4 100%);
+  box-shadow: 0 0 22px rgba(168, 85, 247, 0.38);
 }
 
 .cd-pillar-hero-copy {
@@ -857,6 +877,14 @@
   border-top-color: #10b981;
   background: radial-gradient(circle at 12% 0%, rgba(16, 185, 129, 0.12), transparent 58%), var(--cd-surface);
 }
+.cd-kpi-card[data-pillar='safety'] {
+  border-top-color: #f59e0b;
+  background: radial-gradient(circle at 12% 0%, rgba(245, 158, 11, 0.12), transparent 58%), var(--cd-surface);
+}
+.cd-kpi-card[data-pillar='housing'] {
+  border-top-color: #a855f7;
+  background: radial-gradient(circle at 12% 0%, rgba(168, 85, 247, 0.12), transparent 58%), var(--cd-surface);
+}
 
 .cd-kpi-card.clickable {
   cursor: pointer;
@@ -904,6 +932,8 @@
 .cd-kpi-icon[data-pillar='infrastructure'] { background: rgba(56, 189, 248, 0.16); color: #0284c7; }
 .cd-kpi-icon[data-pillar='hospitals'] { background: rgba(244, 63, 94, 0.16); color: #e11d48; }
 .cd-kpi-icon[data-pillar='parks'] { background: rgba(16, 185, 129, 0.16); color: #059669; }
+.cd-kpi-icon[data-pillar='safety'] { background: rgba(245, 158, 11, 0.16); color: #d97706; }
+.cd-kpi-icon[data-pillar='housing'] { background: rgba(168, 85, 247, 0.16); color: #9333ea; }
 
 .cd-root[data-theme='dark'] .cd-kpi-icon[data-pillar='roads'] { color: #fb7185; box-shadow: 0 0 12px rgba(251, 55, 103, 0.25); }
 .cd-root[data-theme='dark'] .cd-kpi-icon[data-pillar='transit'] { color: #22d3ee; box-shadow: 0 0 12px rgba(34, 211, 238, 0.25); }
@@ -911,6 +941,8 @@
 .cd-root[data-theme='dark'] .cd-kpi-icon[data-pillar='infrastructure'] { color: #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.25); }
 .cd-root[data-theme='dark'] .cd-kpi-icon[data-pillar='hospitals'] { color: #fb7185; box-shadow: 0 0 12px rgba(244, 63, 94, 0.25); }
 .cd-root[data-theme='dark'] .cd-kpi-icon[data-pillar='parks'] { color: #34d399; box-shadow: 0 0 12px rgba(16, 185, 129, 0.25); }
+.cd-root[data-theme='dark'] .cd-kpi-icon[data-pillar='safety'] { color: #fbbf24; box-shadow: 0 0 12px rgba(245, 158, 11, 0.25); }
+.cd-root[data-theme='dark'] .cd-kpi-icon[data-pillar='housing'] { color: #c084fc; box-shadow: 0 0 12px rgba(168, 85, 247, 0.25); }
 
 .cd-kpi-label {
   font-family: var(--cd-mono);
@@ -2286,5 +2318,275 @@
 
   .cd-kpi-value {
     font-size: 20px;
+  }
+}
+
+/* Find My Area Inline Geocoder */
+.cd-locate-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cd-locate-input {
+  background: var(--cd-surface-alt);
+  border: 1px solid var(--cd-border-strong);
+  color: var(--cd-text);
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-size: 12px;
+  width: 175px;
+  min-width: 0;
+}
+
+.cd-locate-input:focus {
+  outline: none;
+  border-color: var(--cd-accent);
+  box-shadow: 0 0 12px var(--cd-accent-soft);
+}
+
+/* Ward / Neighbourhood Civic Report Card Modal */
+.cd-rc-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cd-rc-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+
+@media (max-width: 780px) {
+  .cd-rc-top {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cd-rc-score-box {
+  background: var(--cd-surface-alt);
+  border: 1px solid var(--cd-border-strong);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.cd-rc-score-label {
+  font-family: var(--cd-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--cd-accent);
+}
+
+.cd-rc-score-num {
+  font-family: var(--cd-display);
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--cd-text);
+}
+
+.cd-rc-score-num span {
+  font-size: 18px;
+  color: var(--cd-text-subtle);
+  margin-left: 3px;
+}
+
+.cd-rc-score-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cd-text-muted);
+  line-height: 1.45;
+}
+
+.cd-rc-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cd-rc-tag-head {
+  font-family: var(--cd-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--cd-text-subtle);
+}
+
+.cd-rc-radar {
+  background: var(--cd-surface-alt);
+  border: 1px solid var(--cd-border);
+  border-radius: 14px;
+  padding: 8px;
+}
+
+.cd-rc-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 11px;
+}
+
+@media (max-width: 900px) {
+  .cd-rc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 520px) {
+  .cd-rc-grid { grid-template-columns: 1fr; }
+}
+
+.cd-rc-metric-card {
+  background: var(--cd-surface-alt);
+  border: 1px solid var(--cd-border);
+  border-radius: 12px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cd-rc-metric-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cd-rc-metric-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--cd-text);
+  line-height: 1.3;
+}
+
+.cd-rc-rank-pill {
+  font-family: var(--cd-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--cd-accent-soft);
+  color: var(--cd-accent);
+  white-space: nowrap;
+}
+
+.cd-rc-metric-val {
+  font-family: var(--cd-display);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--cd-text);
+}
+
+.cd-rc-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--cd-border);
+  overflow: hidden;
+}
+
+.cd-rc-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #06b6d4 0%, #3b82f6 100%);
+}
+
+.cd-rc-metric-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--cd-mono);
+  font-size: 10px;
+  color: var(--cd-text-subtle);
+}
+
+/* Live Traffic Cameras Viewer */
+.cd-cam-viewer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .cd-cam-viewer {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cd-cam-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cd-cam-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cd-ask-pill.active {
+  border-color: var(--cd-accent);
+  background: var(--cd-accent-soft);
+  color: var(--cd-accent);
+}
+
+.cd-cam-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--cd-surface-alt);
+  border: 1px solid var(--cd-border);
+  font-size: 12px;
+  color: var(--cd-text-muted);
+}
+
+.cd-cam-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--cd-border-strong);
+  background: #020617;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cd-cam-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cd-cam-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px;
+  color: var(--cd-text-subtle);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+@media (max-width: 768px) {
+  .cd-locate-form {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .cd-locate-input {
+    flex: 1 1 auto;
+    width: 100%;
   }
 }

@@ -188,6 +188,29 @@ try {
   await page.waitForFunction(() => !document.querySelector('[data-testid="active-nbhd-chip"]'));
   await page.click('.cd-seg-toggle button:has-text("25 Wards")');
 
+  // Verify Phase 2 Find My Area lookup ("Yonge-Eglinton") -> active-nbhd-chip
+  await page.fill('[data-testid="find-my-area-input"]', 'Yonge-Eglinton');
+  await page.click('[data-testid="find-my-area-btn"]');
+  await page.waitForSelector('[data-testid="active-nbhd-chip"]', { timeout: 10000 });
+  await page.click('button[aria-label="Clear neighbourhood filter"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="active-nbhd-chip"]'));
+
+  // Verify Phase 2 8-Domain Report Card Modal + RadarChart SVG
+  await page.click('[data-testid="report-card-btn"]');
+  await page.waitForSelector('[data-testid="report-card-modal"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="report-card-modal"] svg.recharts-surface', { timeout: 10000 });
+  await page.click('[data-testid="report-card-modal"] button:has-text("Close")');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="report-card-modal"]'));
+
+  // Verify Phase 2 Side-by-Side Area Comparison panel
+  await page.click('[data-testid="compare-areas-btn"]');
+  await page.waitForSelector('[data-testid="area-compare-panel"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="area-compare-panel"] svg.recharts-surface', { timeout: 10000 });
+  await page.click('button[aria-label="Close area comparison"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="area-compare-panel"]'));
+  await page.click('button[aria-label="Clear ward filter"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="active-ward-chip"]'));
+
   const FORBIDDEN_JARGON = ['EPSG:2952', 'MOHSERLO', 'GBFS', 'XML v3', 'RESCU', 'Pareto', 'DBH', 'Speed Cameras'];
   const checkNoJargon = async (contextName) => {
     const bodyText = await page.evaluate(() => document.body.innerText || '');
@@ -197,7 +220,7 @@ try {
   };
   await checkNoJargon('Overview');
 
-  // Visit every single one of the 6 pillar tabs
+  // Visit every single one of the 8 pillar tabs
   const pillars = [
     { label: 'Roads', shot: 'dash_roads_1440.png' },
     { label: 'Transit', shot: 'dash_transit_1440.png' },
@@ -205,6 +228,8 @@ try {
     { label: 'Infrastructure', shot: 'dash_infra_1440.png' },
     { label: 'Hospitals', shot: 'dash_hospitals_1440.png' },
     { label: 'Parks', shot: 'dash_parks_1440.png' },
+    { label: 'Safety', shot: 'dash_safety_1440.png' },
+    { label: 'Housing', shot: 'dash_housing_1440.png' },
   ];
   for (const p of pillars) {
     await page.click(`.cd-pillar-tabs button:has-text("${p.label}")`);
@@ -233,6 +258,9 @@ try {
       await page.waitForTimeout(500);
     }
     if (p.label === 'Roads') {
+      await page.waitForSelector('[data-testid="traffic-cameras-viewer"]', { timeout: 10000 });
+      const camOptionCount = await page.locator('[data-testid="traffic-cameras-viewer"] select option').count();
+      assert.ok(camOptionCount >= 10, `Expected >=10 live traffic cameras listed, got ${camOptionCount}`);
       await page.selectOption('select[aria-label="Select year"]', '2024');
       await page.waitForSelector('h3:has-text("Serious & Fatal Collisions in 2024 (Monthly)")', { timeout: 10000 });
       await saveShot(page, 'dash_roads_2024_1440.png');
@@ -335,7 +363,7 @@ try {
   await saveShot(page, 'dash_mobile_overview_390.png');
   await page.click('button[aria-label="Clear ward filter"]');
   await page.waitForFunction(() => !document.querySelector('[data-testid="active-ward-chip"]'));
-  for (const mobPillar of ['Roads', 'Hospitals']) {
+  for (const mobPillar of ['Roads', 'Hospitals', 'Safety', 'Housing']) {
     await page.click(`.cd-pillar-tabs button:has-text("${mobPillar}")`);
     await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
     await page.waitForTimeout(400);
@@ -348,7 +376,7 @@ try {
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(' | ')}`);
   assert.equal(serverErrors.length, 0, `5xx responses: ${serverErrors.join(' | ')}`);
 
-  console.log('✓ Playwright E2E Dashboard QA passed across 1440x900, 1280x800 & 390x844 mobile (all 6 pillars, Ask ASTER Civic, Share Link, OG tags, Filters, ASTER Twin modal)');
+  console.log('✓ Playwright E2E Dashboard QA passed across 1440x900, 1280x800 & 390x844 mobile (all 8 pillars, Find My Area, Report Card, Area Compare, Traffic Cameras, Ask ASTER Civic, Share Link, OG tags, Filters, ASTER Twin modal)');
 } finally {
   await browser.close();
 }

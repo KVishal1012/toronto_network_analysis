@@ -59,6 +59,18 @@ const PILLAR_PROMPTS: Record<DashboardPillar, string[]> = {
     'Which neighbourhood has the most green space?',
     'Compare Ward 4 vs Ward 20',
   ],
+  safety: [
+    'Summarize Public Safety trends citywide',
+    'Which ward had the most crime incidents in 2025?',
+    'Which neighbourhood had the fewest crime incidents?',
+    'Compare Ward 10 vs Ward 14',
+  ],
+  housing: [
+    'Summarize Toronto shelter flow and housing pipeline',
+    'Which ward has the most affordable housing?',
+    'Compare 2025 vs 2024 actively homeless',
+    'Compare Ward 10 vs Ward 13',
+  ],
 };
 
 export function AskCivicBar({

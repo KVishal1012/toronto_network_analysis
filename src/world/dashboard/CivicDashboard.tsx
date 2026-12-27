@@ -5,34 +5,42 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TWIN_COMING_SOON } from '../edition';
+import { AreaComparePanel } from './AreaComparePanel';
 import { AskCivicBar } from './AskCivicBar';
 import { dashboardApi } from './dashboardApi';
 import { DashboardFilterBar } from './DashboardFilterBar';
 import { DashboardHeader } from './DashboardHeader';
 import { printCivicDashboardReport } from './dashboardReport';
+import { ReportCardPanel } from './ReportCardPanel';
 import { TwinComingSoonModal } from './TwinComingSoonModal';
 import type {
+  AreaCompareResponse,
+  AreaReportCardResponse,
   AskCivicNavigation,
   DashboardMeta,
   DashboardPillar,
   DashboardTheme,
   GeoLevel,
   HospitalsResponse,
+  HousingResponse,
   InfrastructureResponse,
   OverviewResponse,
   ParksResponse,
   RoadsResponse,
+  SafetyResponse,
   TransitResponse,
   WasteResponse,
   YearCompareResponse,
 } from './dashboardTypes';
 import { HospitalsView } from './HospitalsView';
+import { HousingView } from './HousingView';
 import { InfrastructureView } from './InfrastructureView';
 import { OverviewView } from './OverviewView';
 import { ParksView } from './ParksView';
 import { PillarHero } from './PillarHero';
 import { ProvenanceModal } from './ProvenanceModal';
 import { RoadsView } from './RoadsView';
+import { SafetyView } from './SafetyView';
 import { TransitView } from './TransitView';
 import { WasteView } from './WasteView';
 import { YearComparePanel } from './YearComparePanel';
@@ -41,6 +49,8 @@ const VALID_PILLARS = new Set<DashboardPillar>([
   'overview',
   'roads',
   'transit',
+  'safety',
+  'housing',
   'waste',
   'infrastructure',
   'hospitals',
@@ -59,6 +69,7 @@ function readInitialUrl() {
   const yearNum = yearRaw ? Number(yearRaw) : null;
   const compareRaw = params.get('compareYear');
   const compareNum = compareRaw ? Number(compareRaw) : null;
+  const compareAreaRaw = params.get('compareArea');
 
   const validYear = yearNum && yearNum >= 1990 && yearNum <= 2035 ? yearNum : null;
   const validCompare = validYear != null && compareNum && compareNum >= 1990 && compareNum <= 2035 ? compareNum : null;
@@ -71,6 +82,7 @@ function readInitialUrl() {
     theme: themeRaw === 'light' ? ('light' as DashboardTheme) : ('dark' as DashboardTheme),
     selectedYear: validYear,
     compareYear: validCompare,
+    compareArea: compareAreaRaw ? compareAreaRaw.trim() : null,
   };
 }
 
@@ -88,13 +100,22 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   const [selectedNeighbourhood, setSelectedNeighbourhood] = useState<string | null>(init.neighbourhood);
   const [selectedYear, setSelectedYear] = useState<number | null>(init.selectedYear);
   const [compareYear, setCompareYear] = useState<number | null>(init.compareYear);
+  const [compareArea, setCompareArea] = useState<string | null>(init.compareArea);
   const [provenanceOpen, setProvenanceOpen] = useState(false);
   const [twinSoonOpen, setTwinSoonOpen] = useState(initialShowTwinSoon);
+  const [reportCardOpen, setReportCardOpen] = useState(false);
+  const [reportCardData, setReportCardData] = useState<AreaReportCardResponse | null>(null);
+  const [reportCardLoading, setReportCardLoading] = useState(false);
+  const [areaCompareData, setAreaCompareData] = useState<AreaCompareResponse | null>(null);
+  const [areaCompareLoading, setAreaCompareLoading] = useState(false);
+  const [locateMessage, setLocateMessage] = useState<string | null>(null);
 
   const [meta, setMeta] = useState<DashboardMeta | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [roads, setRoads] = useState<RoadsResponse | null>(null);
   const [transit, setTransit] = useState<TransitResponse | null>(null);
+  const [safety, setSafety] = useState<SafetyResponse | null>(null);
+  const [housing, setHousing] = useState<HousingResponse | null>(null);
   const [waste, setWaste] = useState<WasteResponse | null>(null);
   const [infra, setInfra] = useState<InfrastructureResponse | null>(null);
   const [hospitals, setHospitals] = useState<HospitalsResponse | null>(null);
@@ -133,8 +154,10 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
       url.searchParams.delete('year');
       url.searchParams.delete('compareYear');
     }
+    if (compareArea) url.searchParams.set('compareArea', compareArea);
+    else url.searchParams.delete('compareArea');
     window.history.replaceState(null, '', url.toString());
-  }, [pillar, selectedWard, selectedNeighbourhood, geoLevel, theme, selectedYear, compareYear]);
+  }, [pillar, selectedWard, selectedNeighbourhood, geoLevel, theme, selectedYear, compareYear, compareArea]);
 
   // Load metadata once (plus on manual refresh)
   useEffect(() => {
@@ -168,6 +191,10 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
           setRoads(await dashboardApi.getRoads(filters, ctrl.signal));
         } else if (pillar === 'transit') {
           setTransit(await dashboardApi.getTransit(filters, ctrl.signal));
+        } else if (pillar === 'safety') {
+          setSafety(await dashboardApi.getSafety(filters, ctrl.signal));
+        } else if (pillar === 'housing') {
+          setHousing(await dashboardApi.getHousing(filters, ctrl.signal));
         } else if (pillar === 'waste') {
           setWaste(await dashboardApi.getWaste(filters, ctrl.signal));
         } else if (pillar === 'infrastructure') {
@@ -215,16 +242,65 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
     return () => ctrl.abort();
   }, [selectedYear, compareYear, selectedWard, selectedNeighbourhood, refreshTick]);
 
+  // Load Civic Report Card when modal is open
+  useEffect(() => {
+    if (!reportCardOpen) return;
+    const ctrl = new AbortController();
+    setReportCardLoading(true);
+    dashboardApi
+      .getReportCard(
+        {
+          ward: selectedNeighbourhood ? null : (selectedWard ?? 10),
+          neighbourhood: selectedNeighbourhood,
+        },
+        ctrl.signal
+      )
+      .then((res) => setReportCardData(res))
+      .catch((err) => {
+        if (err?.name !== 'AbortError') setError(`Failed to load report card: ${err.message}`);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setReportCardLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [reportCardOpen, selectedWard, selectedNeighbourhood, refreshTick]);
+
+  // Load Side-by-Side Area Comparison when active
+  useEffect(() => {
+    if (!compareArea) {
+      setAreaCompareData(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    const isNbhd = Boolean(selectedNeighbourhood);
+    const primary = isNbhd
+      ? selectedNeighbourhood!
+      : String(selectedWard ?? 10);
+    setAreaCompareLoading(true);
+    dashboardApi
+      .compareAreas(isNbhd ? 'neighbourhood' : 'ward', primary, compareArea, ctrl.signal)
+      .then((res) => setAreaCompareData(res))
+      .catch((err) => {
+        if (err?.name !== 'AbortError') setError(`Failed to compare areas: ${err.message}`);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setAreaCompareLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [compareArea, selectedWard, selectedNeighbourhood, refreshTick]);
+
   const handleSelectWard = useCallback((w: number | null) => {
     setSelectedNeighbourhood(null);
     setSelectedWard(w);
     if (w != null) setGeoLevel('ward');
+    else setCompareArea(null);
   }, []);
 
   const handleSelectNeighbourhood = useCallback((n: string | null) => {
     setSelectedWard(null);
     setSelectedNeighbourhood(n);
     if (n) setGeoLevel('neighbourhood');
+    else setCompareArea(null);
   }, []);
 
   const handleSelectPillar = useCallback((next: DashboardPillar) => {
@@ -306,13 +382,17 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
           ? (roads?.kpis ?? [])
           : pillar === 'transit'
             ? (transit?.kpis ?? [])
-            : pillar === 'waste'
-              ? (waste?.kpis ?? [])
-              : pillar === 'infrastructure'
-                ? (infra?.kpis ?? [])
-                : pillar === 'hospitals'
-                  ? (hospitals?.kpis ?? [])
-                  : (parks?.kpis ?? []);
+            : pillar === 'safety'
+              ? (safety?.kpis ?? [])
+              : pillar === 'housing'
+                ? (housing?.kpis ?? [])
+                : pillar === 'waste'
+                  ? (waste?.kpis ?? [])
+                  : pillar === 'infrastructure'
+                    ? (infra?.kpis ?? [])
+                    : pillar === 'hospitals'
+                      ? (hospitals?.kpis ?? [])
+                      : (parks?.kpis ?? []);
     const wardObj = meta?.wards.find((w) => w.ward_number === selectedWard);
     const scopeLabel = selectedNeighbourhood
       ? selectedNeighbourhood
@@ -346,6 +426,8 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
     overview,
     roads,
     transit,
+    safety,
+    housing,
     waste,
     infra,
     hospitals,
@@ -401,15 +483,19 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
       ? overview?.scope.note
       : pillar === 'roads'
         ? roads?.scope.note
-        : pillar === 'waste'
-          ? waste?.scope.note
-          : pillar === 'infrastructure'
-            ? infra?.scope.note
-            : pillar === 'hospitals'
-              ? hospitals?.scope.note
-              : pillar === 'parks'
-                ? parks?.scope.note
-                : undefined;
+        : pillar === 'safety'
+          ? safety?.scope.note
+          : pillar === 'housing'
+            ? housing?.scope.note
+            : pillar === 'waste'
+              ? waste?.scope.note
+              : pillar === 'infrastructure'
+                ? infra?.scope.note
+                : pillar === 'hospitals'
+                  ? hospitals?.scope.note
+                  : pillar === 'parks'
+                    ? parks?.scope.note
+                    : undefined;
 
   return (
     <div className="cd-root" data-theme={theme}>
@@ -442,6 +528,10 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
         compareYear={compareYear}
         onYearChange={handleYearChange}
         onCompareYearsChange={handleCompareYearsChange}
+        compareArea={compareArea}
+        onCompareAreaChange={setCompareArea}
+        onOpenReportCard={() => setReportCardOpen(true)}
+        onLocateMessage={(msg) => setLocateMessage(msg)}
         onRefresh={handleRefresh}
         loading={loading || compareLoading}
         hasAnnualData={pillarYearChoices.length > 0 || !meta}
@@ -465,10 +555,43 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
         />
 
         {error && <div className="cd-error-banner">{error}</div>}
+        {locateMessage && (
+          <div className="cd-note-banner" data-testid="locate-banner">
+            <span>📍 {locateMessage}</span>
+            <button
+              type="button"
+              className="cd-btn cd-btn-sm"
+              style={{ marginLeft: 'auto' }}
+              onClick={() => setLocateMessage(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {activeScopeNote && (
           <div className="cd-note-banner" data-testid="scope-note-banner">
             ℹ️ {activeScopeNote}
           </div>
+        )}
+
+        {compareArea && (
+          <AreaComparePanel
+            data={areaCompareData}
+            loading={areaCompareLoading}
+            theme={theme}
+            onSwapAreas={() => {
+              if (selectedNeighbourhood) {
+                const prev = selectedNeighbourhood;
+                setSelectedNeighbourhood(compareArea);
+                setCompareArea(prev);
+              } else {
+                const prev = String(selectedWard ?? 10);
+                setSelectedWard(Number(compareArea) || 10);
+                setCompareArea(prev);
+              }
+            }}
+            onClose={() => setCompareArea(null)}
+          />
         )}
 
         {selectedYear != null && compareYear != null && (
@@ -530,6 +653,34 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
         )}
 
         {pillar === 'transit' && transit && <TransitView data={transit} theme={theme} />}
+
+        {meta && pillar === 'safety' && safety && (
+          <SafetyView
+            data={safety}
+            meta={meta}
+            theme={theme}
+            geoLevel={geoLevel}
+            onGeoLevelChange={setGeoLevel}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
+            selectedNeighbourhood={selectedNeighbourhood}
+            onSelectNeighbourhood={handleSelectNeighbourhood}
+          />
+        )}
+
+        {meta && pillar === 'housing' && housing && (
+          <HousingView
+            data={housing}
+            meta={meta}
+            theme={theme}
+            geoLevel={geoLevel}
+            onGeoLevelChange={setGeoLevel}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
+            selectedNeighbourhood={selectedNeighbourhood}
+            onSelectNeighbourhood={handleSelectNeighbourhood}
+          />
+        )}
 
         {meta && pillar === 'waste' && waste && (
           <WasteView
@@ -607,6 +758,14 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
         open={provenanceOpen}
         datasets={meta?.datasets ?? []}
         onClose={() => setProvenanceOpen(false)}
+      />
+
+      <ReportCardPanel
+        open={reportCardOpen}
+        data={reportCardData}
+        loading={reportCardLoading}
+        theme={theme}
+        onClose={() => setReportCardOpen(false)}
       />
 
       {twinSoonOpen && <TwinComingSoonModal onClose={() => setTwinSoonOpen(false)} />}

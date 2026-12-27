@@ -7,6 +7,8 @@ export type DashboardPillar =
   | 'overview'
   | 'roads'
   | 'transit'
+  | 'safety'
+  | 'housing'
   | 'waste'
   | 'infrastructure'
   | 'hospitals'
@@ -168,6 +170,9 @@ export interface YearCompareResponse {
     infrastructure: YearCompareMonthlyPoint[];
     infrastructure_open?: YearCompareMonthlyPoint[];
     hospitals_er?: YearCompareMonthlyPoint[];
+    safety?: YearCompareMonthlyPoint[];
+    housing_homeless?: YearCompareMonthlyPoint[];
+    housing_moved?: YearCompareMonthlyPoint[];
   };
 }
 
@@ -613,4 +618,201 @@ export interface AskCivicResponse {
   sources: string[];
   navigate: AskCivicNavigation | null;
   follow_ups: string[];
+}
+
+export interface SafetyResponse {
+  pillar: 'safety';
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  annual_trend: Array<{
+    year: number;
+    total: number;
+    assault: number;
+    auto_theft: number;
+    break_enter: number;
+    robbery: number;
+    theft_over: number;
+  }>;
+  monthly_trend: Array<{
+    month: string;
+    total: number;
+    assault: number;
+    auto_theft: number;
+    break_enter: number;
+    robbery: number;
+  }>;
+  by_category: Array<{ name: string; value: number }>;
+  by_premises: Array<{ name: string; value: number }>;
+  by_ward: Array<{
+    ward_number: number;
+    ward_name: string;
+    incident_count: number;
+    assault: number;
+    auto_theft: number;
+    break_enter: number;
+  }>;
+  by_neighbourhood: Array<{
+    neighbourhood_name: string;
+    incident_count: number;
+    assault: number;
+    auto_theft: number;
+    break_enter: number;
+  }>;
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface HousingResponse {
+  pillar: 'housing';
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  shelter_monthly: Array<{
+    period: string;
+    actively_homeless: number;
+    newly_identified: number;
+    moved_to_housing: number;
+    returned_from_housing: number;
+    returned_to_shelter: number;
+    age_under_16: number;
+    age_16_24: number;
+    age_25_34: number;
+    age_35_44: number;
+    age_45_54: number;
+    age_55_64: number;
+    age_65_over: number;
+  }>;
+  shelter_by_group: Array<{
+    group_name: string;
+    actively_homeless: number;
+    newly_identified: number;
+    moved_to_housing: number;
+  }>;
+  social_quarterly: Array<{
+    quarter: string;
+    year: number;
+    quarter_num: number;
+    subsidized_units: number | null;
+    affordable_units: number | null;
+  }>;
+  pipeline_by_status: Array<{ name: string; projects: number; affordable_homes: number }>;
+  pipeline_by_ward: Array<{
+    ward_number: number;
+    ward_name: string;
+    projects: number;
+    affordable_homes: number;
+    rgi_homes: number;
+    supportive_homes: number;
+  }>;
+  pipeline_by_neighbourhood: Array<{
+    neighbourhood_name: string;
+    projects: number;
+    affordable_homes: number;
+    rgi_homes: number;
+  }>;
+  projects_table: Array<{
+    project_id: string;
+    address: string;
+    status: string;
+    ward_number: number | null;
+    neighbourhood_name: string | null;
+    affordable_homes: number;
+    rent_controlled_homes: number;
+    rgi_homes: number;
+    supportive_homes: number;
+    lon: number | null;
+    lat: number | null;
+  }>;
+  map_points: MapPointFeature[];
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface LocateAreaResponse {
+  matched: boolean;
+  match_type: string;
+  query: string;
+  resolved_label: string | null;
+  lon: number | null;
+  lat: number | null;
+  ward_number: number | null;
+  ward_name: string | null;
+  neighbourhood_name: string | null;
+  area_code: string | null;
+  message: string;
+}
+
+export interface ReportCardMetric {
+  id: string;
+  pillar: DashboardPillar;
+  label: string;
+  value: number;
+  display_value: string;
+  toronto_avg: number;
+  display_avg: string;
+  rank: number;
+  total_areas: number;
+  percentile: number;
+  higher_is_better: boolean | null;
+  note: string;
+}
+
+export interface AreaReportCardResponse {
+  level: 'ward' | 'neighbourhood';
+  area_label: string;
+  ward_number: number | null;
+  neighbourhood_name: string | null;
+  area_km2: number;
+  total_areas: number;
+  overall_score: number;
+  metrics: ReportCardMetric[];
+  strengths: string[];
+  watch_areas: string[];
+  sources: string[];
+}
+
+export interface AreaCompareMetricRow {
+  id: string;
+  pillar: DashboardPillar;
+  label: string;
+  value_a: number;
+  value_b: number;
+  display_a: string;
+  display_b: string;
+  rank_a: number;
+  rank_b: number;
+  percentile_a: number;
+  percentile_b: number;
+  diff: number;
+  higher_is_better: boolean | null;
+}
+
+export interface AreaCompareResponse {
+  level: 'ward' | 'neighbourhood';
+  area_a: string;
+  area_b: string;
+  label_a: string;
+  label_b: string;
+  area_km2_a: number;
+  area_km2_b: number;
+  total_areas: number;
+  metrics: AreaCompareMetricRow[];
+  sources: string[];
+}
+
+export interface TrafficCameraItem {
+  camera_id: string;
+  number: string;
+  name: string;
+  main_road: string | null;
+  cross_road: string | null;
+  district: string | null;
+  image_url: string;
+  direction_views: Record<string, string>;
+  lon: number;
+  lat: number;
+  updated_at?: string | null;
+}
+
+export interface TrafficCamerasResponse {
+  total: number;
+  returned: number;
+  rows: TrafficCameraItem[];
 }

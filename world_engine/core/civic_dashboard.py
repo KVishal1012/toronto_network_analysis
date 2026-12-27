@@ -392,8 +392,33 @@ def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
             )
             er_years = [int(r["y"]) for r in cur.fetchall()]
 
+            safety_years: list[int] = []
+            cur.execute("SELECT to_regclass('public.civic_safety_monthly') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    "SELECT DISTINCT year::int AS y FROM civic_safety_monthly WHERE year >= %s ORDER BY y DESC",
+                    (MIN_DASHBOARD_YEAR,),
+                )
+                safety_years = [int(r["y"]) for r in cur.fetchall()]
+
+            housing_years: list[int] = []
+            cur.execute("SELECT to_regclass('public.civic_shelter_flow') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    "SELECT DISTINCT year::int AS y FROM civic_shelter_flow WHERE year >= %s ORDER BY y DESC",
+                    (MIN_DASHBOARD_YEAR,),
+                )
+                housing_years = [int(r["y"]) for r in cur.fetchall()]
+
             available_years = sorted(
-                set(ksi_years) | set(ttc_years) | set(ridership_years) | set(sr_years) | set(ems_years) | set(er_years),
+                set(ksi_years)
+                | set(ttc_years)
+                | set(ridership_years)
+                | set(sr_years)
+                | set(ems_years)
+                | set(er_years)
+                | set(safety_years)
+                | set(housing_years),
                 reverse=True,
             )
             pillar_years = {
@@ -404,6 +429,8 @@ def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
                 "infrastructure": sorted(set(sr_years) | set(wm_years_recent), reverse=True),
                 "hospitals": sorted(set(ems_years) | set(er_years), reverse=True),
                 "parks": [],
+                "safety": safety_years,
+                "housing": housing_years,
             }
 
             ksi_yr = {"mn": min(ksi_years) if ksi_years else None, "mx": max(ksi_years) if ksi_years else None}
@@ -2665,6 +2692,78 @@ def get_year_comparison(
                 if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
                     rider_monthly[mo][y] += rides
 
+            # 9. Public Safety (TPS Major Crime Indicators)
+            cov_safety: set[int] = set()
+            safety_agg: dict[int, int] = {y: 0 for y in years}
+            safety_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            cur.execute("SELECT to_regclass('public.civic_safety_monthly') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cov_safety = _covered("SELECT DISTINCT year::int AS y FROM civic_safety_monthly WHERE year = ANY(%s)")
+                if nbhd_name or ward_number is not None:
+                    cur.execute(
+                        """
+                        SELECT year::int AS yr, SUM(incident_count)::int AS cnt
+                        FROM civic_safety_neighbourhood_annual
+                        WHERE year = ANY(%s)
+                          AND ((%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                            OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int)))
+                        GROUP BY year
+                        """,
+                        (yr_list, nbhd_name, nbhd_name, nbhd_name, ward_number, ward_number),
+                    )
+                    for r in cur.fetchall():
+                        safety_agg[int(r["yr"])] = int(r["cnt"] or 0)
+                cur.execute(
+                    """
+                    SELECT year::int AS yr, month::int AS mo, SUM(incident_count)::int AS cnt
+                    FROM civic_safety_monthly
+                    WHERE year = ANY(%s)
+                    GROUP BY year, month
+                    """,
+                    (yr_list,),
+                )
+                for r in cur.fetchall():
+                    y = int(r["yr"])
+                    mo = int(r["mo"]) if r.get("mo") is not None else 0
+                    cnt = int(r["cnt"] or 0)
+                    if not (nbhd_name or ward_number is not None) and y in safety_agg:
+                        safety_agg[y] += cnt
+                    if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
+                        safety_monthly[mo][y] += cnt
+
+            # 10. Housing & Shelter System Flow (citywide monthly)
+            cov_housing: set[int] = set()
+            homeless_monthly: dict[int, dict[int, int | None]] = {m: {int(year_a): None, int(year_b): None} for m in range(1, 13)}
+            moved_monthly = {m: {int(year_a): 0, int(year_b): 0} for m in range(1, 13)}
+            homeless_avg: dict[int, int | None] = {y: None for y in years}
+            moved_tot: dict[int, int] = {y: 0 for y in years}
+            cur.execute("SELECT to_regclass('public.civic_shelter_flow') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cov_housing = _covered("SELECT DISTINCT year::int AS y FROM civic_shelter_flow WHERE year = ANY(%s)")
+                cur.execute(
+                    """
+                    SELECT year::int AS yr, month::int AS mo, actively_homeless, moved_to_housing
+                    FROM civic_shelter_flow
+                    WHERE population_group = 'All Population' AND year = ANY(%s)
+                    """,
+                    (yr_list,),
+                )
+                h_vals: dict[int, list[int]] = {y: [] for y in years}
+                for r in cur.fetchall():
+                    y = int(r["yr"])
+                    mo = int(r["mo"]) if r.get("mo") is not None else 0
+                    ah = int(r["actively_homeless"] or 0)
+                    mv = int(r["moved_to_housing"] or 0)
+                    if y in h_vals:
+                        h_vals[y].append(ah)
+                        moved_tot[y] += mv
+                    if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
+                        homeless_monthly[mo][y] = ah
+                        moved_monthly[mo][y] += mv
+                for y, vals in h_vals.items():
+                    if vals:
+                        homeless_avg[y] = int(round(sum(vals) / len(vals)))
+
     metrics = [
         _compare_metric(
             "roads_ksi",
@@ -2818,6 +2917,36 @@ def get_year_comparison(
             "16 Toronto EDs",
             decimals=2,
         ),
+        _compare_metric(
+            "safety_total",
+            "safety",
+            "Major Crime Incidents",
+            "",
+            safety_agg[year_a] if year_a in cov_safety else None,
+            safety_agg[year_b] if year_b in cov_safety else None,
+            "down",
+            scope_label_hint := (nbhd_name or (f"Ward {ward_number}" if ward_number is not None else "All Toronto")),
+        ),
+        _compare_metric(
+            "housing_homeless",
+            "housing",
+            "Avg Actively Homeless",
+            "",
+            homeless_avg[year_a] if year_a in cov_housing else None,
+            homeless_avg[year_b] if year_b in cov_housing else None,
+            "down",
+            "All Toronto",
+        ),
+        _compare_metric(
+            "housing_moved",
+            "housing",
+            "Moved to Permanent Housing",
+            "",
+            moved_tot[year_a] if year_a in cov_housing else None,
+            moved_tot[year_b] if year_b in cov_housing else None,
+            "up",
+            "All Toronto",
+        ),
     ]
 
     def _build_monthly(src: dict[int, dict[int, int]], cov: set[int]) -> list[dict[str, Any]]:
@@ -2864,5 +2993,15 @@ def get_year_comparison(
                 }
                 for m in range(1, 13)
             ],
+            "safety": _build_monthly(safety_monthly, cov_safety),
+            "housing_homeless": [
+                {
+                    "month": _MONTH_LABELS[m - 1],
+                    "value_a": homeless_monthly[m][year_a] if year_a in cov_housing else None,
+                    "value_b": homeless_monthly[m][year_b] if year_b in cov_housing else None,
+                }
+                for m in range(1, 13)
+            ],
+            "housing_moved": _build_monthly(moved_monthly, cov_housing),
         },
     }

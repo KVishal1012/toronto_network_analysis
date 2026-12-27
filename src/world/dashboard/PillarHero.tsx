@@ -6,9 +6,11 @@ import {
   Building2,
   Calendar,
   HeartPulse,
+  Home,
   LayoutDashboard,
   MapPin,
   Route,
+  ShieldAlert,
   ShieldCheck,
   TrainFront,
   Trash2,
@@ -40,6 +42,18 @@ const PILLAR_HERO_META: Record<DashboardPillar, PillarHeroMeta> = {
     subtitle:
       'Subway, bus, streetcar, and LRT delay patterns alongside monthly ridership targets and live Bike Share capacity.',
     icon: TrainFront,
+  },
+  safety: {
+    title: 'Public Safety & Crime Indicators',
+    subtitle:
+      'Toronto Police Service major crime indicator trends across 158 neighbourhoods, 25 wards, and premises types.',
+    icon: ShieldAlert,
+  },
+  housing: {
+    title: 'Housing Pipeline & Shelter System',
+    subtitle:
+      'Affordable rental housing pipeline projects, active social housing stock, and monthly shelter system transitions.',
+    icon: Home,
   },
   waste: {
     title: 'Solid Waste & Diversion',

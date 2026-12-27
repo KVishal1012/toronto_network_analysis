@@ -22,7 +22,7 @@ from world_engine.core.civic_dashboard import (
 from world_engine.core.er_wait_times import TORONTO_ED_HOSPITALS, get_er_wait_times_summary
 from world_engine.db import get_connection
 
-_VALID_PILLARS = {"overview", "roads", "transit", "waste", "infrastructure", "hospitals", "parks"}
+_VALID_PILLARS = {"overview", "roads", "transit", "waste", "infrastructure", "hospitals", "parks", "safety", "housing"}
 
 _STOPWORDS = {
     "north", "south", "east", "west", "york", "toronto", "ward", "park", "centre", "center",
@@ -1091,6 +1091,109 @@ def _handle_ranking(
             "follow_ups": ["Which hospital has the shortest ER wait time?"],
         }
 
+    if any(k in q_low for k in ("crime", "safety", "assault", "auto theft", "robbery", "break and enter", "safest")):
+        cur.execute("SELECT to_regclass('public.civic_safety_neighbourhood_annual') AS reg")
+        if (cur.fetchone() or {}).get("reg"):
+            yr_cond = "AND s.year = %s" if yr and 2016 <= yr <= 2026 else "AND s.year >= 2016"
+            yr_lbl = str(yr) if (yr and 2016 <= yr <= 2026) else "2016–present"
+            s_params: tuple[Any, ...] = (yr,) if (yr and 2016 <= yr <= 2026) else ()
+            if use_nbhd:
+                cur.execute(
+                    f"""
+                    SELECT n.area_name AS area,
+                           COALESCE(SUM(s.incident_count), 0)::int AS total
+                    FROM toronto_neighbourhoods n
+                    LEFT JOIN civic_safety_neighbourhood_annual s ON s.neighbourhood_name = n.area_name {yr_cond}
+                    GROUP BY n.area_name ORDER BY total {order_dir} LIMIT 10
+                    """,
+                    s_params,
+                )
+                rows = cur.fetchall()
+                top = rows[0]
+                return {
+                    "question": question,
+                    "intent": "ranking_neighbourhoods",
+                    "headline": f"Neighbourhood Ranking: Major Crime Indicators ({yr_lbl})",
+                    "answer": f"{top['area']} recorded {_fmt_int(top['total'])} major crime incidents ({yr_lbl}).",
+                    "highlights": [
+                        {"label": "#1 Neighbourhood", "value": str(top["area"]), "detail": yr_lbl},
+                        {"label": "Major Crime Incidents", "value": _fmt_int(top["total"]), "detail": "TPS 5 core categories"},
+                    ],
+                    "table": {
+                        "title": f"Top 5 Neighbourhoods ({yr_lbl})",
+                        "columns": ["Neighbourhood", "Major Crime Incidents"],
+                        "rows": [[str(r["area"]), _fmt_int(r["total"])] for r in rows[:5]],
+                    },
+                    "sources": [f"Toronto Police Service Major Crime Indicators ({yr_lbl})"],
+                    "navigate": {"label": f"Inspect {top['area']} in Safety", "pillar": "safety", "ward": None, "neighbourhood": str(top["area"]), "year": yr if (yr and 2016 <= yr <= 2026) else None, "compare_year": None},
+                    "follow_ups": ["Summarize Public Safety trends citywide", "Compare Ward 10 vs Ward 14"],
+                }
+
+            cur.execute(
+                f"""
+                SELECT w.ward_number, w.ward_name,
+                       COALESCE(SUM(s.incident_count), 0)::int AS total
+                FROM toronto_wards w
+                LEFT JOIN civic_safety_neighbourhood_annual s ON s.ward_number = w.ward_number {yr_cond}
+                GROUP BY w.ward_number, w.ward_name ORDER BY total {order_dir} LIMIT 10
+                """,
+                s_params,
+            )
+            rows = cur.fetchall()
+            top = rows[0]
+            return {
+                "question": question,
+                "intent": "ranking_wards",
+                "headline": f"Ward Ranking: Major Crime Indicators ({yr_lbl})",
+                "answer": f"Ward {top['ward_number']} ({top['ward_name']}) recorded {_fmt_int(top['total'])} major crime incidents ({yr_lbl}).",
+                "highlights": [
+                    {"label": "#1 Ward", "value": f"Ward {top['ward_number']}", "detail": str(top["ward_name"])},
+                    {"label": "Major Crime Incidents", "value": _fmt_int(top["total"]), "detail": yr_lbl},
+                ],
+                "table": {
+                    "title": f"Top 5 Wards by Major Crime ({yr_lbl})",
+                    "columns": ["Ward", "Major Crime Incidents"],
+                    "rows": [[f"W{r['ward_number']} · {r['ward_name']}", _fmt_int(r["total"])] for r in rows[:5]],
+                },
+                "sources": [f"Toronto Police Service Major Crime Indicators ({yr_lbl})"],
+                "navigate": {"label": f"Inspect Ward {top['ward_number']} in Safety", "pillar": "safety", "ward": int(top["ward_number"]), "neighbourhood": None, "year": yr if (yr and 2016 <= yr <= 2026) else None, "compare_year": None},
+                "follow_ups": ["Summarize Public Safety trends citywide", "Which ward has the most affordable housing?"],
+            }
+
+    if any(k in q_low for k in ("housing", "affordable", "shelter", "homeless", "rgi")):
+        cur.execute("SELECT to_regclass('public.civic_affordable_housing_pipeline') AS reg")
+        if (cur.fetchone() or {}).get("reg"):
+            cur.execute(
+                f"""
+                SELECT w.ward_number, w.ward_name,
+                       COALESCE(SUM(p.affordable_homes), 0)::int AS homes,
+                       COUNT(p.project_id)::int AS projects
+                FROM toronto_wards w
+                LEFT JOIN civic_affordable_housing_pipeline p ON p.ward_number = w.ward_number
+                GROUP BY w.ward_number, w.ward_name ORDER BY homes {order_dir} LIMIT 10
+                """
+            )
+            rows = cur.fetchall()
+            top = rows[0]
+            return {
+                "question": question,
+                "intent": "ranking_wards",
+                "headline": "Ward Ranking: Affordable Housing Pipeline",
+                "answer": f"Ward {top['ward_number']} ({top['ward_name']}) has {_fmt_int(top['homes'])} approved/completed affordable homes across {top['projects']} pipeline projects.",
+                "highlights": [
+                    {"label": "#1 Ward", "value": f"Ward {top['ward_number']}", "detail": str(top["ward_name"])},
+                    {"label": "Affordable Homes", "value": _fmt_int(top["homes"]), "detail": f"{top['projects']} pipeline projects"},
+                ],
+                "table": {
+                    "title": "Top 5 Wards by Affordable Housing Pipeline",
+                    "columns": ["Ward", "Affordable Homes", "Projects"],
+                    "rows": [[f"W{r['ward_number']} · {r['ward_name']}", _fmt_int(r["homes"]), _fmt_int(r["projects"])] for r in rows[:5]],
+                },
+                "sources": ["City of Toronto Affordable Housing Pipeline"],
+                "navigate": {"label": f"Inspect Ward {top['ward_number']} in Housing", "pillar": "housing", "ward": int(top["ward_number"]), "neighbourhood": None, "year": None, "compare_year": None},
+                "follow_ups": ["Summarize Toronto shelter flow and housing pipeline"],
+            }
+
     # Default ranking: Collisions (Ward or Neighbourhood, optional single year)
     yr_cond = "AND k.year = %s" if yr and 2016 <= yr <= 2026 else "AND k.year >= 2016"
     yr_lbl = str(yr) if (yr and 2016 <= yr <= 2026) else "2016–present"
@@ -1389,6 +1492,76 @@ def _handle_pillar_summary(
             "navigate": {"label": "Open Infrastructure View", "pillar": "infrastructure", "ward": eff_ward, "neighbourhood": eff_nbhd, "year": yr_filter, "compare_year": None},
             "follow_ups": ["Which ward has the most 311 requests?", "Compare Ward 10 vs Ward 14"],
         }
+
+    # Public Safety summary (TPS Major Crime Indicators)
+    if any(k in q_low for k in ("crime", "safety", "assault", "auto theft", "robbery", "break and enter")) or active_pillar == "safety":
+        cur.execute("SELECT to_regclass('public.civic_safety_monthly') AS reg")
+        if (cur.fetchone() or {}).get("reg"):
+            yc = "WHERE year = %s" if yr_filter else "WHERE year >= 2016"
+            params = (yr_filter,) if yr_filter else ()
+            cur.execute(
+                f"SELECT category, SUM(incident_count)::int AS cnt FROM civic_safety_monthly {yc} GROUP BY category ORDER BY cnt DESC",
+                params,
+            )
+            cats = cur.fetchall()
+            tot = sum(int(r["cnt"]) for r in cats)
+            yr_lbl = str(yr_filter) if yr_filter else "2016–present"
+            top_cat = cats[0] if cats else None
+            return {
+                "question": question,
+                "intent": "pillar_summary",
+                "headline": f"Toronto Public Safety — Major Crime Indicators ({yr_lbl})",
+                "answer": (
+                    f"Across {yr_lbl}, Toronto Police Service recorded {_fmt_int(tot)} major crime incidents citywide"
+                    + (f", led by {top_cat['category']} ({_fmt_int(top_cat['cnt'])})." if top_cat else ".")
+                ),
+                "highlights": [
+                    {"label": "Total Incidents", "value": _fmt_int(tot), "detail": yr_lbl},
+                    *[{"label": str(c["category"]), "value": _fmt_int(c["cnt"]), "detail": yr_lbl} for c in cats[:3]],
+                ],
+                "table": {
+                    "title": f"Major Crime Breakdown ({yr_lbl})",
+                    "columns": ["Category", "Incidents"],
+                    "rows": [[str(c["category"]), _fmt_int(c["cnt"])] for c in cats],
+                },
+                "sources": [f"Toronto Police Service Major Crime Indicators ({yr_lbl})"],
+                "navigate": {"label": "Open Safety View", "pillar": "safety", "ward": eff_ward, "neighbourhood": eff_nbhd, "year": yr_filter, "compare_year": None},
+                "follow_ups": ["Which ward had the most crime incidents in 2025?", "Which neighbourhood had the fewest crime incidents?"],
+            }
+
+    # Housing & Shelter summary
+    if any(k in q_low for k in ("housing", "shelter", "homeless", "affordable", "rent-controlled", "rgi")) or active_pillar == "housing":
+        cur.execute("SELECT to_regclass('public.civic_shelter_flow') AS reg")
+        if (cur.fetchone() or {}).get("reg"):
+            cur.execute(
+                """
+                SELECT period_key, actively_homeless, newly_identified, moved_to_housing
+                FROM civic_shelter_flow WHERE population_group = 'All Population'
+                ORDER BY period_key DESC LIMIT 1
+                """
+            )
+            sh = cur.fetchone() or {}
+            cur.execute("SELECT COALESCE(SUM(affordable_homes), 0)::int AS homes, COUNT(*)::int AS projs FROM civic_affordable_housing_pipeline")
+            hp = cur.fetchone() or {"homes": 0, "projs": 0}
+            return {
+                "question": question,
+                "intent": "pillar_summary",
+                "headline": "Toronto Housing Pipeline & Shelter System Flow",
+                "answer": (
+                    f"In {sh.get('period_key') or 'latest reporting'}, {_fmt_int(sh.get('actively_homeless'))} people were actively homeless in Toronto "
+                    f"({_fmt_int(sh.get('moved_to_housing'))} moved to permanent housing vs {_fmt_int(sh.get('newly_identified'))} newly identified). "
+                    f"The City's Affordable Housing Pipeline tracks {_fmt_int(hp['homes'])} affordable homes across {_fmt_int(hp['projs'])} projects."
+                ),
+                "highlights": [
+                    {"label": "Actively Homeless", "value": _fmt_int(sh.get("actively_homeless")), "detail": str(sh.get("period_key") or "Latest")},
+                    {"label": "Moved to Housing", "value": _fmt_int(sh.get("moved_to_housing")), "detail": "Latest month"},
+                    {"label": "Affordable Pipeline", "value": _fmt_int(hp["homes"]), "detail": f"{_fmt_int(hp['projs'])} projects"},
+                ],
+                "table": None,
+                "sources": ["City of Toronto Shelter System Flow & Affordable Housing Pipeline"],
+                "navigate": {"label": "Open Housing View", "pillar": "housing", "ward": eff_ward, "neighbourhood": eff_nbhd, "year": yr_filter, "compare_year": None},
+                "follow_ups": ["Which ward has the most affordable housing?"],
+            }
 
     # Roads / Traffic Volumes / Cycling summary
     if any(k in q_low for k in ("busiest", "corridor", "traffic", "road", "collision", "cycling", "bike")) or active_pillar == "roads":

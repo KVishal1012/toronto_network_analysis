@@ -417,3 +417,131 @@ def test_bikeshare_ebikes_dynamic_cameras_and_serverless_schedule_sync(monkeypat
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM open_data_sync_runs WHERE run_id = %s", (run_id,))
             conn.commit()
+
+
+def test_phase2_safety_housing_locate_report_card_compare_cameras_and_weekly_sync(monkeypatch) -> None:
+    from api.index import app as vercel_app
+    from api.sync_weekly import app as weekly_sync_app
+    from world_engine.core import serverless_sync
+    from world_engine.db import get_connection
+
+    v_client = TestClient(vercel_app)
+
+    # 1. Public Safety (/v1/dashboard/safety) — citywide, single-year & neighbourhood + Vercel parity
+    r_saf = client.get("/v1/dashboard/safety")
+    assert r_saf.status_code == 200, r_saf.text
+    saf = r_saf.json()
+    json.dumps(saf, allow_nan=False)
+    assert saf["pillar"] == "safety"
+    assert saf["kpis"] and saf["monthly_trend"] and saf["by_category"] and saf["by_premises"]
+    assert len(saf["by_ward"]) == 25
+    assert len(saf["by_neighbourhood"]) == 158
+    r_saf_nbhd = client.get("/v1/dashboard/safety?neighbourhood=Yonge-Eglinton&year_from=2024&year_to=2024")
+    assert r_saf_nbhd.status_code == 200
+    assert r_saf_nbhd.json()["scope"]["neighbourhood"] == "Yonge-Eglinton"
+    assert v_client.get("/v1/dashboard/safety?ward=10").status_code == 200
+
+    # 2. Housing & Shelter (/v1/dashboard/housing) — citywide, ward & Vercel parity
+    r_hsg = client.get("/v1/dashboard/housing")
+    assert r_hsg.status_code == 200, r_hsg.text
+    hsg = r_hsg.json()
+    json.dumps(hsg, allow_nan=False)
+    assert hsg["pillar"] == "housing"
+    assert hsg["kpis"] and hsg["shelter_monthly"] and hsg["social_quarterly"]
+    assert len(hsg["pipeline_by_ward"]) == 25
+    assert hsg["map_points"]
+    assert v_client.get("/v1/dashboard/housing?ward=10").status_code == 200
+
+    # 3. Find My Neighbourhood / Ward (/v1/dashboard/locate)
+    r_loc_w = client.get("/v1/dashboard/locate", params={"q": "Ward 10"})
+    assert r_loc_w.status_code == 200
+    assert r_loc_w.json()["matched"] is True
+    assert r_loc_w.json()["ward_number"] == 10
+
+    r_loc_n = v_client.get("/v1/dashboard/locate", params={"q": "Yonge-Eglinton"})
+    assert r_loc_n.status_code == 200
+    loc_n = r_loc_n.json()
+    assert loc_n["matched"] is True
+    assert loc_n["neighbourhood_name"] == "Yonge-Eglinton"
+
+    # 4. 8-Domain Report Card (/v1/dashboard/report-card)
+    r_rc_w = client.get("/v1/dashboard/report-card", params={"ward": 10})
+    assert r_rc_w.status_code == 200
+    rc_w = r_rc_w.json()
+    json.dumps(rc_w, allow_nan=False)
+    assert rc_w["level"] == "ward"
+    assert rc_w["ward_number"] == 10
+    assert len(rc_w["metrics"]) == 8
+
+    r_rc_n = v_client.get("/v1/dashboard/report-card", params={"neighbourhood": "Yonge-Eglinton"})
+    assert r_rc_n.status_code == 200
+    rc_n = r_rc_n.json()
+    assert rc_n["level"] == "neighbourhood"
+    assert rc_n["neighbourhood_name"] == "Yonge-Eglinton"
+    assert len(rc_n["metrics"]) == 8
+
+    # 5. Side-by-Side Area Comparison (/v1/dashboard/compare-areas)
+    r_cmp = client.get("/v1/dashboard/compare-areas", params={"level": "ward", "area_a": "10", "area_b": "14"})
+    assert r_cmp.status_code == 200
+    cmp_d = r_cmp.json()
+    json.dumps(cmp_d, allow_nan=False)
+    assert cmp_d["level"] == "ward"
+    assert len(cmp_d["metrics"]) == 8
+    assert v_client.get("/v1/dashboard/compare-areas", params={"level": "ward", "area_a": "10", "area_b": "14"}).status_code == 200
+
+    # 6. Traffic Cameras Serverless Parity (/v1/civic/traffic-cameras)
+    r_cam_main = client.get("/v1/civic/traffic-cameras", params={"limit": 5})
+    r_cam_vercel = v_client.get("/v1/civic/traffic-cameras", params={"limit": 5})
+    assert r_cam_main.status_code == 200
+    assert r_cam_vercel.status_code == 200
+    assert len(r_cam_vercel.json()["rows"]) == 5
+
+    # 7. Ask ASTER Civic Phase 2 Public Safety & Housing Grounded Q&A
+    r_qa_saf = client.get("/v1/dashboard/ask", params={"q": "What are the major crime trends in Toronto?"})
+    assert r_qa_saf.status_code == 200
+    qa_saf = r_qa_saf.json()
+    assert qa_saf["intent"] == "pillar_summary"
+    assert qa_saf["navigate"]["pillar"] == "safety"
+
+    r_qa_hsg = client.get("/v1/dashboard/ask", params={"q": "What is the current affordable housing pipeline?"})
+    assert r_qa_hsg.status_code == 200
+    qa_hsg = r_qa_hsg.json()
+    assert qa_hsg["intent"] == "pillar_summary"
+    assert qa_hsg["navigate"]["pillar"] == "housing"
+
+    # 8. Weekly Schedule Worker (api/sync_weekly.py) execution & executionId deduplication
+    monkeypatch.setattr(
+        serverless_sync,
+        "sync_public_safety_tps",
+        lambda dsn=None: {"dataset": "toronto-tps-major-crime", "monthly_rows": 645},
+    )
+    monkeypatch.setattr(
+        serverless_sync,
+        "sync_housing_toronto",
+        lambda dsn=None: {"shelter_rows": 820, "pipeline_projects": 284},
+    )
+    monkeypatch.setattr(
+        serverless_sync,
+        "_refresh_ckan_metadata_receipts",
+        lambda cur: ["toronto-ksi-collisions", "toronto-ttc-subway-delays"],
+    )
+    w_client = TestClient(weekly_sync_app)
+    exec_id = "test_weekly_exec_idempotent_001"
+    run_id = f"vercel-weekly-{exec_id}"
+    try:
+        rw1 = w_client.post("/", headers={"x-vercel-schedule-execution-id": exec_id})
+        assert rw1.status_code == 200, rw1.text
+        dw1 = rw1.json()
+        assert dw1["status"] == "ok"
+        assert dw1["run_id"] == run_id
+        assert "toronto-tps-major-crime" in dw1["datasets_updated"]
+        assert "toronto-shelter-flow" in dw1["datasets_updated"]
+
+        rw2 = w_client.post("/", headers={"x-vercel-schedule-execution-id": exec_id})
+        assert rw2.status_code == 200
+        assert rw2.json()["status"] == "skipped_duplicate"
+    finally:
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM open_data_sync_runs WHERE run_id = %s", (run_id,))
+            conn.commit()

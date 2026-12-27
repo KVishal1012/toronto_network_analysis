@@ -29,6 +29,8 @@ const PILLAR_TITLES: Record<DashboardPillar, string> = {
   overview: 'City Overview',
   roads: 'Roads & Safety',
   transit: 'Transit & Mobility',
+  safety: 'Public Safety',
+  housing: 'Housing & Shelter',
   waste: 'Waste & Recycling',
   infrastructure: 'Infrastructure & 311',
   hospitals: 'Hospitals & Paramedics',

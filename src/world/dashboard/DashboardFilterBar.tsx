@@ -4,13 +4,16 @@
  */
 import {
   ArrowLeftRight,
+  Award,
   Building2,
   ChevronDown,
   ChevronUp,
   HeartPulse,
+  Home,
   LayoutDashboard,
   RefreshCw,
   Route,
+  ShieldAlert,
   SlidersHorizontal,
   TrainFront,
   Trash2,
@@ -18,12 +21,15 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { FindMyAreaControl } from './FindMyAreaControl';
 import type { DashboardPillar, NeighbourhoodItem, WardFeatureProps } from './dashboardTypes';
 
 const PILLAR_TABS: Array<{ id: DashboardPillar; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'roads', label: 'Roads', icon: Route },
   { id: 'transit', label: 'Transit', icon: TrainFront },
+  { id: 'safety', label: 'Safety', icon: ShieldAlert },
+  { id: 'housing', label: 'Housing', icon: Home },
   { id: 'waste', label: 'Waste', icon: Trash2 },
   { id: 'infrastructure', label: 'Infrastructure', icon: Building2 },
   { id: 'hospitals', label: 'Hospitals', icon: HeartPulse },
@@ -44,6 +50,10 @@ interface DashboardFilterBarProps {
   compareYear: number | null;
   onYearChange: (year: number | null) => void;
   onCompareYearsChange: (yearA: number | null, yearB: number | null) => void;
+  compareArea: string | null;
+  onCompareAreaChange: (area: string | null) => void;
+  onOpenReportCard: () => void;
+  onLocateMessage?: (msg: string) => void;
   onRefresh: () => void;
   loading: boolean;
   hasAnnualData?: boolean;
@@ -65,6 +75,10 @@ export function DashboardFilterBar({
   compareYear,
   onYearChange,
   onCompareYearsChange,
+  compareArea,
+  onCompareAreaChange,
+  onOpenReportCard,
+  onLocateMessage,
   onRefresh,
   loading,
   hasAnnualData = true,
@@ -182,6 +196,81 @@ export function DashboardFilterBar({
               </option>
             ))}
           </select>
+
+          <FindMyAreaControl
+            onSelectWard={onSelectWard}
+            onSelectNeighbourhood={onSelectNeighbourhood}
+            onResolvedMessage={onLocateMessage}
+          />
+
+          <button
+            type="button"
+            className="cd-btn cd-btn-accent"
+            data-testid="report-card-btn"
+            onClick={onOpenReportCard}
+            title="View ranked 8-domain Civic Report Card vs Toronto average"
+          >
+            <Award size={13} /> Report Card
+          </button>
+
+          {compareArea == null ? (
+            <button
+              type="button"
+              className="cd-btn"
+              data-testid="compare-areas-btn"
+              onClick={() => {
+                if (selectedNeighbourhood) {
+                  const alt = neighbourhoods.find((n) => n.area_name !== selectedNeighbourhood)?.area_name || 'Annex';
+                  onCompareAreaChange(alt);
+                } else {
+                  if (selectedWard == null) onSelectWard(10);
+                  onCompareAreaChange(selectedWard === 14 ? '10' : '14');
+                }
+              }}
+              title="Compare any two Wards or Neighbourhoods side by side"
+            >
+              <ArrowLeftRight size={13} /> Compare Areas
+            </button>
+          ) : (
+            <div className="cd-year-group cd-year-group-active">
+              <span className="cd-vs-label">vs</span>
+              {selectedNeighbourhood ? (
+                <select
+                  className="cd-select"
+                  aria-label="Select second comparison neighbourhood"
+                  value={compareArea}
+                  onChange={(e) => onCompareAreaChange(e.target.value)}
+                >
+                  {neighbourhoods.map((n) => (
+                    <option key={n.area_code} value={n.area_name}>
+                      {n.area_name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  className="cd-select"
+                  aria-label="Select second comparison ward"
+                  value={compareArea}
+                  onChange={(e) => onCompareAreaChange(e.target.value)}
+                >
+                  {wards.map((w) => (
+                    <option key={w.ward_number} value={String(w.ward_number)}>
+                      Ward {w.ward_number} — {w.ward_name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                className="cd-btn cd-btn-sm"
+                aria-label="Close area comparison"
+                onClick={() => onCompareAreaChange(null)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
           {activePillar === 'parks' || !hasAnnualData ? (
             <span

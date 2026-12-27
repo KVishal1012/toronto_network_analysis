@@ -13,7 +13,7 @@ from typing import Any
 import psycopg
 from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from world_engine.core.bikeshare_live import get_live_bikeshare_feed
 from world_engine.core.civic_dashboard import (
@@ -28,9 +28,16 @@ from world_engine.core.civic_dashboard import (
     get_sync_status,
     get_year_comparison,
 )
+from world_engine.core.civic_locate import locate_toronto_area
 from world_engine.core.civic_qa import answer_civic_question
+from world_engine.core.civic_report_card import compare_two_areas, get_area_report_card
 from world_engine.core.er_wait_times import get_er_wait_times_summary
 from world_engine.core.live_transit import get_live_ttc_feed
+from world_engine.core.phase2_pillars import get_pillar_housing, get_pillar_safety
+from world_engine.core.serverless_sync import (
+    fetch_camera_snapshot_serverless,
+    list_traffic_cameras_serverless,
+)
 from world_engine.db import get_connection
 
 _DB_ENV_KEYS = (
@@ -250,6 +257,81 @@ def dashboard_parks(
         year_from=year_from,
         year_to=year_to,
     )
+
+
+@app.get("/v1/dashboard/safety")
+def dashboard_safety(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_safety(
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+        year_from=year_from,
+        year_to=year_to,
+    )
+
+
+@app.get("/v1/dashboard/housing")
+def dashboard_housing(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_housing(
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+        year_from=year_from,
+        year_to=year_to,
+    )
+
+
+@app.get("/v1/dashboard/locate")
+def dashboard_locate(q: str = Query(..., min_length=1, max_length=200)) -> dict[str, Any]:
+    return locate_toronto_area(q)
+
+
+@app.get("/v1/dashboard/report-card")
+def dashboard_report_card(
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+) -> dict[str, Any]:
+    return get_area_report_card(ward_number=ward, neighbourhood=neighbourhood)
+
+
+@app.get("/v1/dashboard/compare-areas")
+def dashboard_compare_areas(
+    level: str = Query("ward"),
+    area_a: str = Query(...),
+    area_b: str = Query(...),
+) -> dict[str, Any]:
+    return compare_two_areas(level=level, area_a=area_a, area_b=area_b)
+
+
+@app.get("/v1/civic/traffic-cameras")
+def civic_traffic_cameras(
+    q: str | None = Query(None),
+    limit: int = Query(350, ge=1, le=600),
+) -> dict[str, Any]:
+    return list_traffic_cameras_serverless(q=q, limit=limit)
+
+
+@app.get("/v1/civic/traffic-cameras/{camera_id}/snapshot.jpg")
+def civic_traffic_camera_snapshot(camera_id: str) -> Response:
+    try:
+        raw, ctype = fetch_camera_snapshot_serverless(camera_id)
+        return Response(
+            content=raw,
+            media_type=ctype,
+            headers={"Cache-Control": "public, max-age=15"},
+        )
+    except KeyError as exc:
+        return JSONResponse(status_code=404, content={"error": str(exc)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(status_code=502, content={"error": f"Camera snapshot unavailable: {exc}"})
 
 
 @app.get("/v1/dashboard/sync-status")

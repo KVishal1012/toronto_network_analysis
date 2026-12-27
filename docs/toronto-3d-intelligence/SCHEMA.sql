@@ -955,3 +955,79 @@ CREATE TABLE IF NOT EXISTS civic_park_waste_assets (
 CREATE INDEX IF NOT EXISTS idx_civic_park_waste_ward ON civic_park_waste_assets (ward_number);
 CREATE INDEX IF NOT EXISTS idx_civic_park_waste_nbhd ON civic_park_waste_assets (neighbourhood_name);
 CREATE INDEX IF NOT EXISTS idx_civic_park_waste_geom ON civic_park_waste_assets USING GIST (geom_2952);
+
+-- Phase 2 Civic Pillars: Public Safety (TPS Major Crime Indicators) & Housing/Shelter
+CREATE TABLE IF NOT EXISTS civic_safety_monthly (
+    year INT NOT NULL,
+    month INT NOT NULL,
+    category TEXT NOT NULL,
+    incident_count INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (year, month, category)
+);
+CREATE INDEX IF NOT EXISTS idx_civic_safety_ym ON civic_safety_monthly (year, month);
+
+CREATE TABLE IF NOT EXISTS civic_safety_premises (
+    year INT NOT NULL,
+    premises_type TEXT NOT NULL,
+    incident_count INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (year, premises_type)
+);
+
+CREATE TABLE IF NOT EXISTS civic_safety_neighbourhood_annual (
+    year INT NOT NULL,
+    category TEXT NOT NULL,
+    hood_158 TEXT NOT NULL,
+    neighbourhood_name TEXT NOT NULL,
+    ward_number INT,
+    incident_count INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (year, category, hood_158)
+);
+CREATE INDEX IF NOT EXISTS idx_civic_safety_nbhd_yr ON civic_safety_neighbourhood_annual (neighbourhood_name, year);
+CREATE INDEX IF NOT EXISTS idx_civic_safety_ward_yr ON civic_safety_neighbourhood_annual (ward_number, year);
+
+CREATE TABLE IF NOT EXISTS civic_shelter_flow (
+    period_key TEXT NOT NULL,
+    year INT NOT NULL,
+    month INT NOT NULL,
+    population_group TEXT NOT NULL,
+    actively_homeless INT NOT NULL DEFAULT 0,
+    newly_identified INT NOT NULL DEFAULT 0,
+    moved_to_housing INT NOT NULL DEFAULT 0,
+    returned_from_housing INT NOT NULL DEFAULT 0,
+    returned_to_shelter INT NOT NULL DEFAULT 0,
+    became_inactive INT NOT NULL DEFAULT 0,
+    age_under_16 INT NOT NULL DEFAULT 0,
+    age_16_24 INT NOT NULL DEFAULT 0,
+    age_25_34 INT NOT NULL DEFAULT 0,
+    age_35_44 INT NOT NULL DEFAULT 0,
+    age_45_54 INT NOT NULL DEFAULT 0,
+    age_55_64 INT NOT NULL DEFAULT 0,
+    age_65_over INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (period_key, population_group)
+);
+CREATE INDEX IF NOT EXISTS idx_civic_shelter_ym ON civic_shelter_flow (year, month);
+
+CREATE TABLE IF NOT EXISTS civic_affordable_housing_pipeline (
+    project_id TEXT PRIMARY KEY,
+    address TEXT NOT NULL,
+    status TEXT NOT NULL,
+    ward_number INT,
+    neighbourhood_name TEXT,
+    affordable_homes INT NOT NULL DEFAULT 0,
+    rent_controlled_homes INT NOT NULL DEFAULT 0,
+    rgi_homes INT NOT NULL DEFAULT 0,
+    supportive_homes INT NOT NULL DEFAULT 0,
+    market_rental_homes INT NOT NULL DEFAULT 0,
+    lon DOUBLE PRECISION,
+    lat DOUBLE PRECISION
+);
+CREATE INDEX IF NOT EXISTS idx_civic_ahp_ward ON civic_affordable_housing_pipeline (ward_number);
+CREATE INDEX IF NOT EXISTS idx_civic_ahp_nbhd ON civic_affordable_housing_pipeline (neighbourhood_name);
+
+CREATE TABLE IF NOT EXISTS civic_social_housing_quarterly (
+    quarter_label TEXT PRIMARY KEY,
+    year INT NOT NULL,
+    quarter_num INT NOT NULL,
+    subsidized_units INT,
+    affordable_units INT
+);
