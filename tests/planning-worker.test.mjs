@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readdirSync} from 'node:fs';
-import {pathToFileURL} from 'node:url';
+import {build} from 'vite';
 import {gzipSync} from 'node:zlib';
 import {project} from '../src/planning/spatial.ts';
 
-test('compiled public worker: no API dependency, pinned failures, unknown locations and exact radius',async()=>{
- const files=readdirSync('dist-public/assets');const worker=files.find(f=>/^worker-.*\.js$/.test(f));assert.ok(worker);
+test('compiled planning worker: no API dependency, pinned failures, unknown locations and exact radius',async()=>{
+ // Compile the actual worker in memory, independent of the public page's entry points.
+ const bundle = await build({
+   configFile: false, publicDir: false, logLevel: 'error',
+   build: {write: false, lib: {entry: 'src/planning/worker.ts', formats: ['es']}},
+ });
+ const worker = [bundle].flat().flatMap(result => result.output).find(chunk => chunk.type === 'chunk' && chunk.isEntry);
+ assert.ok(worker);
  const id='a'.repeat(20),p=project(-79.3832,43.6532);let response;
  const manifest={id,method:'EPSG:26917',tiles:{zoning:[],heights:[]},assets:{'neighbourhoods.json':'areas','projects.json':'projects'}};
  const neighbourhoods=[{metric:{type:'Polygon',coordinates:[[[p[0]-2000,p[1]-2000],[p[0]+2000,p[1]-2000],[p[0]+2000,p[1]+2000],[p[0]-2000,p[1]+2000],[p[0]-2000,p[1]-2000]]]}}];
@@ -22,7 +27,7 @@ test('compiled public worker: no API dependency, pinned failures, unknown locati
   return new Response('missing',{status:404});
  };
  try{
-  await import(pathToFileURL(process.cwd()+'/dist-public/assets/'+worker));
+  await import('data:text/javascript;base64,' + Buffer.from(worker.code).toString('base64'));
   const call=async(type,args)=>{await self.onmessage({data:{id:1,type,args}});return response;};
   let r=await call('init',{base:'https://example.test/planning/',id});assert.equal(r.result.health.status,'unavailable');
   r=await call('query',{lon:-79.3832,lat:43.6532,radius:800,kind:'projects',stage:''});assert.equal(r.result.rows.length,1);assert.equal(r.result.rows[0].status,'Active');

@@ -1,10 +1,12 @@
 # ASTER — Toronto Housing, Transit & 3D Explorer
 
+![Proposals to Proximity to Map](docs/overview.svg)
+
 [![Live Public Application](https://img.shields.io/badge/Live%20App-kvishal1012.github.io-173a35?style=flat-square)](https://kvishal1012.github.io/toronto_network_analysis/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg?style=flat-square)](LICENSE)
 [![Open Data: City of Toronto](https://img.shields.io/badge/Open%20Data-City%20of%20Toronto-blue?style=flat-square)](https://open.toronto.ca/)
 
-An open-source, zero-backend civic web application that evaluates proposed housing across Toronto against scheduled TTC transit service, provides interactive 3D massing context, and accounts for 100% of City public records.
+An open-source, zero-backend civic web application that evaluates proposed housing across Toronto against scheduled TTC transit service, provides interactive 3D massing context, and distinguishes mapped proposals from unlocated records.
 
 🌐 **Live Application:** [https://kvishal1012.github.io/toronto_network_analysis/](https://kvishal1012.github.io/toronto_network_analysis/)  
 Free to use, runs entirely in the browser, and requires no account or GIS software.
@@ -48,6 +50,24 @@ All data is acquired and processed under the **Open Government Licence – Toron
 
 ---
 
+## How to interpret a location
+
+```mermaid
+flowchart TD
+    A["Development records"] --> B["Locate proposals"]
+    B --> C["Mapped proposals"]
+    B --> D["Records without a location"]
+    C --> E["Distance screening"]
+    F["Scheduled TTC stops"] --> E
+    E --> G["Map and comparisons"]
+```
+
+The arrows show which records can enter a distance calculation. Keep unlocated records in the source count. A straight-line distance to a scheduled stop cannot establish walking access, vehicle capacity or actual arrival times.
+
+**Boundary example.** In the [spatial tests](tests/planning-spatial.test.mjs), a search centre sits 10 m from an interior exclusion. A 10 m radius touches that boundary. At 10.01 m the disk crosses it. The [spatial module](src/planning/spatial.ts) checks interior rings as well as the outer boundary. The centimetre difference is a synthetic control, not an estimate of source accuracy.
+
+[Review data sources](DATA_SOURCES.md) · [Run locally](#local-development)
+
 ## Local Development
 
 ASTER is built with **TypeScript**, **React**, **Vite**, and **MapLibre GL**.
@@ -62,9 +82,6 @@ ASTER is built with **TypeScript**, **React**, **Vite**, and **MapLibre GL**.
 # Clone the repository
 git clone https://github.com/KVishal1012/toronto_network_analysis.git
 cd toronto_network_analysis
-
-# Switch to the project branch
-git checkout aster-toronto-explorer
 
 # Install dependencies
 npm ci
