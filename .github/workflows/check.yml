@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -16,7 +18,9 @@ jobs:
           cache: npm
       - run: python -m venv .venv
       - run: .venv/bin/pip install -r requirements.lock.txt
+      - run: .venv/bin/python -m pip check
       - run: npm ci
+      - run: npm ls --depth=0
       - run: npm test
       - run: npm run test:lab
       - run: npm run test:planning
