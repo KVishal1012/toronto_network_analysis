@@ -1,5 +1,7 @@
 # ASTER — Toronto Housing, Transit & 3D Explorer
 
+![Proposals to Proximity to Map](docs/overview.svg)
+
 [![Live Public Application](https://img.shields.io/badge/Live%20App-kvishal1012.github.io-173a35?style=flat-square)](https://kvishal1012.github.io/toronto_network_analysis/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg?style=flat-square)](LICENSE)
 [![Open Data: City of Toronto](https://img.shields.io/badge/Open%20Data-City%20of%20Toronto-blue?style=flat-square)](https://open.toronto.ca/)
