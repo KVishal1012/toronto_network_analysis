@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {project,geometryDistance,validateQuery,cellKeys} from '../src/planning/spatial.ts';
+import {containsDisk,project,geometryDistance,validateQuery,cellKeys} from '../src/planning/spatial.ts';
 test('projection agrees with pyproj EPSG:26917 controls within 2 cm',()=>{
  for(const [lon,lat,x,y] of [[-79.3832,43.6532,630378.9952621169,4834625.70076407],[-79.64,43.85,609311.5492131322,4856111.736018137],[-79.12,43.6,651737.6392038295,4829164.354574866]]){
   const p=project(lon,lat);assert.ok(Math.hypot(p[0]-x,p[1]-y)<.02);
@@ -17,4 +17,14 @@ test('multipolygon and cell crossing',()=>{
 });
 test('invalid query never becomes a citywide scan',()=>{
  for(const q of [{lon:NaN,lat:43.6,radius:800,kind:'projects'},{lon:-79.4,lat:43.6,radius:99999,kind:'projects'},{lon:-79.4,lat:43.6,radius:800,kind:'secret'}])assert.throws(()=>validateQuery(q));
+});
+
+test('a search disk may touch a hole but cannot cross it', () => {
+  const area = {type: 'Polygon', coordinates: [
+    [[0,0],[100,0],[100,100],[0,100],[0,0]],
+    [[40,40],[60,40],[60,60],[40,60],[40,40]],
+  ]};
+  assert.equal(containsDisk([30,50], 10, area), true);
+  assert.equal(containsDisk([30,50], 10.01, area), false);
+  assert.equal(containsDisk([50,50], 1, area), false);
 });
