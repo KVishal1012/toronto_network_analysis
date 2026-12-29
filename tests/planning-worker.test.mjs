@@ -10,7 +10,7 @@ test('compiled planning worker: no API dependency, pinned failures, unknown loca
    configFile: false, publicDir: false, logLevel: 'error',
    build: {write: false, lib: {entry: 'src/planning/worker.ts', formats: ['es']}},
  });
- const worker = bundle.output.find(chunk => chunk.type === 'chunk' && chunk.isEntry);
+ const worker = [bundle].flat().flatMap(result => result.output).find(chunk => chunk.type === 'chunk' && chunk.isEntry);
  assert.ok(worker);
  const id='a'.repeat(20),p=project(-79.3832,43.6532);let response;
  const manifest={id,method:'EPSG:26917',tiles:{zoning:[],heights:[]},assets:{'neighbourhoods.json':'areas','projects.json':'projects'}};
