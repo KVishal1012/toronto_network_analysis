@@ -50,21 +50,13 @@ All data is acquired and processed under the **Open Government Licence – Toron
 
 ---
 
-## How to interpret a location
+## Why the search radius matters
 
-```mermaid
-flowchart TD
-    A["Development records"] --> B["Locate proposals"]
-    B --> C["Mapped proposals"]
-    B --> D["Records without a location"]
-    C --> E["Distance screening"]
-    F["Scheduled TTC stops"] --> E
-    E --> G["Map and comparisons"]
-```
+![A 10 m radius touches an interior exclusion. Increasing it by 1 cm crosses the edge.](docs/boundary-check.svg)
 
-The arrows show which records can enter a distance calculation. Keep unlocated records in the source count. A straight-line distance to a scheduled stop cannot establish walking access, vehicle capacity or actual arrival times.
+I check the entire search circle against the outer boundary and any holes. Checking only the centre would accept both searches. The [spatial test](tests/planning-spatial.test.mjs) isolates that difference with a synthetic square. The centimetre step tests the rule, not survey accuracy.
 
-**Boundary example.** In the [spatial tests](tests/planning-spatial.test.mjs), a search centre sits 10 m from an interior exclusion. A 10 m radius touches that boundary. At 10.01 m the disk crosses it. The [spatial module](src/planning/spatial.ts) checks interior rings as well as the outer boundary. The centimetre difference is a synthetic control, not an estimate of source accuracy.
+Run `node --experimental-strip-types --test tests/planning-spatial.test.mjs` from the project root with Node 23.11.0. All five tests passed in the reference run. The [implementation](src/planning/spatial.ts) also rejects invalid query parameters.
 
 [Review data sources](DATA_SOURCES.md) · [Run locally](#local-development)
 
