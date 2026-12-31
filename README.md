@@ -2,6 +2,10 @@
 
 How close is proposed housing to scheduled transit? [Open the Toronto map](https://kvishal1012.github.io/toronto_network_analysis/) and compare morning service with Saturday midday for the same area.
 
+[![Toronto area filters, historical TTC schedule and housing proposals](https://github.com/user-attachments/assets/5e65f256-72f7-42d7-9ccc-9e8b86162d6e)](https://kvishal1012.github.io/toronto_network_analysis/)
+
+*The 800 m example uses a historical TTC schedule. Check the date shown above the map before using the result.*
+
 ## Reading the results
 
 The citywide view reports **2,391 records reviewed** and **1,281 matched groups**. Several records can describe a single group. Dividing these counts would give a misleading match rate.
@@ -21,7 +25,7 @@ The audit retains records that cannot be placed on the map. A proposal near a st
 
 ## Key Features
 
-- **City-Wide Screening (158 Neighbourhoods):** Evaluates all **2,391** City Development Pipeline records across all 4 Community Councils against scheduled TTC morning rush-hour and Saturday midday service.
+- **City-Wide Screening (158 Neighbourhoods):** Reviews **2,391** records across all four Community Councils. Only located groups enter the transit comparison.
 - **Distance rings** compare straight-line distances of 400 m, 800 m and 1,600 m.
 - **No Hidden Exclusions:** Every single record is accounted for. The tool explicitly surfaces **535** unlocated proposals and **499** proposals with missing unit counts so residents can search a street and see exactly why an application is flagged.
 - **Meeting-Ready Briefs:** Export a formatted **Print / Save as PDF** community summary with locator maps, proposal tables, and direct City Application Information Centre (AIC) links.
