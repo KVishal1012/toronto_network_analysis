@@ -3,18 +3,30 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import type {
+  CivicTwinLayerKey,
+  CivicTwinLayersResponse,
+  WardCivicOverlayResponse,
+} from '../types';
+import type {
+  AddressDossierResponse,
   AreaCompareResponse,
   AreaReportCardResponse,
   AskCivicResponse,
+  ClimateResponse,
   DashboardMeta,
   DashboardPillar,
+  EducationResponse,
   ErWaitTimesSummary,
+  FinancesResponse,
+  GovernanceResponse,
   HospitalsResponse,
   HousingResponse,
   InfrastructureResponse,
+  JurisdictionsCatalogResponse,
   LocateAreaResponse,
   OverviewResponse,
   ParksResponse,
+  RentersResponse,
   RoadsResponse,
   SafetyResponse,
   SyncStatusResponse,
@@ -25,6 +37,7 @@ import type {
 } from './dashboardTypes';
 
 export interface DashboardQueryFilters {
+  jurisdiction?: string | null;
   ward?: number | null;
   neighbourhood?: string | null;
   yearFrom?: number | null;
@@ -34,6 +47,9 @@ export interface DashboardQueryFilters {
 function buildParams(filters?: DashboardQueryFilters): string {
   if (!filters) return '';
   const qs = new URLSearchParams();
+  if (filters.jurisdiction && filters.jurisdiction !== 'ca-on-toronto') {
+    qs.set('jurisdiction', filters.jurisdiction);
+  }
   if (filters.neighbourhood) qs.set('neighbourhood', filters.neighbourhood);
   else if (filters.ward != null) qs.set('ward', String(filters.ward));
   if (filters.yearFrom != null) qs.set('year_from', String(filters.yearFrom));
@@ -52,8 +68,14 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 }
 
 export const dashboardApi = {
-  getMeta: (signal?: AbortSignal) =>
-    fetchJson<DashboardMeta>('/v1/dashboard/meta', signal),
+  getJurisdictions: (signal?: AbortSignal) =>
+    fetchJson<JurisdictionsCatalogResponse>('/v1/dashboard/jurisdictions', signal),
+  getMeta: (jurisdiction?: string | null, signal?: AbortSignal) => {
+    const qs = jurisdiction && jurisdiction !== 'ca-on-toronto'
+      ? `?jurisdiction=${encodeURIComponent(jurisdiction)}`
+      : '';
+    return fetchJson<DashboardMeta>(`/v1/dashboard/meta${qs}`, signal);
+  },
   getOverview: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
     fetchJson<OverviewResponse>(`/v1/dashboard/overview${buildParams(filters)}`, signal),
   getRoads: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
@@ -72,8 +94,49 @@ export const dashboardApi = {
     fetchJson<SafetyResponse>(`/v1/dashboard/safety${buildParams(filters)}`, signal),
   getHousing: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
     fetchJson<HousingResponse>(`/v1/dashboard/housing${buildParams(filters)}`, signal),
-  locateArea: (query: string, signal?: AbortSignal) =>
-    fetchJson<LocateAreaResponse>(`/v1/dashboard/locate?q=${encodeURIComponent(query)}`, signal),
+  getClimate: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<ClimateResponse>(`/v1/dashboard/climate${buildParams(filters)}`, signal),
+  getRenters: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<RentersResponse>(`/v1/dashboard/renters${buildParams(filters)}`, signal),
+  getFinances: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<FinancesResponse>(`/v1/dashboard/finances${buildParams(filters)}`, signal),
+  getEducation: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<EducationResponse>(`/v1/dashboard/education${buildParams(filters)}`, signal),
+  getGovernance: (filters?: DashboardQueryFilters, signal?: AbortSignal) =>
+    fetchJson<GovernanceResponse>(`/v1/dashboard/governance${buildParams(filters)}`, signal),
+  getCivicMapLayers: (
+    layers: string[],
+    limit = 1200,
+    signal?: AbortSignal,
+    jurisdiction?: string | null
+  ) => {
+    const qs = new URLSearchParams({
+      limit: String(limit),
+    });
+    if (layers.length > 0) qs.set('layers', layers.join(','));
+    if (jurisdiction && jurisdiction !== 'ca-on-toronto') {
+      qs.set('jurisdiction', jurisdiction);
+    }
+    return fetchJson<CivicTwinLayersResponse>(`/v1/civic/twin-layers?${qs.toString()}`, signal);
+  },
+  getWardMetricOverlay: (signal?: AbortSignal, jurisdiction?: string | null) => {
+    const qs = jurisdiction && jurisdiction !== 'ca-on-toronto'
+      ? `?jurisdiction=${encodeURIComponent(jurisdiction)}`
+      : '';
+    return fetchJson<WardCivicOverlayResponse>(`/v1/civic/ward-metric-overlay${qs}`, signal);
+  },
+  locateArea: (query: string, signal?: AbortSignal, jurisdiction?: string | null) => {
+    const qs = new URLSearchParams({ q: query });
+    if (jurisdiction && jurisdiction !== 'ca-on-toronto') qs.set('jurisdiction', jurisdiction);
+    return fetchJson<LocateAreaResponse>(`/v1/dashboard/locate?${qs.toString()}`, signal);
+  },
+  locateCoords: (lon: number, lat: number, signal?: AbortSignal, jurisdiction?: string | null) => {
+    const qs = new URLSearchParams({ lon: String(lon), lat: String(lat) });
+    if (jurisdiction && jurisdiction !== 'ca-on-toronto') qs.set('jurisdiction', jurisdiction);
+    return fetchJson<LocateAreaResponse>(`/v1/dashboard/locate?${qs.toString()}`, signal);
+  },
+  getAddressDossier: (query: string, signal?: AbortSignal) =>
+    fetchJson<AddressDossierResponse>(`/v1/dashboard/address-dossier?q=${encodeURIComponent(query)}`, signal),
   getReportCard: (
     params: { ward?: number | null; neighbourhood?: string | null },
     signal?: AbortSignal
@@ -120,6 +183,7 @@ export const dashboardApi = {
   askCivic: (
     question: string,
     context?: {
+      jurisdiction?: string | null;
       pillar?: DashboardPillar;
       ward?: number | null;
       neighbourhood?: string | null;
@@ -128,6 +192,9 @@ export const dashboardApi = {
     signal?: AbortSignal
   ) => {
     const qs = new URLSearchParams({ q: question });
+    if (context?.jurisdiction && context.jurisdiction !== 'ca-on-toronto') {
+      qs.set('jurisdiction', context.jurisdiction);
+    }
     if (context?.pillar) qs.set('pillar', context.pillar);
     if (context?.neighbourhood) qs.set('neighbourhood', context.neighbourhood);
     else if (context?.ward != null) qs.set('ward', String(context.ward));

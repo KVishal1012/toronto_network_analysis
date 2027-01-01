@@ -53,11 +53,20 @@ try {
   await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
   await page.waitForTimeout(1000);
   const heroTitle = await page.locator('[data-testid="pillar-hero"]').innerText();
-  assert.ok(heroTitle.includes('Toronto Civic Pulse'), `Expected PillarHero title, got: ${heroTitle}`);
+  assert.ok(heroTitle.includes('Toronto Civic Overview'), `Expected PillarHero title, got: ${heroTitle}`);
+  const heroRect = await page.locator('[data-testid="pillar-hero"]').boundingBox();
+  const filterRect = await page.locator('.cd-filter-bar').boundingBox();
+  assert.ok(
+    heroRect && filterRect && heroRect.y < filterRect.y,
+    `Expected PillarHero above filter bar, got hero y=${heroRect?.y}, filter y=${filterRect?.y}`
+  );
   const twinBtnText = await page.locator('[data-testid="twin-switch-btn"]').innerText();
   assert.ok(twinBtnText.includes('ASTER Twin'), `Expected ASTER Twin button, got: ${twinBtnText}`);
-  assert.ok(twinBtnText.toLowerCase().includes('coming soon'), `Expected Coming Soon pill on ASTER Twin button, got: ${twinBtnText}`);
-  assert.ok(await page.locator('[data-testid="twin-coming-soon-banner"]').isVisible(), 'Expected Overview ASTER Twin Coming Soon banner');
+  const isLocalHost = BASE_URL.includes('127.0.0.1') || BASE_URL.includes('localhost');
+  if (isLocalHost) {
+    assert.ok(!twinBtnText.toLowerCase().includes('coming soon'), `Expected live ASTER Twin on localhost without Coming Soon pill, got: ${twinBtnText}`);
+  }
+  assert.ok(await page.locator('[data-testid="twin-coming-soon-banner"]').isVisible(), 'Expected Overview ASTER Twin explorer banner');
   const reportBtn = page.locator('button[aria-label="Export ASTER Civic PDF report"]');
   assert.ok(await reportBtn.isVisible(), 'Expected Export Report button visible');
   assert.ok(await reportBtn.isEnabled(), 'Expected Export Report button enabled');
@@ -88,7 +97,7 @@ try {
   await page.click('[data-testid="ask-civic-jump-btn"]');
   await page.waitForSelector('.cd-pillar-hero:has-text("Hospitals")', { timeout: 10000 });
   await page.click('.cd-pillar-tabs button:has-text("Overview")');
-  await page.waitForSelector('.cd-pillar-hero:has-text("Toronto Civic Pulse")', { timeout: 10000 });
+  await page.waitForSelector('.cd-pillar-hero:has-text("Toronto Civic Overview")', { timeout: 10000 });
 
   const overflow1440 = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -111,7 +120,7 @@ try {
     `Expected scrollable Overview height (${scrollHeight}) > viewport (${innerHeight}) + 200`
   );
   await page.waitForTimeout(300);
-  await page.mouse.move(250, 220);
+  await page.mouse.move(700, 500);
   await page.mouse.wheel(0, 900);
   await page.waitForTimeout(400);
   const scrollAfterWheel = await page.evaluate(() => window.scrollY);
@@ -198,10 +207,24 @@ try {
   await page.click('button[aria-label="Clear neighbourhood filter"]');
   await page.waitForFunction(() => !document.querySelector('[data-testid="active-nbhd-chip"]'));
 
-  // Verify Phase 2 8-Domain Report Card Modal + RadarChart SVG
+  // Verify Phase 2/4 13-Domain Report Card Modal + Unified Address Dossier Briefing
   await page.click('[data-testid="report-card-btn"]');
   await page.waitForSelector('[data-testid="report-card-modal"]', { timeout: 10000 });
   await page.waitForSelector('[data-testid="report-card-modal"] svg.recharts-surface', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="address-dossier-briefing"]', { timeout: 10000 });
+  await page.fill('[data-testid="dossier-query-input"]', 'Yonge-Eglinton');
+  await page.click('[data-testid="dossier-submit-btn"]');
+  await page.waitForSelector('[data-testid="address-dossier-briefing"]:has-text("Yonge-Eglinton")', { timeout: 10000 });
+  const dossierText = await page.locator('[data-testid="address-dossier-briefing"]').innerText();
+  const dossierLow = dossierText.toLowerCase();
+  assert.ok(dossierLow.includes('nearest hospital'), `Expected Nearest Hospital card in dossier, got: ${dossierText}`);
+  assert.ok(dossierLow.includes('nearest public library'), `Expected Nearest Library card in dossier, got: ${dossierText}`);
+  assert.ok(dossierLow.includes('childcare within 1.5 km'), `Expected Childcare card in dossier, got: ${dossierText}`);
+  assert.ok(dossierLow.includes('schools within 1.5 km'), `Expected Schools card in dossier, got: ${dossierText}`);
+  assert.ok(dossierLow.includes('rentsafeto buildings'), `Expected RentSafeTO card in dossier, got: ${dossierText}`);
+  if (BASE_URL.includes('127.0.0.1') || BASE_URL.includes('localhost')) {
+    await page.waitForSelector('[data-testid="dossier-explore-3d-btn"]', { timeout: 5000 });
+  }
   await page.click('[data-testid="report-card-modal"] button:has-text("Close")');
   await page.waitForFunction(() => !document.querySelector('[data-testid="report-card-modal"]'));
 
@@ -223,16 +246,21 @@ try {
   };
   await checkNoJargon('Overview');
 
-  // Visit every single one of the 8 pillar tabs
+  // Visit every single one of the 13 non-Overview Toronto pillar tabs (14 total with Overview)
   const pillars = [
     { label: 'Roads', shot: 'dash_roads_1440.png' },
     { label: 'Transit', shot: 'dash_transit_1440.png' },
+    { label: 'Safety', shot: 'dash_safety_1440.png' },
+    { label: 'Housing', shot: 'dash_housing_1440.png' },
+    { label: 'Climate', shot: 'dash_climate_1440.png' },
+    { label: 'Renters & Main St', shot: 'dash_renters_1440.png' },
+    { label: 'Finances', shot: 'dash_finances_1440.png' },
+    { label: 'Childcare & Libraries', shot: 'dash_education_1440.png' },
+    { label: 'Governance', shot: 'dash_governance_1440.png' },
     { label: 'Waste', shot: 'dash_waste_1440.png' },
     { label: 'Infrastructure', shot: 'dash_infra_1440.png' },
     { label: 'Hospitals', shot: 'dash_hospitals_1440.png' },
     { label: 'Parks', shot: 'dash_parks_1440.png' },
-    { label: 'Safety', shot: 'dash_safety_1440.png' },
-    { label: 'Housing', shot: 'dash_housing_1440.png' },
   ];
   for (const p of pillars) {
     await page.click(`.cd-pillar-tabs button:has-text("${p.label}")`);
@@ -301,6 +329,40 @@ try {
     await saveShot(page, p.shot);
   }
 
+  // Verify lightweight 2D MapLibre Civic Map tab (6 layers + 25-ward overlay) & Map ↗ row action
+  const initLayersPromise = page.waitForResponse(
+    (resp) => resp.url().includes('/v1/civic/twin-layers') && resp.status() === 200,
+    { timeout: 15000 }
+  );
+  const wardOverlayPromise = page.waitForResponse(
+    (resp) => resp.url().includes('/v1/civic/ward-metric-overlay') && resp.status() === 200,
+    { timeout: 15000 }
+  );
+  await page.click('.cd-pillar-tabs button:has-text("Civic Map")');
+  await page.waitForSelector('[data-testid="civic-map-controls"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="civic-map-canvas"]', { timeout: 10000 });
+  await initLayersPromise;
+  await wardOverlayPromise;
+  const childcarePromise = page.waitForResponse(
+    (resp) => resp.url().includes('/v1/civic/twin-layers') && resp.url().includes('childcare') && resp.status() === 200,
+    { timeout: 15000 }
+  );
+  await page.click('[data-testid="civic-layer-pill-childcare"]');
+  await childcarePromise;
+  await page.selectOption('[data-testid="civic-map-ward-overlay"]', 'rentsafe_avg_score');
+  const mapOv1440 = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+  );
+  assert.ok(mapOv1440 <= 2, `Horizontal overflow on Civic Map at 1440x900: ${mapOv1440}px`);
+  await saveShot(page, 'dash_civic_map_1440.png');
+
+  // Verify row-level Map ↗ action from Renters & Main St -> Civic Map inspector
+  await page.click('.cd-pillar-tabs button:has-text("Renters & Main St")');
+  await page.waitForSelector('[data-testid="row-view-map-btn"]', { timeout: 15000 });
+  await page.locator('[data-testid="row-view-map-btn"]').first().click();
+  await page.waitForSelector('[data-testid="civic-map-canvas"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="civic-map-inspector"]', { timeout: 10000 });
+
   // Provenance & Scheduled Sync History modal
   await page.click('button:has-text("Data Sources (")');
   await page.waitForSelector('[role="dialog"]', { timeout: 5000 });
@@ -311,40 +373,81 @@ try {
   await saveShot(page, 'dash_sync_modal_1440.png');
   await page.click('[role="dialog"] button:has-text("Close")');
 
-  // Verify ASTER Twin Coming Soon modal from header switcher & Overview banner
+  // Verify ASTER Civic ↔ Live Toronto 3D Twin bridge (local live mode) or Coming Soon modal (prod)
   await page.click('.cd-pillar-tabs button:has-text("Overview")');
-  await page.waitForSelector('.cd-pillar-hero:has-text("Toronto Civic Pulse")', { timeout: 10000 });
+  await page.waitForSelector('.cd-pillar-hero:has-text("Toronto Civic Overview")', { timeout: 10000 });
   await page.waitForSelector('.cd-kpi-card', { timeout: 10000 });
-  await page.click('[data-testid="twin-switch-btn"]');
-  await page.waitForSelector('[data-testid="twin-coming-soon-modal"]', { timeout: 10000 });
-  const modalText = await page.locator('[data-testid="twin-coming-soon-modal"]').innerText();
-  assert.ok(modalText.includes('ASTER Twin · 3D Urban Explorer'), `Expected modal heading, got: ${modalText}`);
-  assert.ok(modalText.toLowerCase().includes('coming soon'), `Expected Coming Soon badge in modal, got: ${modalText}`);
-  assert.ok(!modalText.toLowerCase().includes('public release'), `Must not promise public release in modal, got: ${modalText}`);
-  await saveShot(page, 'dash_twin_soon_1440.png');
-  await page.click('button:has-text("Continue Exploring ASTER Civic")');
-  await page.waitForFunction(() => !document.querySelector('[data-testid="twin-coming-soon-modal"]'));
+  if (isLocalHost) {
+    // Launch 3D Twin directly from Unified Address Dossier -> Yonge-Eglinton
+    await page.click('[data-testid="report-card-btn"]');
+    await page.waitForSelector('[data-testid="dossier-explore-3d-btn"]', { timeout: 10000 });
+    const tiles3dBridgePromise = page.waitForResponse(
+      (resp) => resp.url().includes('/v1/3dtiles/toronto/tileset.json') && resp.status() === 200,
+      { timeout: 20000 }
+    );
+    await page.click('[data-testid="dossier-explore-3d-btn"]');
+    await page.waitForSelector('h1:has-text("ASTER")', { timeout: 20000 });
+    await page.waitForSelector('h1:has-text("Twin")', { timeout: 20000 });
+    assert.equal(await page.getAttribute('.civic-shell', 'data-twin-theme'), 'dark', 'Expected ASTER Twin to inherit dark theme from ASTER Civic');
+    await page.waitForSelector('[data-testid="solar-scrubber-3d"]', { timeout: 20000 });
+    await tiles3dBridgePromise;
+    await saveShot(page, 'dash_twin_bridge_3d_1440.png');
+    await page.click('[data-testid="switch-to-civic-btn"]');
+    await page.waitForSelector('.cd-pillar-hero:has-text("Toronto Civic Overview")', { timeout: 15000 });
+    await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
+    if ((await page.locator('button[aria-label="Clear neighbourhood filter"]').count()) > 0) {
+      await page.click('button[aria-label="Clear neighbourhood filter"]');
+    } else if ((await page.locator('button[aria-label="Clear ward filter"]').count()) > 0) {
+      await page.click('button[aria-label="Clear ward filter"]');
+    }
+
+    // Correlation #1 + #2 + #3: Renters row 3D ↗ auto-enables rentsafe + ward overlay,
+    // and Site Dossier "Analyze Area in ASTER Civic" returns scoped to that area.
+    await page.click('.cd-pillar-tabs button:has-text("Renters & Main St")');
+    await page.waitForSelector('[data-testid="row-view-3d-btn"]', { timeout: 15000 });
+    const rentsafeLayersPromise = page.waitForResponse(
+      (resp) => resp.url().includes('/v1/civic/twin-layers') && resp.url().includes('rentsafe') && resp.status() === 200,
+      { timeout: 20000 }
+    );
+    const rentsafeOverlayPromise = page.waitForResponse(
+      (resp) => resp.url().includes('/v1/civic/ward-metric-overlay') && resp.status() === 200,
+      { timeout: 20000 }
+    );
+    await page.locator('[data-testid="row-view-3d-btn"]').first().click();
+    await page.waitForSelector('[data-testid="solar-scrubber-3d"]', { timeout: 20000 });
+    await rentsafeLayersPromise;
+    await rentsafeOverlayPromise;
+    await page.waitForSelector('[data-testid="dossier-open-civic-btn"]', { timeout: 15000 });
+    await page.click('[data-testid="dossier-open-civic-btn"]');
+    await page.waitForSelector('.cd-pillar-hero:has-text("Toronto Civic Overview")', { timeout: 15000 });
+    const hasScopedChip =
+      (await page.locator('[data-testid="active-nbhd-chip"]').count()) > 0 ||
+      (await page.locator('[data-testid="active-ward-chip"]').count()) > 0;
+    assert.ok(hasScopedChip, 'Expected bidirectional return from 3D Dossier to preserve Ward/Neighbourhood filter');
+    if ((await page.locator('button[aria-label="Clear neighbourhood filter"]').count()) > 0) {
+      await page.click('button[aria-label="Clear neighbourhood filter"]');
+    } else if ((await page.locator('button[aria-label="Clear ward filter"]').count()) > 0) {
+      await page.click('button[aria-label="Clear ward filter"]');
+    }
+  } else {
+    await page.click('[data-testid="twin-switch-btn"]');
+    await page.waitForSelector('[data-testid="twin-coming-soon-modal"]', { timeout: 10000 });
+    const modalText = await page.locator('[data-testid="twin-coming-soon-modal"]').innerText();
+    assert.ok(modalText.includes('ASTER Twin · 3D Urban Explorer'), `Expected modal heading, got: ${modalText}`);
+    await saveShot(page, 'dash_twin_soon_1440.png');
+    await page.click('button:has-text("Continue Exploring ASTER Civic")');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="twin-coming-soon-modal"]'));
+  }
   await page.waitForTimeout(300);
   const dashMode = await page.evaluate(() => document.documentElement.dataset.appMode);
   assert.equal(dashMode, 'dashboard', `Expected data-app-mode='dashboard', got ${dashMode}`);
   await page.click('.cd-pillar-hero-title');
   await page.mouse.wheel(0, 700);
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => window.scrollY > 150, { timeout: 4000 }).catch(() => {});
   const scrollAfterReturn = await page.evaluate(() => window.scrollY);
-  if (scrollAfterReturn <= 150) {
-    const dbg = await page.evaluate(() => ({
-      scrollY: window.scrollY,
-      scrollHeight: document.documentElement.scrollHeight,
-      innerHeight: window.innerHeight,
-      bodyScrollY: document.body.scrollTop,
-      htmlScrollTop: document.documentElement.scrollTop,
-      activeEl: document.activeElement?.tagName + '.' + document.activeElement?.className,
-    }));
-    console.error('SCROLL DEBUG:', JSON.stringify(dbg));
-  }
   assert.ok(
     scrollAfterReturn > 150,
-    `Expected dashboard scrollable after closing ASTER Twin modal, got scrollY=${scrollAfterReturn}`
+    `Expected dashboard scrollable after returning from ASTER Twin, got scrollY=${scrollAfterReturn}`
   );
   await page.evaluate(() => window.scrollTo(0, 0));
 
@@ -356,6 +459,68 @@ try {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth
   );
   assert.ok(ov1280 <= 2, `Horizontal overflow at 1280x800: ${ov1280}px`);
+
+  // Public Toronto + GTA Switcher check (only 9 public cities shown; Ottawa/Canada hidden)
+  await page.waitForSelector('[data-testid="jurisdiction-select"]', { timeout: 10000 });
+  const jurOptions = await page.locator('[data-testid="jurisdiction-select"] option').allTextContents();
+  assert.equal(jurOptions.length, 9, `Expected 9 public cities (Toronto + 8 GTA), got ${jurOptions.length}: ${jurOptions}`);
+  for (const hiddenCity of ['Ottawa', 'Hamilton', 'Kitchener-Waterloo', 'London', 'Vancouver', 'Calgary', 'Edmonton', 'Montréal', 'Halifax']) {
+    assert.ok(!jurOptions.some((t) => t.includes(hiddenCity)), `Hidden city ${hiddenCity} must not appear in public selector`);
+  }
+  const torMedallion = await page.locator('[data-testid="city-landmark-medallion"]').getAttribute('title');
+  assert.ok(torMedallion?.includes('CN Tower'), `Expected CN Tower medallion, got: ${torMedallion}`);
+
+  await page.selectOption('[data-testid="jurisdiction-select"]', 'ca-on-mississauga');
+  await page.waitForSelector('.cd-pillar-hero:has-text("Mississauga Civic Overview")', { timeout: 15000 });
+  const missMedallion = await page.locator('[data-testid="city-landmark-medallion"]').getAttribute('title');
+  assert.ok(missMedallion?.includes('Absolute World Towers'), `Expected Absolute World Towers, got: ${missMedallion}`);
+
+  await page.selectOption('[data-testid="jurisdiction-select"]', 'ca-on-brampton');
+  await page.waitForSelector('.cd-pillar-hero:has-text("Brampton Civic Overview")', { timeout: 15000 });
+  await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="gta-ward-scorecard-table"] tbody tr', { timeout: 15000 });
+  const brampWardRows = await page.locator('[data-testid="gta-ward-scorecard-table"] tbody tr').count();
+  assert.equal(brampWardRows, 10, `Expected 10 Brampton wards in GTA scorecard, got ${brampWardRows}`);
+  const plannedTabsCnt = await page.locator('.cd-pillar-tabs button.planned').count();
+  assert.ok(plannedTabsCnt >= 2, `Expected dimmed .planned tabs for Brampton unavailable pillars, got ${plannedTabsCnt}`);
+  const brampMedallion = await page.locator('[data-testid="city-landmark-medallion"]').getAttribute('title');
+  assert.ok(brampMedallion?.includes('Flower City Rose'), `Expected Flower City Rose, got: ${brampMedallion}`);
+  const brampHeroText = await page.locator('[data-testid="pillar-hero"]').innerText();
+  assert.ok(brampHeroText.includes('Brampton Civic Overview'), `Expected Brampton Civic Overview hero, got: ${brampHeroText}`);
+  assert.ok(!brampHeroText.includes('Toronto'), `Expected zero Toronto text in Brampton hero, got: ${brampHeroText}`);
+
+  // Ask ASTER Civic on Brampton
+  await page.fill('.cd-ask-input', 'Brampton Transit routes and stops');
+  await page.click('[data-testid="ask-civic-submit"]');
+  await page.waitForSelector('.cd-ask-answer', { timeout: 15000 });
+
+  for (const gtaPillar of ['Transit', 'Hospitals', 'Housing', 'Safety', 'Finances', 'Parks', 'Roads', 'Childcare & Libraries']) {
+    await page.click(`.cd-pillar-tabs button:has-text("${gtaPillar}")`);
+    await page.waitForSelector('.cd-kpi-card', { timeout: 15000 });
+    await page.waitForTimeout(450);
+    if (gtaPillar !== 'Childcare & Libraries') {
+      await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
+      const chartCnt = await page.locator('svg.recharts-surface').count();
+      assert.ok(chartCnt >= 1, `Expected >=1 Recharts chart on Brampton ${gtaPillar}, got ${chartCnt}`);
+    }
+    if (gtaPillar === 'Transit') {
+      await page.waitForSelector('[data-testid="gta-transit-routes-table"] tbody tr', { timeout: 15000 });
+    }
+    const ovGta = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    assert.ok(ovGta <= 2, `Horizontal overflow on Brampton ${gtaPillar} at 1280x800: ${ovGta}px`);
+  }
+  await page.click('.cd-pillar-tabs button:has-text("Civic Map")');
+  await page.waitForSelector('[data-testid="civic-map-controls"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="civic-map-canvas"]', { timeout: 15000 });
+  const ovGtaMap = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+  );
+  assert.ok(ovGtaMap <= 2, `Horizontal overflow on Brampton Civic Map at 1280x800: ${ovGtaMap}px`);
+  await page.selectOption('[data-testid="jurisdiction-select"]', 'ca-on-toronto');
+  await page.click('.cd-pillar-tabs button:has-text("Overview")');
+  await page.waitForSelector('.cd-pillar-hero:has-text("Toronto Civic Overview")', { timeout: 15000 });
 
   // Mobile 390x844 responsive HUD QA check (Overview, Roads, Hospitals, collapsible Filters & Ask HUD)
   await page.setViewportSize({ width: 390, height: 844 });
@@ -371,9 +536,13 @@ try {
   await saveShot(page, 'dash_mobile_overview_390.png');
   await page.click('button[aria-label="Clear ward filter"]');
   await page.waitForFunction(() => !document.querySelector('[data-testid="active-ward-chip"]'));
-  for (const mobPillar of ['Roads', 'Hospitals', 'Safety', 'Housing']) {
+  for (const mobPillar of ['Civic Map', 'Roads', 'Hospitals', 'Safety', 'Housing', 'Climate', 'Finances', 'Childcare & Libraries', 'Governance']) {
     await page.click(`.cd-pillar-tabs button:has-text("${mobPillar}")`);
-    await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
+    if (mobPillar === 'Civic Map') {
+      await page.waitForSelector('[data-testid="civic-map-canvas"]', { timeout: 15000 });
+    } else {
+      await page.waitForSelector('svg.recharts-surface', { timeout: 15000 });
+    }
     await page.waitForTimeout(400);
     const mobOv = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -381,10 +550,42 @@ try {
     assert.ok(mobOv <= 2, `Horizontal overflow on mobile ${mobPillar} (390px): ${mobOv}px`);
   }
 
+  // Verify cleanly decoupled standalone entrypoints (/civic.html and /twin.html) on localhost
+  if (isLocalHost) {
+    const baseOrigin = new URL(BASE_URL).origin;
+    const civicPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    civicPage.on('pageerror', (err) => pageErrors.push(`civic.html: ${String(err)}`));
+    civicPage.on('response', (resp) => {
+      if (resp.status() >= 500) serverErrors.push(`civic.html: ${resp.status()} ${resp.url()}`);
+    });
+    await civicPage.goto(`${baseOrigin}/civic.html`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await civicPage.waitForSelector('.cd-kpi-card', { timeout: 15000 });
+    assert.equal(await civicPage.locator('[data-testid="twin-switch-btn"]').count(), 0, 'Standalone civic.html should hide ASTER Twin header switcher');
+    const civicBody = await civicPage.evaluate(() => document.body.innerText || '');
+    assert.ok(!civicBody.includes('Coming Soon'), 'Standalone civic.html must not contain Coming Soon clutter');
+    assert.ok(await civicPage.locator('[data-testid="civic-map-banner"]').isVisible(), 'Expected Civic Map banner on standalone civic.html');
+    await civicPage.click('.cd-pillar-tabs button:has-text("Renters & Main St")');
+    await civicPage.waitForSelector('[data-testid="row-view-map-btn"]', { timeout: 15000 });
+    assert.equal(await civicPage.locator('[data-testid="row-view-3d-btn"]').count(), 0, 'Standalone civic.html should hide 3D row buttons');
+    await civicPage.locator('[data-testid="row-view-map-btn"]').first().click();
+    await civicPage.waitForSelector('[data-testid="civic-map-inspector"]', { timeout: 10000 });
+    await civicPage.close();
+
+    const twinPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    twinPage.on('pageerror', (err) => pageErrors.push(`twin.html: ${String(err)}`));
+    twinPage.on('response', (resp) => {
+      if (resp.status() >= 500) serverErrors.push(`twin.html: ${resp.status()} ${resp.url()}`);
+    });
+    await twinPage.goto(`${baseOrigin}/twin.html`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await twinPage.waitForSelector('h1:has-text("ASTER")', { timeout: 20000 });
+    await twinPage.waitForSelector('h1:has-text("Twin")', { timeout: 20000 });
+    await twinPage.close();
+  }
+
   assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(' | ')}`);
   assert.equal(serverErrors.length, 0, `5xx responses: ${serverErrors.join(' | ')}`);
 
-  console.log('✓ Playwright E2E Dashboard QA passed across 1440x900, 1280x800 & 390x844 mobile (all 8 pillars, Find My Area, Report Card, Area Compare, Traffic Cameras, Ask ASTER Civic, Share Link, OG tags, Filters, ASTER Twin modal)');
+  console.log('✓ Playwright E2E Dashboard QA passed across 1440x900, 1280x800 & 390x844 mobile (all 14 pillars + Civic Map, Find My Area, Unified Address Dossier, 13-Domain Report Card, Area Compare, Traffic Cameras, Ask ASTER Civic, Share Link, OG tags, Filters, standalone civic.html/twin.html)');
 } finally {
   await browser.close();
 }

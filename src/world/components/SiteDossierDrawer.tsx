@@ -27,10 +27,15 @@ import type {
   WatchRadiusResponse,
   WorkspaceUser,
 } from '../types';
+import type { AddressDossierResponse } from '../dashboard/dashboardTypes';
+import type { CivicReturnTarget } from '../AppShell';
 
 interface SiteDossierDrawerProps {
   siteDossier: SiteDossier | null;
   dossierLoading: boolean;
+  civicDossier?: AddressDossierResponse | null;
+  civicDossierLoading?: boolean;
+  onOpenInCivic?: (target: CivicReturnTarget) => void;
   isCurrentSiteSaved: boolean;
   projects: CivicProject[];
   activeProjectId: string | null;
@@ -69,6 +74,9 @@ interface SiteDossierDrawerProps {
 export function SiteDossierDrawer({
   siteDossier,
   dossierLoading,
+  civicDossier = null,
+  civicDossierLoading = false,
+  onOpenInCivic,
   isCurrentSiteSaved,
   projects,
   activeProjectId,
@@ -803,6 +811,151 @@ export function SiteDossierDrawer({
                   </li>
                 ))}
               </ul>
+            )}
+          </section>
+
+          <section className="dossier-section" data-testid="site-civic-life-section">
+            <div className="wb-header-row" style={{ marginBottom: 6 }}>
+              <h3 style={{ margin: 0 }}>Civic Life &amp; Nearby Services</h3>
+              {civicDossier?.matched && civicDossier.report_card && (
+                <span className="pill pill-emerald">
+                  {civicDossier.report_card.overall_score}/100 · {civicDossier.report_card.metrics.length}-Domain Score
+                </span>
+              )}
+            </div>
+            {civicDossierLoading && !civicDossier ? (
+              <p className="record-desc">Loading nearby ER wait times, libraries, childcare, schools &amp; RentSafeTO…</p>
+            ) : civicDossier?.matched && civicDossier.nearby ? (
+              <>
+                <div className="civic-life-grid">
+                  <div className="civic-life-card">
+                    <span className="civic-life-label">Nearest Hospital ER</span>
+                    <strong>{civicDossier.nearby.nearest_er?.name || '—'}</strong>
+                    <span className="record-meta">
+                      {civicDossier.nearby.nearest_er
+                        ? `${civicDossier.nearby.nearest_er.distance_km} km · ${
+                            civicDossier.nearby.nearest_er.pia_mean_hrs != null
+                              ? `${civicDossier.nearby.nearest_er.pia_mean_hrs} hrs doctor wait`
+                              : 'Wait time pending'
+                          }`
+                        : 'Outside reporting radius'}
+                    </span>
+                    {civicDossier.nearby.nearest_er?.admit_mean_hrs != null && (
+                      <span className="record-meta">
+                        Admitted avg: {civicDossier.nearby.nearest_er.admit_mean_hrs} hrs
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="civic-life-card">
+                    <span className="civic-life-label">Nearest Library</span>
+                    <strong>{civicDossier.nearby.nearest_library?.branch_name || '—'}</strong>
+                    <span className="record-meta">
+                      {civicDossier.nearby.nearest_library
+                        ? `${civicDossier.nearby.nearest_library.distance_km} km · ${civicDossier.nearby.nearest_library.tier}`
+                        : 'No branch data'}
+                    </span>
+                  </div>
+
+                  <div className="civic-life-card">
+                    <span className="civic-life-label">Childcare (1.5 km)</span>
+                    <strong>
+                      {civicDossier.nearby.childcare_1500m.centres_count} centres ·{' '}
+                      {civicDossier.nearby.childcare_1500m.total_spaces.toLocaleString()} spaces
+                    </strong>
+                    <span className="record-meta">
+                      {civicDossier.nearby.childcare_1500m.cwelcc_centres} in $10/day CWELCC (
+                      {civicDossier.nearby.childcare_1500m.cwelcc_spaces.toLocaleString()} spaces)
+                    </span>
+                  </div>
+
+                  <div className="civic-life-card">
+                    <span className="civic-life-label">Schools (1.5 km)</span>
+                    <strong>{civicDossier.nearby.schools_1500m.count} schools nearby</strong>
+                    <span className="record-meta">
+                      {Object.entries(civicDossier.nearby.schools_1500m.by_level)
+                        .slice(0, 3)
+                        .map(([lvl, cnt]) => `${cnt} ${lvl}`)
+                        .join(' · ') || 'Public, Catholic & private directory'}
+                    </span>
+                  </div>
+
+                  <div className="civic-life-card civic-life-card-wide">
+                    <span className="civic-life-label">RentSafeTO Buildings (500 m)</span>
+                    {civicDossier.nearby.rentsafe_500m.exact_building ? (
+                      <>
+                        <strong>
+                          {civicDossier.nearby.rentsafe_500m.exact_building.site_address} ·{' '}
+                          {civicDossier.nearby.rentsafe_500m.exact_building.current_score ?? '—'}%
+                        </strong>
+                        <span className="record-meta">
+                          {civicDossier.nearby.rentsafe_500m.count} buildings within 500 m (avg{' '}
+                          {civicDossier.nearby.rentsafe_500m.avg_score ?? '—'}%)
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <strong>
+                          {civicDossier.nearby.rentsafe_500m.count} evaluated buildings
+                          {civicDossier.nearby.rentsafe_500m.avg_score != null
+                            ? ` · Avg ${civicDossier.nearby.rentsafe_500m.avg_score}%`
+                            : ''}
+                        </strong>
+                        <span className="record-meta">
+                          {civicDossier.nearby.rentsafe_500m.below_65_count} below 65% audit threshold
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {civicDossier.report_card && (
+                  <div className="civic-life-tags">
+                    {civicDossier.report_card.strengths.slice(0, 2).map((s) => (
+                      <span key={`s-${s}`} className="pill pill-emerald">↑ {s}</span>
+                    ))}
+                    {civicDossier.report_card.watch_areas.slice(0, 2).map((w) => (
+                      <span key={`w-${w}`} className="pill pill-amber">! {w}</span>
+                    ))}
+                  </div>
+                )}
+                {onOpenInCivic && (
+                  <div className="inline-actions" style={{ marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="mini-btn active"
+                      data-testid="dossier-open-civic-btn"
+                      onClick={() =>
+                        onOpenInCivic({
+                          pillar: 'overview',
+                          neighbourhood: civicDossier.location?.neighbourhood_name ?? null,
+                          ward: civicDossier.location?.ward_number ?? null,
+                        })
+                      }
+                    >
+                      Analyze Area in ASTER Civic
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      data-testid="dossier-open-report-card-btn"
+                      onClick={() =>
+                        onOpenInCivic({
+                          pillar: 'overview',
+                          neighbourhood: civicDossier.location?.neighbourhood_name ?? null,
+                          ward: civicDossier.location?.ward_number ?? null,
+                          openReportCard: true,
+                        })
+                      }
+                    >
+                      13-Domain Report Card
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="record-desc">
+                {civicDossier?.message || 'Select a Toronto site to view nearby hospitals, libraries, childcare, schools & RentSafeTO scores.'}
+              </p>
             )}
           </section>
 

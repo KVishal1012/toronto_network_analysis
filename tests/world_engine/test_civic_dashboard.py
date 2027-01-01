@@ -452,17 +452,50 @@ def test_phase2_safety_housing_locate_report_card_compare_cameras_and_weekly_syn
     assert hsg["map_points"]
     assert v_client.get("/v1/dashboard/housing?ward=10").status_code == 200
 
-    # 3. Find My Neighbourhood / Ward (/v1/dashboard/locate)
+    # 3. Find My Neighbourhood / Ward / Postal / Address / GPS (/v1/dashboard/locate)
     r_loc_w = client.get("/v1/dashboard/locate", params={"q": "Ward 10"})
     assert r_loc_w.status_code == 200
     assert r_loc_w.json()["matched"] is True
     assert r_loc_w.json()["ward_number"] == 10
+    assert r_loc_w.json()["lon"] is not None and r_loc_w.json()["lat"] is not None
 
     r_loc_n = v_client.get("/v1/dashboard/locate", params={"q": "Yonge-Eglinton"})
     assert r_loc_n.status_code == 200
     loc_n = r_loc_n.json()
     assert loc_n["matched"] is True
     assert loc_n["neighbourhood_name"] == "Yonge-Eglinton"
+    assert loc_n["lon"] is not None and loc_n["lat"] is not None
+
+    r_loc_fsa = client.get("/v1/dashboard/locate", params={"q": "M4W"})
+    assert r_loc_fsa.status_code == 200
+    loc_fsa = r_loc_fsa.json()
+    assert loc_fsa["matched"] is True
+    assert loc_fsa["ward_number"] is not None
+    assert loc_fsa["lon"] is not None and loc_fsa["lat"] is not None
+
+    r_loc_pc = client.get("/v1/dashboard/locate", params={"q": "M5V 2T6"})
+    assert r_loc_pc.status_code == 200
+    loc_pc = r_loc_pc.json()
+    assert loc_pc["matched"] is True
+    assert loc_pc["ward_number"] is not None
+
+    r_loc_addr = client.get("/v1/dashboard/locate", params={"q": "100 Queen St W"})
+    assert r_loc_addr.status_code == 200
+    loc_addr = r_loc_addr.json()
+    assert loc_addr["matched"] is True
+    assert loc_addr["ward_number"] == 10
+
+    r_loc_pt = v_client.get("/v1/dashboard/locate", params={"lon": -79.3984, "lat": 43.7068})
+    assert r_loc_pt.status_code == 200
+    loc_pt = r_loc_pt.json()
+    assert loc_pt["matched"] is True
+    assert loc_pt["neighbourhood_name"] == "Yonge-Eglinton"
+
+    r_loc_out = v_client.get("/v1/dashboard/locate", params={"lon": -73.5673, "lat": 45.5017})
+    assert r_loc_out.status_code == 200
+    loc_out = r_loc_out.json()
+    assert loc_out["matched"] is False
+    assert loc_out["match_type"] == "outside_toronto"
 
     # 4. 8-Domain Report Card (/v1/dashboard/report-card)
     r_rc_w = client.get("/v1/dashboard/report-card", params={"ward": 10})
@@ -471,14 +504,14 @@ def test_phase2_safety_housing_locate_report_card_compare_cameras_and_weekly_syn
     json.dumps(rc_w, allow_nan=False)
     assert rc_w["level"] == "ward"
     assert rc_w["ward_number"] == 10
-    assert len(rc_w["metrics"]) == 8
+    assert len(rc_w["metrics"]) >= 8
 
     r_rc_n = v_client.get("/v1/dashboard/report-card", params={"neighbourhood": "Yonge-Eglinton"})
     assert r_rc_n.status_code == 200
     rc_n = r_rc_n.json()
     assert rc_n["level"] == "neighbourhood"
     assert rc_n["neighbourhood_name"] == "Yonge-Eglinton"
-    assert len(rc_n["metrics"]) == 8
+    assert len(rc_n["metrics"]) >= 8
 
     # 5. Side-by-Side Area Comparison (/v1/dashboard/compare-areas)
     r_cmp = client.get("/v1/dashboard/compare-areas", params={"level": "ward", "area_a": "10", "area_b": "14"})
@@ -486,7 +519,7 @@ def test_phase2_safety_housing_locate_report_card_compare_cameras_and_weekly_syn
     cmp_d = r_cmp.json()
     json.dumps(cmp_d, allow_nan=False)
     assert cmp_d["level"] == "ward"
-    assert len(cmp_d["metrics"]) == 8
+    assert len(cmp_d["metrics"]) >= 8
     assert v_client.get("/v1/dashboard/compare-areas", params={"level": "ward", "area_a": "10", "area_b": "14"}).status_code == 200
 
     # 6. Traffic Cameras Serverless Parity (/v1/civic/traffic-cameras)

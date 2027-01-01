@@ -118,7 +118,7 @@ export function InfrastructureView({
                 <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
                 <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                {getBreakpointsForPillar('infrastructure').map((bp) => {
+                {getBreakpointsForPillar('infrastructure').map((bp, idx) => {
                   const xVal = resolveBreakpointX(
                     bp,
                     data.sr_monthly.map((d) => d.period),
@@ -134,6 +134,7 @@ export function InfrastructureView({
                       label={{
                         value: bp.shortLabel,
                         position: 'insideTopRight',
+                        dy: 2 + (idx % 2) * 14,
                         fill: bp.category === 'boundary' ? '#fbbf24' : '#38bdf8',
                         fontSize: 9,
                       }}

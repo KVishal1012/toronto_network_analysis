@@ -3,16 +3,73 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 
+import type { CivicTwinLayerKey } from '../types';
+
 export type DashboardPillar =
   | 'overview'
+  | 'map'
   | 'roads'
   | 'transit'
   | 'safety'
   | 'housing'
+  | 'climate'
+  | 'renters'
+  | 'finances'
+  | 'education'
+  | 'governance'
   | 'waste'
   | 'infrastructure'
   | 'hospitals'
   | 'parks';
+
+export type PillarCoverageState = 'live' | 'federal_provincial' | 'planned';
+
+export interface CivicMapFocusTarget {
+  lon: number;
+  lat: number;
+  label: string;
+  layer?: CivicTwinLayerKey;
+  ward?: number | null;
+}
+
+export interface JurisdictionSummary {
+  jurisdiction_id: string;
+  name: string;
+  province_code: string;
+  region_group: 'Toronto' | 'GTA' | 'Ontario' | 'Canada' | string;
+  statcan_csd_uid: string;
+  centroid_lon: number;
+  centroid_lat: number;
+  bbox: number[];
+  geo_unit_label: string;
+  has_wards: boolean;
+  has_neighbourhoods: boolean;
+  public_visible?: boolean;
+  official_portal_url: string;
+  pillar_coverage: Partial<Record<DashboardPillar, PillarCoverageState>>;
+  climate_months_synced?: number;
+  climate_year_range?: number[] | null;
+}
+
+export interface JurisdictionsCatalogResponse {
+  default_jurisdiction: string;
+  total_jurisdictions: number;
+  groups: string[];
+  jurisdictions: JurisdictionSummary[];
+  coverage_summary: {
+    live_full_cities: number;
+    live_climate_cities: number;
+    total_catalog_cities: number;
+  };
+}
+
+export interface CoverageNotice {
+  status: PillarCoverageState;
+  phase: string;
+  message: string;
+  official_portal_url: string;
+  live_pillars: DashboardPillar[];
+}
 
 export type DashboardTheme = 'light' | 'dark';
 
@@ -124,6 +181,13 @@ export interface DashboardMeta {
   year_ranges: Record<string, { min: number | null; max: number | null }>;
   datasets: DatasetReceipt[];
   live_ops: LiveOpsSnapshot;
+  active_jurisdiction?: JurisdictionSummary;
+  jurisdictions?: JurisdictionSummary[];
+  coverage_summary?: {
+    live_full_cities: number;
+    live_climate_cities: number;
+    total_catalog_cities: number;
+  };
 }
 
 export interface YearCompareMetric {
@@ -173,6 +237,8 @@ export interface YearCompareResponse {
     safety?: YearCompareMonthlyPoint[];
     housing_homeless?: YearCompareMonthlyPoint[];
     housing_moved?: YearCompareMonthlyPoint[];
+    climate_precip?: YearCompareMonthlyPoint[];
+    climate_temp?: YearCompareMonthlyPoint[];
   };
 }
 
@@ -228,26 +294,199 @@ export interface MapPointFeature {
 }
 
 export interface ScopeInfo {
+  jurisdiction_id?: string;
   ward_number: number | null;
   neighbourhood?: string | null;
   containing_ward?: number | null;
   year_from: number | null;
   year_to: number | null;
+  station_id?: string;
+  station_name?: string;
   note?: string;
 }
 
+export interface GtaWardScorecardRow {
+  ward_number: number;
+  ward_name: string;
+  area_km2: number;
+  park_count: number;
+  parkland_ha: number;
+  parkland_pct: number;
+  cycling_km: number;
+  civic_assets: number;
+  transit_stops: number;
+  centroid_lon?: number | null;
+  centroid_lat?: number | null;
+}
+
 export interface OverviewResponse {
+  coverage_status?: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction?: JurisdictionSummary;
   scope: ScopeInfo;
   live_ops: LiveOpsSnapshot;
   kpis: DashboardKpi[];
   ward_scorecard: WardScorecardRow[];
+  gta_ward_scorecard?: GtaWardScorecardRow[];
   neighbourhood_scorecard?: NeighbourhoodScorecardRow[];
   signals: CivicSignal[];
   provenance: ProvenanceBadge;
 }
 
+export interface ClimateResponse {
+  pillar: 'climate';
+  coverage_status: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction: JurisdictionSummary;
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  annual_trend: Array<{
+    year: number;
+    mean_temp_c: number | null;
+    max_temp_c: number | null;
+    min_temp_c: number | null;
+    total_precip_mm: number | null;
+    extreme_heat_days: number;
+    extreme_cold_days: number;
+    heavy_rain_days: number;
+    obs_days: number;
+  }>;
+  monthly_climate: Array<{
+    period: string;
+    month_label: string;
+    mean_temp_c: number | null;
+    max_temp_c: number | null;
+    min_temp_c: number | null;
+    total_precip_mm: number | null;
+    extreme_heat_days: number;
+    heavy_rain_days: number;
+  }>;
+  aqhi_live: Array<{
+    location_name: string;
+    aqhi_value: number | null;
+    risk_level: string;
+    observed_at: string | null;
+  }>;
+  hydrometric_gauges: Array<{
+    station_number: string;
+    station_name: string;
+    water_level_m: number | null;
+    discharge_cms: number | null;
+    observed_at: string | null;
+  }>;
+  beach_water_quality: {
+    annual_summary: Array<{
+      year: number;
+      samples: number;
+      safe_samples: number;
+      advisory_samples: number;
+      safe_pct: number;
+      mean_ecoli: number | null;
+    }>;
+    by_beach: Array<{
+      beach_name: string;
+      samples: number;
+      safe_samples: number;
+      advisory_samples: number;
+      safe_pct: number;
+      mean_ecoli: number | null;
+      max_ecoli: number | null;
+    }>;
+  };
+  storm_311_trend: Array<{
+    year: number;
+    storm_requests: number;
+  }>;
+  city_benchmark: Array<{
+    jurisdiction_id: string;
+    name: string;
+    province_code: string;
+    region_group: string;
+    station_name: string;
+    benchmark_year: number;
+    mean_temp_c: number | null;
+    total_precip_mm: number | null;
+    extreme_heat_days: number;
+    extreme_cold_days: number;
+    heavy_rain_days: number;
+    latest_aqhi: number | null;
+  }>;
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface RentersResponse {
+  pillar: 'renters';
+  coverage_status: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction: JurisdictionSummary;
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  rentsafe_by_ward?: Array<{
+    ward_number: number;
+    ward_name: string;
+    buildings: number;
+    total_units: number;
+    avg_score: number;
+    below_65_count: number;
+  }>;
+  rentsafe_score_bands?: Array<{ band: string; count: number }>;
+  rentsafe_buildings_table?: Array<{
+    rsn: string;
+    site_address: string;
+    ward_number: number | null;
+    ward_name: string | null;
+    year_built: number | null;
+    confirmed_storeys: number | null;
+    confirmed_units: number | null;
+    property_type: string | null;
+    current_score: number | null;
+    evaluation_year: number | null;
+    lon: number | null;
+    lat: number | null;
+  }>;
+  str_by_ward?: Array<{
+    ward_number: number;
+    ward_name: string;
+    active_count: number;
+  }>;
+  str_by_property_type?: Array<{
+    property_type: string;
+    active_count: number;
+  }>;
+  dinesafe_annual?: Array<{
+    year: number;
+    pass_count: number;
+    conditional_count: number;
+    closed_count: number;
+    total_inspections: number;
+    pass_rate_pct: number;
+  }>;
+  dinesafe_by_ward?: Array<{
+    ward_number: number;
+    ward_name: string;
+    pass_count: number;
+    conditional_count: number;
+    closed_count: number;
+    issue_count: number;
+    total_inspections: number;
+    pass_rate_pct: number;
+  }>;
+  dinesafe_by_type?: Array<{
+    establishment_type: string;
+    total_inspections: number;
+    pass_count: number;
+    conditional_count: number;
+    closed_count: number;
+    issue_rate_pct: number;
+  }>;
+  provenance: Record<string, ProvenanceBadge>;
+}
+
 export interface RoadsResponse {
   pillar: 'roads';
+  coverage_status?: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction?: JurisdictionSummary;
   scope: ScopeInfo;
   kpis: DashboardKpi[];
   annual_trend: Array<{
@@ -271,10 +510,14 @@ export interface RoadsResponse {
   by_ward: Array<{
     ward_number: number;
     ward_name: string;
-    ksi_count: number;
-    fatal_count: number;
+    ksi_count?: number;
+    fatal_count?: number;
     ase_cameras?: number;
+    area_km2?: number;
+    segments?: number;
+    km?: number;
   }>;
+  by_type?: Array<{ name: string; segments: number; km: number }>;
   by_neighbourhood?: Array<{
     neighbourhood_name: string;
     ksi_count: number;
@@ -326,6 +569,18 @@ export interface RoadsResponse {
 
 export interface TransitResponse {
   pillar: 'transit';
+  coverage_status?: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction?: JurisdictionSummary;
+  agency_name?: string;
+  by_ward?: Array<{ ward_number: number; ward_name: string; stop_count: number }>;
+  gta_top_routes?: Array<{
+    route_id: string;
+    route_short_name: string;
+    route_long_name: string;
+    route_type_label: string;
+    trip_count: number;
+  }>;
   scope: ScopeInfo;
   kpis: DashboardKpi[];
   by_mode: Array<{ mode: string; incidents: number; delay_min: number; avg_delay_min: number }>;
@@ -423,11 +678,21 @@ export interface WasteResponse {
 
 export interface InfrastructureResponse {
   pillar: 'infrastructure';
+  coverage_status?: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction?: JurisdictionSummary;
   scope: ScopeInfo;
   kpis: DashboardKpi[];
   sr_monthly: Array<{ period: string; total: number; open: number }>;
   by_division: Array<{ name: string; total: number; open_cnt: number }>;
-  by_ward: Array<{ ward_number: number; ward_name: string; requests_311: number; open_311: number }>;
+  by_type?: Array<{ name: string; total: number; open_cnt: number }>;
+  by_ward: Array<{
+    ward_number: number;
+    ward_name: string;
+    requests_311: number;
+    open_311: number;
+    closed_311?: number;
+  }>;
   by_neighbourhood?: Array<{
     neighbourhood_name: string;
     watermain_breaks: number;
@@ -514,8 +779,98 @@ export interface SyncStatusResponse {
   runs: SyncRunRow[];
 }
 
+export interface HospitalCityBenchmarkRow {
+  jurisdiction_id: string;
+  city_name: string;
+  reporting_eds: number;
+  avg_pia_hrs: number | null;
+  avg_admit_hrs: number | null;
+  low_pct_target: number | null;
+  total_monthly_visits: number;
+}
+
+export interface CmhcHousingAnnualRow {
+  jurisdiction_id: string;
+  year: number;
+  cma_name: string;
+  is_cma_proxy: boolean;
+  avg_rent_bachelor: number | null;
+  avg_rent_1br: number | null;
+  avg_rent_2br: number | null;
+  avg_rent_3br: number | null;
+  vacancy_rate_pct: number | null;
+  housing_starts_total: number | null;
+  housing_starts_single: number | null;
+  housing_starts_multi: number | null;
+}
+
+export interface CmhcCityBenchmarkRow {
+  jurisdiction_id: string;
+  city_name: string;
+  province_code: string;
+  avg_rent_2br: number | null;
+  avg_rent_1br: number | null;
+  vacancy_rate_pct: number | null;
+  housing_starts_total: number | null;
+  rent_year: number | null;
+}
+
+export interface StatcanCsiAnnualRow {
+  year: number;
+  cma_name: string;
+  is_cma_proxy: boolean;
+  csi_overall: number | null;
+  csi_violent: number | null;
+  csi_non_violent: number | null;
+  csi_yoy_pct: number | null;
+  canada_csi: number | null;
+  ontario_csi: number | null;
+}
+
+export interface StatcanCsiBenchmarkRow {
+  jurisdiction_id: string;
+  city_name: string;
+  province_code: string;
+  csi_overall: number | null;
+  csi_violent: number | null;
+  csi_non_violent: number | null;
+  csi_yoy_pct: number | null;
+}
+
+export interface OntarioFirAnnualRow {
+  year: number;
+  municipality_label: string;
+  population: number | null;
+  households: number | null;
+  revenues_m: number;
+  expenses_m: number;
+  property_tax_m: number;
+  spend_per_capita: number | null;
+  net_financial_assets_m: number;
+}
+
+export interface OntarioFirCategoryRow {
+  category: string;
+  amount_m: number;
+}
+
+export interface OntarioFirBenchmarkRow {
+  jurisdiction_id: string;
+  city_name: string;
+  year: number;
+  population: number | null;
+  expenses_m: number;
+  revenues_m: number;
+  spend_per_capita: number | null;
+  tax_per_capita: number | null;
+}
+
 export interface HospitalsResponse {
   pillar: 'hospitals';
+  coverage_status?: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction?: JurisdictionSummary;
+  city_benchmark?: HospitalCityBenchmarkRow[];
   scope: ScopeInfo;
   kpis: DashboardKpi[];
   by_type: Array<{ name: string; value: number }>;
@@ -562,6 +917,9 @@ export interface HospitalsResponse {
 
 export interface ParksResponse {
   pillar: 'parks';
+  coverage_status?: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction?: JurisdictionSummary;
   scope: ScopeInfo;
   kpis: DashboardKpi[];
   by_ward: Array<{
@@ -622,6 +980,11 @@ export interface AskCivicResponse {
 
 export interface SafetyResponse {
   pillar: 'safety';
+  coverage_status?: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction?: JurisdictionSummary;
+  csi_annual?: StatcanCsiAnnualRow[];
+  city_benchmark?: StatcanCsiBenchmarkRow[];
   scope: ScopeInfo;
   kpis: DashboardKpi[];
   annual_trend: Array<{
@@ -663,6 +1026,11 @@ export interface SafetyResponse {
 
 export interface HousingResponse {
   pillar: 'housing';
+  coverage_status?: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction?: JurisdictionSummary;
+  cmhc_annual?: CmhcHousingAnnualRow[];
+  city_benchmark?: CmhcCityBenchmarkRow[];
   scope: ScopeInfo;
   kpis: DashboardKpi[];
   shelter_monthly: Array<{
@@ -768,6 +1136,118 @@ export interface AreaReportCardResponse {
   sources: string[];
 }
 
+export interface DossierLocationInfo {
+  matched: boolean;
+  match_type: string;
+  query: string;
+  resolved_label: string | null;
+  lon: number | null;
+  lat: number | null;
+  ward_number: number | null;
+  ward_name: string | null;
+  neighbourhood_name: string | null;
+  area_code: string | null;
+  message: string;
+}
+
+export interface DossierNearbyHospital {
+  facility_id: string;
+  name: string;
+  address: string | null;
+  hospital_group: string | null;
+  distance_km: number;
+}
+
+export interface DossierNearbyEr {
+  org_id: number;
+  name: string;
+  distance_km: number;
+  pia_mean_hrs: number | null;
+  admit_mean_hrs: number | null;
+  latest_period: string | null;
+}
+
+export interface DossierNearbyLibrary {
+  branch_code: string;
+  branch_name: string;
+  tier: string;
+  address: string;
+  distance_km: number;
+}
+
+export interface DossierNearbyChildcareItem {
+  centre_id: string;
+  name: string;
+  address: string;
+  auspice: string;
+  totspace: number;
+  cwelcc_flag: boolean;
+  subsidy: boolean;
+  distance_km: number;
+}
+
+export interface DossierNearbySchoolItem {
+  school_id: string;
+  name: string;
+  board: string;
+  school_level: string;
+  school_type: string;
+  address: string;
+  distance_km: number;
+}
+
+export interface DossierNearbyRentsafeItem {
+  rsn: string;
+  site_address: string;
+  current_score: number | null;
+  confirmed_units: number | null;
+  year_built: number | null;
+  evaluation_year: number | null;
+  distance_m: number;
+}
+
+export interface DossierNearbySummary {
+  anchor_lon: number;
+  anchor_lat: number;
+  anchor_source: 'address' | 'neighbourhood_centroid' | 'ward_centroid';
+  nearest_hospital: DossierNearbyHospital | null;
+  nearest_er: DossierNearbyEr | null;
+  nearest_library: DossierNearbyLibrary | null;
+  libraries_top3: DossierNearbyLibrary[];
+  childcare_1500m: {
+    radius_m: number;
+    centres_count: number;
+    total_spaces: number;
+    cwelcc_centres: number;
+    cwelcc_spaces: number;
+    closest: DossierNearbyChildcareItem[];
+  };
+  schools_1500m: {
+    radius_m: number;
+    count: number;
+    by_level: Record<string, number>;
+    closest: DossierNearbySchoolItem[];
+  };
+  rentsafe_500m: {
+    radius_m: number;
+    count: number;
+    avg_score: number | null;
+    below_65_count: number;
+    exact_building: DossierNearbyRentsafeItem | null;
+    closest: DossierNearbyRentsafeItem[];
+  };
+}
+
+export interface AddressDossierResponse {
+  matched: boolean;
+  query: string;
+  location: DossierLocationInfo;
+  anchor_source: 'address' | 'neighbourhood_centroid' | 'ward_centroid' | null;
+  nearby: DossierNearbySummary | null;
+  report_card: AreaReportCardResponse | null;
+  message: string;
+}
+
 export interface AreaCompareMetricRow {
   id: string;
   pillar: DashboardPillar;
@@ -815,4 +1295,165 @@ export interface TrafficCamerasResponse {
   total: number;
   returned: number;
   rows: TrafficCameraItem[];
+}
+
+export interface FinancesResponse {
+  pillar: 'finances';
+  coverage_status: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction: JurisdictionSummary;
+  scope: ScopeInfo & { focus_year?: number };
+  kpis: DashboardKpi[];
+  fir_annual?: OntarioFirAnnualRow[];
+  fir_by_category?: OntarioFirCategoryRow[];
+  city_benchmark?: OntarioFirBenchmarkRow[];
+  operating_annual?: Array<{
+    year: number;
+    gross_expenses_b: number;
+    revenue_offsets_b: number;
+    net_tax_supported_b: number;
+  }>;
+  operating_by_program?: Array<{
+    program: string;
+    expenses_m: number;
+    revenue_m: number;
+    net_m: number;
+  }>;
+  operating_by_category?: Array<{
+    category_name: string;
+    amount_m: number;
+  }>;
+  capital_by_program?: Array<{
+    program_name: string;
+    total_m: number;
+  }>;
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface EducationResponse {
+  pillar: 'education';
+  coverage_status: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction: JurisdictionSummary;
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  childcare_by_ward?: Array<{
+    ward_number: number;
+    ward_name: string;
+    centres: number;
+    total_spaces: number;
+    cwelcc_centres: number;
+  }>;
+  childcare_by_neighbourhood?: Array<{
+    neighbourhood_name: string;
+    centres: number;
+    total_spaces: number;
+  }>;
+  childcare_age_breakdown?: Array<{ group: string; spaces: number }>;
+  childcare_by_auspice?: Array<{ auspice: string; centres: number; spaces: number }>;
+  schools_by_ward?: Array<{ ward_number: number; ward_name: string; schools: number }>;
+  schools_by_neighbourhood?: Array<{ neighbourhood_name: string; schools: number }>;
+  schools_by_type?: Array<{ school_type: string; schools: number }>;
+  libraries_by_ward?: Array<{ ward_number: number; ward_name: string; branches: number }>;
+  libraries_by_neighbourhood?: Array<{ neighbourhood_name: string; branches: number }>;
+  library_annual?: Array<{ year: number; circulation: number; visits: number }>;
+  centres_table?: Array<{
+    centre_id: string;
+    name: string;
+    address: string;
+    auspice: string;
+    cwelcc_flag: boolean;
+    ward_number: number | null;
+    ward_name: string | null;
+    neighbourhood_name: string | null;
+    igspace: number;
+    tgspace: number;
+    pgspace: number;
+    totspace: number;
+    subsidy: boolean;
+    lon: number | null;
+    lat: number | null;
+  }>;
+  branches_table?: Array<{
+    branch_code: string;
+    branch_name: string;
+    tier: string;
+    address: string;
+    ward_number: number | null;
+    ward_name: string | null;
+    neighbourhood_name: string | null;
+    square_footage: number | null;
+    workstations: number | null;
+    lon: number | null;
+    lat: number | null;
+  }>;
+  map_points?: MapPointFeature[];
+  by_ward?: Array<{
+    ward_number: number;
+    ward_name: string;
+    libraries: number;
+    schools: number;
+    recreation: number;
+    emergency: number;
+    total_assets: number;
+  }>;
+  assets?: Array<{
+    asset_id: string;
+    asset_type: string;
+    name: string;
+    category: string;
+    address: string | null;
+    ward_number: number | null;
+    lon: number | null;
+    lat: number | null;
+    extra: Record<string, unknown>;
+  }>;
+  counts_by_type?: Record<string, number>;
+  provenance: Record<string, ProvenanceBadge>;
+}
+
+export interface GovernanceResponse {
+  pillar: 'governance';
+  coverage_status: PillarCoverageState;
+  coverage_notice?: CoverageNotice;
+  jurisdiction: JurisdictionSummary;
+  scope: ScopeInfo;
+  kpis: DashboardKpi[];
+  council_annual?: Array<{
+    year: number;
+    total_motions: number;
+    total_ballots: number;
+    yes_ballots: number;
+    no_ballots: number;
+    absent_ballots: number;
+    attendance_pct: number;
+  }>;
+  council_members?: Array<{
+    term: string;
+    councillor_name: string;
+    total_votes: number;
+    yes_votes: number;
+    no_votes: number;
+    absent_votes: number;
+    attendance_pct: number;
+  }>;
+  lobbyist_subjects?: Array<{
+    subject_category: string;
+    registration_count: number;
+    active_count: number;
+    communication_count: number;
+  }>;
+  lobbyist_annual?: Array<{
+    year: number;
+    registrations: number;
+    communications: number;
+  }>;
+  ward_311_equity?: Array<{
+    ward_number: number;
+    ward_name: string;
+    total_311: number;
+    open_311: number;
+    closure_rate_pct: number;
+  }>;
+  provenance: Record<string, ProvenanceBadge>;
 }

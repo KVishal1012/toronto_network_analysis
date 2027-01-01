@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useMemo, useState } from 'react';
-import { Box, Sparkles } from 'lucide-react';
+import { Box, Map as MapIcon, Sparkles } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -16,6 +16,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartCard } from './ChartCard';
+import { TWIN_COMING_SOON } from '../edition';
 import {
   formatCompactNumber,
   getAxisTick,
@@ -68,7 +69,8 @@ interface OverviewViewProps {
   selectedNeighbourhood: string | null;
   onSelectNeighbourhood: (name: string | null) => void;
   onSelectPillar: (pillar: DashboardPillar) => void;
-  onOpenTwinSoon: () => void;
+  onOpenCivicMap: () => void;
+  onOpenTwinSoon?: () => void;
 }
 
 export function OverviewView({
@@ -82,6 +84,7 @@ export function OverviewView({
   selectedNeighbourhood,
   onSelectNeighbourhood,
   onSelectPillar,
+  onOpenCivicMap,
   onOpenTwinSoon,
 }: OverviewViewProps) {
   const [mapMetric, setMapMetric] = useState<MapMetricKey>('ksi_total');
@@ -142,7 +145,7 @@ export function OverviewView({
         id: String(w.ward_number),
         ward_number: w.ward_number,
         label: `W${w.ward_number}`,
-        full_name: `Ward ${w.ward_number} — ${w.ward_name}`,
+        full_name: `Ward ${w.ward_number}: ${w.ward_name}`,
         value: Number(w[mapMetric]),
       }));
   }, [isNbhdView, data.neighbourhood_scorecard, data.ward_scorecard, mapMetric, nbhdMetricValues]);
@@ -292,7 +295,7 @@ export function OverviewView({
       </div>
 
       <ChartCard
-        title={`Top 15 ${isNbhdView ? 'Neighbourhoods' : 'Wards'} — ${activeMetricInfo.label}`}
+        title={`Top 15 ${isNbhdView ? 'Neighbourhoods' : 'Wards'}: ${activeMetricInfo.label}`}
         subtitle={`Click any bar to filter by ${isNbhdView ? 'neighbourhood' : 'ward'}.`}
         provenance={data.provenance}
         theme={theme}
@@ -463,24 +466,54 @@ export function OverviewView({
         </div>
       </ChartCard>
 
-      <section className="cd-twin-banner" data-testid="twin-coming-soon-banner">
-        <div className="cd-twin-banner-copy">
-          <div className="cd-twin-banner-badge">
-            <Sparkles size={12} /> Coming Soon
+      {onOpenTwinSoon ? (
+        <section className="cd-twin-banner" data-testid="twin-coming-soon-banner">
+          <div className="cd-twin-banner-copy">
+            <div className="cd-twin-banner-badge">
+              <Sparkles size={12} /> {TWIN_COMING_SOON ? 'Coming Soon' : 'Live 3D Explorer'}
+            </div>
+            <h3>ASTER Twin: Interactive 3D Toronto Explorer</h3>
+            <p>
+              Explore 428k+ 3D Toronto buildings, sunlight shadows, zoning envelopes, and instant site dossiers right alongside ASTER Civic.
+            </p>
           </div>
-          <h3>ASTER Twin — Interactive 3D Toronto Explorer</h3>
-          <p>
-            Explore 1M+ 3D Toronto buildings, sunlight shadows, zoning envelopes, and instant site dossiers right alongside ASTER Civic.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="cd-twin-banner-btn"
-          onClick={onOpenTwinSoon}
-        >
-          <Box size={15} /> Preview What&apos;s Coming
-        </button>
-      </section>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="cd-btn"
+              onClick={onOpenCivicMap}
+            >
+              <MapIcon size={15} /> Open 2D Civic Map
+            </button>
+            <button
+              type="button"
+              className="cd-twin-banner-btn"
+              onClick={onOpenTwinSoon}
+            >
+              <Box size={15} /> {TWIN_COMING_SOON ? "Preview What's Coming" : 'Launch Toronto 3D Twin'}
+            </button>
+          </div>
+        </section>
+      ) : (
+        <section className="cd-twin-banner" data-testid="civic-map-banner">
+          <div className="cd-twin-banner-copy">
+            <div className="cd-twin-banner-badge">
+              <Sparkles size={12} /> 6 Live Civic GIS Layers
+            </div>
+            <h3>Toronto Civic Map: Interactive Point &amp; Ward Explorer</h3>
+            <p>
+              Inspect Hospital ER wait times, 3,600+ RentSafeTO apartment scores, licensed childcare ($10/day), schools, libraries, and affordable housing across all 25 Wards.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="cd-twin-banner-btn"
+            onClick={onOpenCivicMap}
+          >
+            <MapIcon size={15} /> Open Toronto Civic Map
+          </button>
+        </section>
+      )}
     </>
   );
 }

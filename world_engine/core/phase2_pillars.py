@@ -25,6 +25,11 @@ from world_engine.core.civic_dashboard import (
     _resolve_dataset_years,
     _resolve_neighbourhood_ward,
 )
+from world_engine.core.jurisdictions import (
+    DEFAULT_JURISDICTION_ID,
+    build_planned_pillar_response,
+    resolve_jurisdiction,
+)
 from world_engine.db import get_connection
 
 TPS_MCI_QUERY_URL = (
@@ -562,6 +567,7 @@ def _ensure_housing_bootstrapped(dsn: str | None = None) -> None:
 
 def get_pillar_safety(
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     ward_number: int | None = None,
     neighbourhood: str | None = None,
     year_from: int | None = None,
@@ -569,6 +575,10 @@ def get_pillar_safety(
     dsn: str | None = None,
 ) -> dict[str, Any]:
     """Toronto Police Service Major Crime Indicators pillar (citywide, 25-Ward, and 158-Neighbourhood)."""
+    jur = resolve_jurisdiction(jurisdiction_id)
+    if jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+        from world_engine.core.phase_on1_multicity import get_statcan_safety_pillar
+        return get_statcan_safety_pillar(jur, year_from=year_from, year_to=year_to, dsn=dsn)
     _ensure_safety_bootstrapped(dsn)
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
@@ -803,6 +813,7 @@ def get_pillar_safety(
 
 def get_pillar_housing(
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     ward_number: int | None = None,
     neighbourhood: str | None = None,
     year_from: int | None = None,
@@ -810,6 +821,10 @@ def get_pillar_housing(
     dsn: str | None = None,
 ) -> dict[str, Any]:
     """Affordable Housing Pipeline, Active Social Housing Stock & Toronto Shelter System Flow."""
+    jur = resolve_jurisdiction(jurisdiction_id)
+    if jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+        from world_engine.core.phase_on1_multicity import get_cmhc_housing_pillar
+        return get_cmhc_housing_pillar(jur, year_from=year_from, year_to=year_to, dsn=dsn)
     _ensure_housing_bootstrapped(dsn)
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:

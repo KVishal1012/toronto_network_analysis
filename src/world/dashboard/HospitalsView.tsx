@@ -30,9 +30,10 @@ import {
   getLineCursor,
   getTooltipStyle,
 } from './chartFormat';
+import { TWIN_COMING_SOON, TWIN_EXTERNAL_URL } from '../edition';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
-import type { DashboardMeta, DashboardTheme, GeoLevel, HospitalsResponse } from './dashboardTypes';
+import type { CivicMapFocusTarget, DashboardMeta, DashboardTheme, GeoLevel, HospitalsResponse } from './dashboardTypes';
 
 const TYPE_COLORS = [
   FUTURISTIC_COLORS.crimson,
@@ -109,6 +110,8 @@ interface HospitalsViewProps {
   onSelectWard: (ward: number | null) => void;
   selectedNeighbourhood: string | null;
   onSelectNeighbourhood: (name: string | null) => void;
+  onInspectOnMap?: (target: CivicMapFocusTarget) => void;
+  onInspectIn3D?: (target: { lon: number; lat: number; label: string; ward?: number | null }) => void;
 }
 
 export function HospitalsView({
@@ -121,7 +124,11 @@ export function HospitalsView({
   onSelectWard,
   selectedNeighbourhood,
   onSelectNeighbourhood,
+  onInspectOnMap,
+  onInspectIn3D,
 }: HospitalsViewProps) {
+  const show3dBtn = Boolean(onInspectIn3D && (!TWIN_COMING_SOON || TWIN_EXTERNAL_URL));
+  const showActionsCol = Boolean(onInspectOnMap || show3dBtn);
   const [search, setSearch] = useState('');
   const [erMetric, setErMetric] = useState<ErMetricKey>('pia_mean_hrs');
   const gridStroke = getGridStroke(theme);
@@ -551,6 +558,7 @@ export function HospitalsView({
                 <th>Group / Class</th>
                 <th>Address</th>
                 <th>Ward</th>
+                {showActionsCol && <th className="cd-num">View</th>}
               </tr>
             </thead>
             <tbody>
@@ -565,6 +573,51 @@ export function HospitalsView({
                   <td>{f.hospital_group || '—'}</td>
                   <td>{f.address || '—'}</td>
                   <td>{f.ward_number ? `W${f.ward_number}` : '—'}</td>
+                  {showActionsCol && (
+                    <td className="cd-num">
+                      {f.lon != null && f.lat != null ? (
+                        <span className="cd-row-actions">
+                          {onInspectOnMap && (
+                            <button
+                              type="button"
+                              className="cd-row-map-btn"
+                              data-testid="row-view-map-btn"
+                              onClick={() =>
+                                onInspectOnMap({
+                                  lon: f.lon,
+                                  lat: f.lat,
+                                  label: f.name,
+                                  layer: 'hospitals_er',
+                                  ward: f.ward_number,
+                                })
+                              }
+                            >
+                              Map ↗
+                            </button>
+                          )}
+                          {show3dBtn && onInspectIn3D && (
+                            <button
+                              type="button"
+                              className="cd-row-3d-btn"
+                              data-testid="row-view-3d-btn"
+                              onClick={() =>
+                                onInspectIn3D({
+                                  lon: f.lon,
+                                  lat: f.lat,
+                                  label: f.name,
+                                  ward: f.ward_number,
+                                })
+                              }
+                            >
+                              3D ↗
+                            </button>
+                          )}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

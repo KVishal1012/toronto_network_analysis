@@ -16,7 +16,7 @@ API_PID=""
 if curl -fsS http://127.0.0.1:8050/v1/health >/dev/null 2>&1; then
     echo "FastAPI World Engine already active on http://127.0.0.1:8050"
 else
-    .venv-world/bin/uvicorn world_engine.api.main:app --host 127.0.0.1 --port 8050 &
+    .venv-world/bin/uvicorn world_engine.api.main:app --host 127.0.0.1 --port 8050 --reload --reload-dir world_engine &
     API_PID=$!
     trap '[ -n "$API_PID" ] && kill "$API_PID" 2>/dev/null || true' EXIT INT TERM
     i=0

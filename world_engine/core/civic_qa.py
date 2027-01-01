@@ -20,9 +20,14 @@ from world_engine.core.civic_dashboard import (
     get_year_comparison,
 )
 from world_engine.core.er_wait_times import TORONTO_ED_HOSPITALS, get_er_wait_times_summary
+from world_engine.core.jurisdictions import DEFAULT_JURISDICTION_ID, resolve_jurisdiction
 from world_engine.db import get_connection
 
-_VALID_PILLARS = {"overview", "roads", "transit", "waste", "infrastructure", "hospitals", "parks", "safety", "housing"}
+_VALID_PILLARS = {
+    "overview", "roads", "transit", "waste", "infrastructure",
+    "hospitals", "parks", "safety", "housing", "climate", "renters",
+    "finances", "education", "governance",
+}
 
 _STOPWORDS = {
     "north", "south", "east", "west", "york", "toronto", "ward", "park", "centre", "center",
@@ -1317,7 +1322,7 @@ def _handle_area_profile(
     wm = matched_wards[0]
     row = _fetch_ward_scorecard_row(cur, int(wm["ward_number"]))
     avg = _fetch_citywide_ward_averages(cur)
-    lbl = f"Ward {row['ward_number']} — {row['ward_name']}"
+    lbl = f"Ward {row['ward_number']}: {row['ward_name']}"
     return {
         "question": question,
         "intent": "area_profile",
@@ -1364,10 +1369,290 @@ def _handle_pillar_summary(
     active_year: int | None,
     active_pillar: str | None,
     dsn: str | None,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
 ) -> dict[str, Any]:
     yr = years[0] if years else active_year
     yr_filter = yr if (yr and 2016 <= yr <= 2026) else None
     live = _live_ops_snapshot()
+
+    # Climate, Air Quality, Heat & Storm summary (Canada-wide ECCC + Toronto Beaches)
+    if any(k in q_low for k in ("climate", "weather", "temperature", "heat", "aqhi", "air quality", "smoke", "beach", "e. coli", "ecoli", "flood", "rain", "storm", "river")) or active_pillar == "climate":
+        cur.execute("SELECT to_regclass('public.civic_climate_monthly') AS reg")
+        if (cur.fetchone() or {}).get("reg"):
+            jur = resolve_jurisdiction(jurisdiction_id)
+            jid = jur["jurisdiction_id"]
+            yc = "AND year = %s" if yr_filter else ""
+            params: list[Any] = [jid]
+            if yr_filter:
+                params.append(yr_filter)
+            cur.execute(
+                f"""
+                SELECT MAX(station_name) AS station_name,
+                       ROUND(AVG(mean_temp_c)::numeric, 2)::float AS mean_temp_c,
+                       COALESCE(SUM(extreme_heat_days), 0)::int AS heat_days,
+                       COALESCE(SUM(extreme_cold_days), 0)::int AS cold_days,
+                       COALESCE(SUM(heavy_rain_days), 0)::int AS rain_days,
+                       ROUND(COALESCE(SUM(total_precip_mm), 0)::numeric, 1)::float AS precip_mm
+                FROM civic_climate_monthly
+                WHERE jurisdiction_id = %s {yc}
+                """,
+                params,
+            )
+            cl = cur.fetchone() or {}
+            cur.execute(
+                "SELECT location_name, aqhi_value, risk_level FROM civic_aqhi_latest WHERE jurisdiction_id = %s ORDER BY aqhi_value DESC LIMIT 1",
+                (jid,),
+            )
+            aq = cur.fetchone()
+            cur.execute(
+                """
+                SELECT j.name, j.province_code,
+                       COALESCE(SUM(c.extreme_heat_days), 0)::int AS heat_days,
+                       COALESCE(SUM(c.heavy_rain_days), 0)::int AS rain_days,
+                       ROUND(AVG(c.mean_temp_c)::numeric, 1)::float AS mean_temp_c
+                FROM civic_jurisdictions j
+                JOIN civic_climate_monthly c ON c.jurisdiction_id = j.jurisdiction_id
+                WHERE c.year = COALESCE(%s::int, (SELECT MAX(year) - 1 FROM civic_climate_monthly))
+                GROUP BY j.jurisdiction_id, j.name, j.province_code
+                ORDER BY heat_days DESC, j.name
+                LIMIT 6
+                """,
+                (yr_filter,),
+            )
+            bench = cur.fetchall()
+            yr_lbl = str(yr_filter) if yr_filter else "2016–present"
+            return {
+                "question": question,
+                "intent": "pillar_summary",
+                "headline": f"{jur['name']} Climate, Air Quality & Extremes ({yr_lbl})",
+                "answer": (
+                    f"At ECCC station {cl.get('station_name') or jur['name']} ({yr_lbl}), mean temperature was "
+                    f"{_fmt_float(cl.get('mean_temp_c'), 1, '°C')} with {_fmt_int(cl.get('heat_days'))} extreme heat days (≥30°C) "
+                    f"and {_fmt_int(cl.get('rain_days'))} heavy storm days (≥25 mm). "
+                    + (
+                        f"Live AQHI at {aq['location_name']} is {aq['aqhi_value']} ({aq['risk_level']})."
+                        if aq
+                        else ""
+                    )
+                ),
+                "highlights": [
+                    {"label": "Mean Temp", "value": _fmt_float(cl.get("mean_temp_c"), 1, "°C"), "detail": str(cl.get("station_name") or jur["name"])},
+                    {"label": "Heat Days (≥30°C)", "value": _fmt_int(cl.get("heat_days")), "detail": yr_lbl},
+                    {"label": "Storm Days (≥25mm)", "value": _fmt_int(cl.get("rain_days")), "detail": _fmt_float(cl.get("precip_mm"), 0, " mm precip")},
+                    {"label": "Live AQHI", "value": f"{aq['aqhi_value']} ({aq['risk_level'].replace(' Risk', '')})" if aq else "—", "detail": aq["location_name"] if aq else "ECCC real-time"},
+                ],
+                "table": {
+                    "title": "Cross-Canada City Climate Snapshot",
+                    "columns": ["City", "Mean Temp", "Heat Days (≥30°C)", "Storm Days (≥25mm)"],
+                    "rows": [
+                        [f"{b['name']}, {b['province_code']}", _fmt_float(b["mean_temp_c"], 1, "°C"), _fmt_int(b["heat_days"]), _fmt_int(b["rain_days"])]
+                        for b in bench
+                    ],
+                } if bench else None,
+                "sources": ["Environment and Climate Change Canada (MSC GeoMet)", "Toronto Public Health Beaches"],
+                "navigate": {"label": "Open Climate View", "pillar": "climate", "ward": eff_ward, "neighbourhood": eff_nbhd, "year": yr_filter, "compare_year": None},
+                "follow_ups": ["Compare Toronto vs Vancouver and Calgary climate", "What is the live air quality in Toronto?"],
+            }
+
+    # Renters, RentSafeTO, Short-Term Rentals & Main Street DineSafe summary
+    if any(k in q_low for k in ("rentsafe", "renter", "apartment", "short-term", "short term", "airbnb", "str ", "dinesafe", "restaurant", "main street")) or active_pillar == "renters":
+        cur.execute("SELECT to_regclass('public.civic_rentsafe_buildings') AS reg")
+        if (cur.fetchone() or {}).get("reg"):
+            w_filter = "AND ward_number = %s" if eff_ward is not None else ""
+            w_params: tuple[Any, ...] = (eff_ward,) if eff_ward is not None else ()
+            cur.execute(
+                f"""
+                SELECT COUNT(*)::int AS bldgs,
+                       ROUND(AVG(current_score)::numeric, 1)::float AS avg_score,
+                       COUNT(*) FILTER (WHERE current_score < 65)::int AS below_65
+                FROM civic_rentsafe_buildings
+                WHERE jurisdiction_id = 'ca-on-toronto' {w_filter}
+                """,
+                w_params,
+            )
+            rs = cur.fetchone() or {}
+            cur.execute(
+                f"SELECT COALESCE(SUM(active_count), 0)::int AS strs FROM civic_str_ward_summary WHERE jurisdiction_id = 'ca-on-toronto' {w_filter}",
+                w_params,
+            )
+            strs = int((cur.fetchone() or {}).get("strs") or 0)
+            cur.execute(
+                f"""
+                SELECT COALESCE(SUM(inspection_count), 0)::int AS tot,
+                       COALESCE(SUM(CASE WHEN status = 'Pass' THEN inspection_count ELSE 0 END), 0)::int AS pas,
+                       COALESCE(SUM(CASE WHEN status ILIKE '%%Conditional%%' OR status ILIKE '%%Closed%%' THEN inspection_count ELSE 0 END), 0)::int AS issues
+                FROM civic_dinesafe_ward_summary
+                WHERE jurisdiction_id = 'ca-on-toronto' {w_filter}
+                """,
+                w_params,
+            )
+            ds = cur.fetchone() or {}
+            ds_rate = round((int(ds.get("pas") or 0) / max(int(ds.get("tot") or 0), 1)) * 100.0, 1) if ds.get("tot") else None
+            scope_lbl = f"Ward {eff_ward}" if eff_ward is not None else "All Toronto"
+            return {
+                "question": question,
+                "intent": "pillar_summary",
+                "headline": f"RentSafeTO, Short-Term Rentals & Main Street ({scope_lbl})",
+                "answer": (
+                    f"Across {scope_lbl}, {_fmt_int(rs.get('bldgs'))} evaluated apartment buildings average "
+                    f"{_fmt_float(rs.get('avg_score'), 1, '%')} on RentSafeTO ({_fmt_int(rs.get('below_65'))} score below 65%). "
+                    f"There are {_fmt_int(strs)} active registered short-term rentals, and DineSafe recorded a "
+                    f"{_fmt_float(ds_rate, 1, '%')} pass rate across {_fmt_int(ds.get('tot'))} food inspections."
+                ),
+                "highlights": [
+                    {"label": "Avg RentSafeTO", "value": _fmt_float(rs.get("avg_score"), 1, "%"), "detail": f"{_fmt_int(rs.get('bldgs'))} buildings"},
+                    {"label": "Below 65% Score", "value": _fmt_int(rs.get("below_65")), "detail": "Needs audit attention"},
+                    {"label": "Active STRs", "value": _fmt_int(strs), "detail": "Registered operators"},
+                    {"label": "DineSafe Pass Rate", "value": _fmt_float(ds_rate, 1, "%"), "detail": f"{_fmt_int(ds.get('issues'))} conditional/closed"},
+                ],
+                "table": None,
+                "sources": ["City of Toronto RentSafeTO", "Short-Term Rentals Registry", "Toronto Public Health DineSafe"],
+                "navigate": {"label": "Open Renters & Main St", "pillar": "renters", "ward": eff_ward, "neighbourhood": eff_nbhd, "year": yr_filter, "compare_year": None},
+                "follow_ups": ["Which apartment buildings scored below 65%?", "How many short-term rentals are active in Ward 10?"],
+            }
+
+    # City Finances (Operating Budget + 10-Year Capital Plan)
+    if any(k in q_low for k in ("operating budget", "city budget", "tax-supported", "tax supported", "finances", "spending", "revenue")) or active_pillar == "finances":
+        cur.execute("SELECT to_regclass('public.civic_operating_budget') AS reg")
+        if (cur.fetchone() or {}).get("reg"):
+            yr_sql = "WHERE year = %s" if yr_filter else "WHERE year = (SELECT MAX(year) FROM civic_operating_budget)"
+            params = (yr_filter,) if yr_filter else ()
+            cur.execute(
+                f"""
+                SELECT MAX(year)::int AS yr,
+                       COALESCE(SUM(CASE WHEN category_type = 'Expense' THEN amount_cad ELSE 0 END), 0)::float AS exp_cad,
+                       COALESCE(SUM(CASE WHEN category_type = 'Revenue' THEN ABS(amount_cad) ELSE 0 END), 0)::float AS rev_cad
+                FROM civic_operating_budget {yr_sql}
+                """,
+                params,
+            )
+            tot = cur.fetchone() or {}
+            f_yr = tot.get("yr") or 2026
+            exp_b = float(tot.get("exp_cad") or 0.0) / 1e9
+            rev_b = float(tot.get("rev_cad") or 0.0) / 1e9
+            cur.execute(
+                """
+                SELECT program, ROUND((SUM(CASE WHEN category_type = 'Expense' THEN amount_cad ELSE 0 END) / 1e6)::numeric, 1)::float AS exp_m
+                FROM civic_operating_budget WHERE year = %s
+                GROUP BY program ORDER BY exp_m DESC LIMIT 5
+                """,
+                (f_yr,),
+            )
+            progs = cur.fetchall()
+            top_p = progs[0] if progs else None
+            return {
+                "question": question,
+                "intent": "pillar_summary",
+                "headline": f"Toronto Approved Operating Budget ({f_yr})",
+                "answer": (
+                    f"Toronto's {f_yr} approved gross operating budget totals ${exp_b:.2f}B "
+                    f"(${rev_b:.2f}B total revenues across property taxes, subsidies, and user fees)"
+                    + (f", led by {top_p['program']} (${top_p['exp_m']:,.1f}M)." if top_p else ".")
+                ),
+                "highlights": [
+                    {"label": "Gross Operating", "value": f"${exp_b:.2f}B", "detail": f"{f_yr} Approved"},
+                    {"label": "Total Revenues", "value": f"${rev_b:.2f}B", "detail": "Taxes, subsidies & fees"},
+                    *[{"label": str(p["program"])[:26], "value": f"${p['exp_m']:,.0f}M", "detail": f"{f_yr} gross"} for p in progs[:2]],
+                ],
+                "table": {
+                    "title": f"Top 5 Operating Programs ({f_yr})",
+                    "columns": ["Program", "Gross Expenditure ($M)"],
+                    "rows": [[str(p["program"]), f"${p['exp_m']:,.1f}M"] for p in progs],
+                },
+                "sources": ["City of Toronto Approved Operating Budget"],
+                "navigate": {"label": "Open Finances View", "pillar": "finances", "ward": eff_ward, "neighbourhood": eff_nbhd, "year": f_yr, "compare_year": None},
+                "follow_ups": ["What is Toronto's 10-year capital budget?", "Summarize Council voting attendance"],
+            }
+
+    # Childcare, CWELCC, Schools & Public Libraries
+    if any(k in q_low for k in ("childcare", "child care", "daycare", "cwelcc", "$10", "school", "library", "libraries", "tpl", "education")) or active_pillar == "education":
+        cur.execute("SELECT to_regclass('public.civic_childcare_centres') AS reg")
+        if (cur.fetchone() or {}).get("reg"):
+            w_clause = "WHERE ward_number = %s" if eff_ward is not None else ""
+            w_params: tuple[Any, ...] = (eff_ward,) if eff_ward is not None else ()
+            cur.execute(
+                f"""
+                SELECT COUNT(*)::int AS centres,
+                       COALESCE(SUM(totspace), 0)::int AS spaces,
+                       COUNT(*) FILTER (WHERE cwelcc_flag)::int AS cwelcc_centres
+                FROM civic_childcare_centres {w_clause}
+                """,
+                w_params,
+            )
+            cc = cur.fetchone() or {}
+            cur.execute(f"SELECT COUNT(*)::int AS schools FROM civic_schools {w_clause}", w_params)
+            sch = int((cur.fetchone() or {}).get("schools") or 0)
+            cur.execute(f"SELECT COUNT(*)::int AS branches FROM civic_library_branches {w_clause}", w_params)
+            lib = int((cur.fetchone() or {}).get("branches") or 0)
+            c_pct = round((int(cc.get("cwelcc_centres") or 0) / max(int(cc.get("centres") or 0), 1)) * 100.0, 1)
+            scope_lbl = f"Ward {eff_ward}" if eff_ward is not None else "All Toronto"
+            return {
+                "question": question,
+                "intent": "pillar_summary",
+                "headline": f"Childcare, Schools & Libraries ({scope_lbl})",
+                "answer": (
+                    f"Across {scope_lbl}, Toronto has {_fmt_int(cc.get('spaces'))} licensed childcare spaces across "
+                    f"{_fmt_int(cc.get('centres'))} centres ({c_pct:.1f}% enrolled in CWELCC $10/day), "
+                    f"{_fmt_int(sch)} schools, and {_fmt_int(lib)} Toronto Public Library branches."
+                ),
+                "highlights": [
+                    {"label": "Childcare Spaces", "value": _fmt_int(cc.get("spaces")), "detail": f"{_fmt_int(cc.get('centres'))} centres"},
+                    {"label": "CWELCC ($10/day)", "value": f"{c_pct:.1f}%", "detail": f"{_fmt_int(cc.get('cwelcc_centres'))} enrolled"},
+                    {"label": "Schools", "value": _fmt_int(sch), "detail": "All school boards & private"},
+                    {"label": "TPL Branches", "value": _fmt_int(lib), "detail": "Public library network"},
+                ],
+                "table": None,
+                "sources": ["City of Toronto Children's Services", "School Locations", "Toronto Public Library"],
+                "navigate": {"label": "Open Childcare & Libraries", "pillar": "education", "ward": eff_ward, "neighbourhood": eff_nbhd, "year": yr_filter, "compare_year": None},
+                "follow_ups": ["Summarize Toronto operating budget", "Which ward has the most parkland?"],
+            }
+
+    # Governance (City Council Voting Records & Lobbyist Registry)
+    if any(k in q_low for k in ("council", "voting", "vote", "councillor", "lobbyist", "lobbying", "governance")) or active_pillar == "governance":
+        cur.execute("SELECT to_regclass('public.civic_council_votes_annual') AS reg")
+        if (cur.fetchone() or {}).get("reg"):
+            cur.execute(
+                """
+                SELECT COALESCE(SUM(total_motions), 0)::int AS motions,
+                       COALESCE(SUM(total_ballots), 0)::int AS ballots,
+                       COALESCE(SUM(yes_ballots + no_ballots), 0)::int AS present
+                FROM civic_council_votes_annual
+                """
+            )
+            cv = cur.fetchone() or {}
+            att = round((int(cv.get("present") or 0) / max(int(cv.get("ballots") or 0), 1)) * 100.0, 1)
+            cur.execute(
+                "SELECT subject_category, communication_count FROM civic_lobbyist_subjects ORDER BY communication_count DESC LIMIT 5"
+            )
+            subjs = cur.fetchall()
+            top_s = subjs[0] if subjs else None
+            return {
+                "question": question,
+                "intent": "pillar_summary",
+                "headline": "Toronto City Council Voting & Lobbyist Registry",
+                "answer": (
+                    f"Since 2018, Toronto City Council recorded {_fmt_int(cv.get('motions'))} roll-call motions "
+                    f"({_fmt_int(cv.get('ballots'))} member ballots, {att:.1f}% attendance). "
+                    + (
+                        f"The most-lobbied subject matter in the Lobbyist Registry is {top_s['subject_category']} ({_fmt_int(top_s['communication_count'])} logged communications)."
+                        if top_s
+                        else ""
+                    )
+                ),
+                "highlights": [
+                    {"label": "Roll-Call Motions", "value": _fmt_int(cv.get("motions")), "detail": "2018–present"},
+                    {"label": "Vote Attendance", "value": f"{att:.1f}%", "detail": f"{_fmt_int(cv.get('ballots'))} total ballots"},
+                    *[{"label": str(s["subject_category"])[:24], "value": _fmt_int(s["communication_count"]), "detail": "Lobbyist comms"} for s in subjs[:2]],
+                ],
+                "table": {
+                    "title": "Top 5 Lobbied Subject Matters",
+                    "columns": ["Subject Category", "Logged Communications"],
+                    "rows": [[str(s["subject_category"]), _fmt_int(s["communication_count"])] for s in subjs],
+                } if subjs else None,
+                "sources": ["City Clerk's Council Voting Record", "Toronto Lobbyist Registrar"],
+                "navigate": {"label": "Open Governance View", "pillar": "governance", "ward": eff_ward, "neighbourhood": eff_nbhd, "year": yr_filter, "compare_year": None},
+                "follow_ups": ["Summarize Toronto operating budget", "Compare Ward 10 vs Ward 14"],
+            }
 
     # Live operations summary
     if any(k in q_low for k in ("live", "right now", "bikeshare", "bike share", "closure", "traffic camera")):
@@ -1510,7 +1795,7 @@ def _handle_pillar_summary(
             return {
                 "question": question,
                 "intent": "pillar_summary",
-                "headline": f"Toronto Public Safety — Major Crime Indicators ({yr_lbl})",
+                "headline": f"Toronto Public Safety: Major Crime Indicators ({yr_lbl})",
                 "answer": (
                     f"Across {yr_lbl}, Toronto Police Service recorded {_fmt_int(tot)} major crime incidents citywide"
                     + (f", led by {top_cat['category']} ({_fmt_int(top_cat['cnt'])})." if top_cat else ".")
@@ -1626,9 +1911,206 @@ def _handle_pillar_summary(
     }
 
 
+def _answer_non_toronto_question(
+    question: str,
+    q_low: str,
+    *,
+    jurisdiction_id: str,
+    active_pillar: str | None,
+    dsn: str | None = None,
+) -> dict[str, Any]:
+    jur = resolve_jurisdiction(jurisdiction_id)
+    cname = jur["name"]
+    jid = jur["jurisdiction_id"]
+    prov = jur["province_code"]
+
+    # 1. Hospitals & ER Wait Times (Ontario cities)
+    if prov == "ON" and any(k in q_low for k in ("er ", "wait time", "wait times", "hospital", "emergency")):
+        from world_engine.core.phase_on1_multicity import get_ontario_hospitals_pillar
+        d = get_ontario_hospitals_pillar(jur, dsn=dsn)
+        kpis = d.get("kpis") or []
+        hosps = (d.get("er_wait_times") or {}).get("hospitals_latest") or []
+        top_h = hosps[0] if hosps else None
+        return {
+            "question": question,
+            "intent": "pillar_summary",
+            "headline": f"{cname} Hospital ER Wait Times",
+            "answer": (
+                f"In {cname}, average time to see an ER doctor is {kpis[0]['display_value'] if kpis else '—'}. "
+                + (
+                    f"{top_h['org_name']} averaged {top_h['pia_mean_hrs']:.1f} hrs in the latest reporting period."
+                    if top_h and top_h.get("pia_mean_hrs") is not None
+                    else ""
+                )
+            ),
+            "highlights": [{"label": k["label"], "value": k["display_value"], "detail": k.get("sublabel") or ""} for k in kpis],
+            "table": (
+                {
+                    "title": f"Reporting Emergency Departments ({cname})",
+                    "columns": ["Hospital", "Doctor Wait", "Admitted Stay", "Visits"],
+                    "rows": [
+                        [
+                            str(h["org_name"]),
+                            f"{h['pia_mean_hrs']:.1f}h" if h.get("pia_mean_hrs") is not None else "—",
+                            f"{h['admit_mean_hrs']:.1f}h" if h.get("admit_mean_hrs") is not None else "—",
+                            _fmt_int(h.get("pia_cases")),
+                        ]
+                        for h in hosps[:6]
+                    ],
+                }
+                if hosps
+                else None
+            ),
+            "sources": [f"Ontario Health Emergency Department Wait Times ({cname})"],
+            "navigate": {"label": f"Open {cname} Hospitals", "pillar": "hospitals", "ward": None, "neighbourhood": None, "year": None, "compare_year": None},
+            "follow_ups": [f"What is the average 2BR rent in {cname}?", f"Which ward in {cname} has the most parkland?"],
+        }
+
+    # 2. Rental Market & Housing Starts
+    if any(k in q_low for k in ("rent", "vacancy", "housing", "starts", "apartment")):
+        from world_engine.core.phase_on1_multicity import get_cmhc_housing_pillar
+        d = get_cmhc_housing_pillar(jur, dsn=dsn)
+        kpis = d.get("kpis") or []
+        return {
+            "question": question,
+            "intent": "pillar_summary",
+            "headline": f"{cname} Rental Market & Housing Supply",
+            "answer": (
+                f"In {cname}, average 2-bedroom rent is {kpis[0]['display_value'] if kpis else '—'} "
+                f"with a {kpis[2]['display_value'] if len(kpis) > 2 else '—'} vacancy rate and "
+                f"{kpis[3]['display_value'] if len(kpis) > 3 else '—'} annual housing starts."
+            ),
+            "highlights": [{"label": k["label"], "value": k["display_value"], "detail": k.get("sublabel") or ""} for k in kpis],
+            "table": None,
+            "sources": [f"Statistics Canada & CMHC Housing Market Data ({cname})"],
+            "navigate": {"label": f"Open {cname} Housing", "pillar": "housing", "ward": None, "neighbourhood": None, "year": None, "compare_year": None},
+            "follow_ups": [f"What is {cname}'s annual municipal budget?", f"How many transit routes operate in {cname}?"],
+        }
+
+    # 3. Parks & Green Space (ON-2 & GTA municipalities)
+    if any(k in q_low for k in ("park", "green", "tree")) and jur.get("has_wards"):
+        from world_engine.core.phase_on2_municipal import get_municipal_parks_pillar
+        d = get_municipal_parks_pillar(jur, dsn=dsn)
+        kpis = d.get("kpis") or []
+        by_w = d.get("by_ward") or []
+        top_w = by_w[0] if by_w else None
+        return {
+            "question": question,
+            "intent": "pillar_summary",
+            "headline": f"{cname} Parks & Green Space by Ward",
+            "answer": (
+                f"{cname} tracks {kpis[0]['display_value'] if kpis else '—'} of parkland ({kpis[1]['display_value'] if len(kpis) > 1 else '—'} land share). "
+                + (f"Ward {top_w['ward_number']} leads with {top_w['parkland_ha']:,} ha across {top_w['green_space_count']} parks." if top_w else "")
+            ),
+            "highlights": [{"label": k["label"], "value": k["display_value"], "detail": k.get("sublabel") or ""} for k in kpis],
+            "table": (
+                {
+                    "title": f"Top Wards by Parkland ({cname})",
+                    "columns": ["Ward", "Parks", "Parkland (ha)", "Share %"],
+                    "rows": [[f"W{w['ward_number']}: {w['ward_name']}", _fmt_int(w["green_space_count"]), f"{w['parkland_ha']:,.1f} ha", f"{w['parkland_pct']:.1f}%"] for w in by_w[:5]],
+                }
+                if by_w
+                else None
+            ),
+            "sources": [f"City of {cname} Parks Open Data"],
+            "navigate": {"label": f"Open {cname} Parks", "pillar": "parks", "ward": None, "neighbourhood": None, "year": None, "compare_year": None},
+            "follow_ups": [f"How long is {cname}'s cycling network?", f"What is {cname}'s ER wait time?"],
+        }
+
+    # 4. Cycling / Roads
+    if any(k in q_low for k in ("cycling", "bike", "trail", "road")) and jur.get("has_wards"):
+        from world_engine.core.phase_on2_municipal import get_municipal_roads_pillar
+        d = get_municipal_roads_pillar(jur, dsn=dsn)
+        kpis = d.get("kpis") or []
+        by_w = d.get("by_ward") or []
+        return {
+            "question": question,
+            "intent": "pillar_summary",
+            "headline": f"{cname} Cycling & Active Transportation",
+            "answer": f"{cname} maintains {kpis[0]['display_value'] if kpis else '—'} of bikeways and trails across {len(by_w)} wards.",
+            "highlights": [{"label": k["label"], "value": k["display_value"], "detail": k.get("sublabel") or ""} for k in kpis],
+            "table": (
+                {
+                    "title": f"Top Wards by Bikeway Length ({cname})",
+                    "columns": ["Ward", "Segments", "Length (km)"],
+                    "rows": [[f"W{w['ward_number']}: {w['ward_name']}", _fmt_int(w["segments"]), f"{w['km']:,.1f} km"] for w in by_w[:5]],
+                }
+                if by_w
+                else None
+            ),
+            "sources": [f"City of {cname} Cycling Network Open Data"],
+            "navigate": {"label": f"Open {cname} Cycling & Roads", "pillar": "roads", "ward": None, "neighbourhood": None, "year": None, "compare_year": None},
+            "follow_ups": [f"Which ward in {cname} has the most parkland?", f"What is {cname}'s ER wait time?"],
+        }
+
+    # 5. Municipal Transit (5 GTA GTFS agencies)
+    if any(k in q_low for k in ("transit", "bus", "stop", "route")) and jur.get("pillar_coverage", {}).get("transit") == "live":
+        from world_engine.core.phase_gta_transit import get_municipal_transit_pillar
+        d = get_municipal_transit_pillar(jur, dsn=dsn)
+        kpis = d.get("kpis") or []
+        routes = d.get("top_routes") or []
+        return {
+            "question": question,
+            "intent": "pillar_summary",
+            "headline": f"{cname} Public Transit Service",
+            "answer": f"{d.get('agency_name', cname)} operates {kpis[0]['display_value']} routes across {kpis[1]['display_value']} municipal stops ({kpis[2]['display_value']} scheduled trips).",
+            "highlights": [{"label": k["label"], "value": k["display_value"], "detail": k.get("sublabel") or ""} for k in kpis],
+            "table": (
+                {
+                    "title": f"Busiest Routes ({cname})",
+                    "columns": ["Route", "Name", "Scheduled Trips"],
+                    "rows": [[str(r["route_short_name"]), str(r["route_long_name"]), _fmt_int(r["trip_count"])] for r in routes[:6]],
+                }
+                if routes
+                else None
+            ),
+            "sources": [f"{d.get('agency_name', cname)} Official Schedule Feed"],
+            "navigate": {"label": f"Open {cname} Transit", "pillar": "transit", "ward": None, "neighbourhood": None, "year": None, "compare_year": None},
+            "follow_ups": [f"Which ward in {cname} has the most parkland?", f"What is the average 2BR rent in {cname}?"],
+        }
+
+    # 6. Finances
+    if prov == "ON" and any(k in q_low for k in ("budget", "spend", "spending", "tax", "finance")):
+        from world_engine.core.phase_on1_multicity import get_ontario_fir_finances_pillar
+        d = get_ontario_fir_finances_pillar(jur, dsn=dsn)
+        kpis = d.get("kpis") or []
+        return {
+            "question": question,
+            "intent": "pillar_summary",
+            "headline": f"{cname} Municipal Finances",
+            "answer": f"{cname} reported {kpis[0]['display_value'] if kpis else '—'} in annual operating spending ({kpis[1]['display_value'] if len(kpis) > 1 else '—'} per resident).",
+            "highlights": [{"label": k["label"], "value": k["display_value"], "detail": k.get("sublabel") or ""} for k in kpis],
+            "table": None,
+            "sources": [f"Ontario Municipal Financial Information Return ({cname})"],
+            "navigate": {"label": f"Open {cname} Finances", "pillar": "finances", "ward": None, "neighbourhood": None, "year": None, "compare_year": None},
+            "follow_ups": [f"What is the average 2BR rent in {cname}?"],
+        }
+
+    # Default: Climate, Extremes & Live Air Quality
+    from world_engine.core.phase3_pillars import get_pillar_climate
+    c = get_pillar_climate(jurisdiction_id=jid, dsn=dsn)
+    ckpis = c.get("kpis") or []
+    return {
+        "question": question,
+        "intent": "pillar_summary",
+        "headline": f"{cname} Climate & Air Quality",
+        "answer": (
+            f"Verified weather and air quality telemetry for {cname}, {prov}: "
+            + ", ".join(f"{k['label']}: {k['display_value']}" for k in ckpis[:4])
+            + "."
+        ),
+        "highlights": [{"label": k["label"], "value": k["display_value"], "detail": k.get("sublabel") or ""} for k in ckpis[:4]],
+        "table": None,
+        "sources": [f"Environment Canada Weather & Air Quality ({cname})"],
+        "navigate": {"label": f"Open {cname} Weather & Air", "pillar": "climate", "ward": None, "neighbourhood": None, "year": None, "compare_year": None},
+        "follow_ups": [f"What is the average 2BR rent in {cname}?", f"Which ward in {cname} has the most parkland?"],
+    }
+
+
 def answer_civic_question(
     question: str,
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     pillar: str | None = None,
     ward_number: int | None = None,
     neighbourhood: str | None = None,
@@ -1657,13 +2139,22 @@ def answer_civic_question(
     q_low = q.lower()
     active_pillar = pillar if pillar in _VALID_PILLARS else None
 
+    if jurisdiction_id and jurisdiction_id != DEFAULT_JURISDICTION_ID:
+        return _answer_non_toronto_question(
+            q,
+            q_low,
+            jurisdiction_id=jurisdiction_id,
+            active_pillar=active_pillar,
+            dsn=dsn,
+        )
+
     # Discontinued Ontario ASE speed cameras policy guard
     if any(k in q_low for k in ("speed camera", "speed cameras", "ase camera", "photo radar")):
         cam_count = _traffic_camera_count(dsn)
         return {
             "question": q,
             "intent": "unsupported",
-            "headline": "Speed Cameras Removed — Ontario Policy Update",
+            "headline": "Speed Cameras Removed: Ontario Policy Update",
             "answer": (
                 "Ontario discontinued municipal Automated Speed Enforcement (ASE) speed cameras province-wide on November 14, 2025, "
                 "so speed camera data has been removed from ASTER Civic. Explore verified Toronto collision trends, "
@@ -1740,5 +2231,6 @@ def answer_civic_question(
                 eff_nbhd=eff_nbhd,
                 active_year=year,
                 active_pillar=active_pillar,
+                jurisdiction_id=jurisdiction_id,
                 dsn=dsn,
             )

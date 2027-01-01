@@ -50,6 +50,12 @@ const SERIES_BY_PILLAR: Record<DashboardPillar, SeriesOption[]> = {
     { key: 'infrastructure', label: '311 Service Requests', short: '311 Requests', unit: 'requests' },
     { key: 'waste', label: 'Solid Waste 311 Requests', short: 'Waste 311', unit: 'requests' },
   ],
+  map: [
+    { key: 'roads', label: 'Serious Collisions', short: 'Collisions', unit: 'collisions' },
+    { key: 'transit', label: 'TTC Delay Minutes', short: 'Transit', unit: 'min' },
+    { key: 'infrastructure', label: '311 Service Requests', short: '311 Requests', unit: 'requests' },
+    { key: 'waste', label: 'Solid Waste 311 Requests', short: 'Waste 311', unit: 'requests' },
+  ],
   roads: [
     { key: 'roads', label: 'Serious & Fatal Collisions', short: 'All Serious', unit: 'collisions' },
     { key: 'roads_fatal', label: 'Fatal Collisions', short: 'Fatal', unit: 'collisions' },
@@ -81,14 +87,28 @@ const SERIES_BY_PILLAR: Record<DashboardPillar, SeriesOption[]> = {
     { key: 'housing_homeless', label: 'Actively Homeless', short: 'Actively Homeless', unit: 'people' },
     { key: 'housing_moved', label: 'Moved to Housing', short: 'Moved to Housing', unit: 'people' },
   ],
+  climate: [
+    { key: 'climate_precip', label: 'Monthly Precipitation', short: 'Precipitation', unit: 'mm' },
+    { key: 'climate_temp', label: 'Monthly Mean Temperature', short: 'Mean Temp', unit: '°C' },
+  ],
+  renters: [],
+  finances: [],
+  education: [],
+  governance: [],
 };
 
 const PILLAR_HEADING_PREFIX: Record<DashboardPillar, string> = {
   overview: 'Year Comparison',
+  map: 'Civic Map Year Comparison',
   roads: 'Roads Year Comparison',
   transit: 'Transit Year Comparison',
   safety: 'Public Safety Year Comparison',
   housing: 'Housing & Shelter Year Comparison',
+  climate: 'Climate Year Comparison',
+  renters: 'Renters & Main Street Year Comparison',
+  finances: 'City Finances Year Comparison',
+  education: 'Childcare & Libraries Year Comparison',
+  governance: 'Governance Year Comparison',
   waste: 'Waste Year Comparison',
   infrastructure: 'Infrastructure Year Comparison',
   hospitals: 'Hospitals & Paramedics Year Comparison',
@@ -151,6 +171,8 @@ export function YearComparePanel({
         'hospitals_ems_ctas1',
         'hospitals_ambulance_calls',
         'hospitals_er_pia',
+        'climate_heat_days',
+        'finances_gross_b',
       ].includes(m.id)
     );
   }, [scopedMetrics, activePillar]);
@@ -257,7 +279,7 @@ export function YearComparePanel({
             })}
           </div>
 
-          <div className="cd-grid-2" style={{ marginTop: 12 }}>
+          <div className={activeSeriesInfo ? 'cd-grid-2' : ''} style={{ marginTop: 12 }}>
             {activeSeriesInfo && (
               <ChartCard
                 title={`Monthly Comparison: ${activeSeriesInfo.label} (${yearA} vs ${yearB})`}

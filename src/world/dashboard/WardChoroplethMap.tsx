@@ -129,7 +129,7 @@ export function WardChoroplethMap({
         properties: {
           ...f.properties,
           geo_kind: 'ward',
-          hover_title: `Ward ${wn} — ${f.properties.ward_name}`,
+          hover_title: `Ward ${wn}: ${f.properties.ward_name}`,
           metric_val: val,
           fill_color: fill,
           is_selected: !selectedNeighbourhood && selectedWard === wn ? 1 : 0,
@@ -306,13 +306,55 @@ export function WardChoroplethMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme]);
 
-  // Keep GeoJSON data fresh without recreating map
+  // Keep GeoJSON data fresh and auto-frame non-Toronto cities smoothly without recreating map
+  const fittedSigRef = useRef<string>('');
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
-    const wSrc = mapRef.current.getSource('cd-wards') as maplibregl.GeoJSONSource | undefined;
+    const map = mapRef.current;
+    const wSrc = map.getSource('cd-wards') as maplibregl.GeoJSONSource | undefined;
     if (wSrc) wSrc.setData(enrichedGeoJson);
-    const pSrc = mapRef.current.getSource('cd-points') as maplibregl.GeoJSONSource | undefined;
+    const pSrc = map.getSource('cd-points') as maplibregl.GeoJSONSource | undefined;
     if (pSrc) pSrc.setData(pointsGeoJson);
+
+    const activeFc = enrichedGeoJson;
+    if (!activeFc.features.length) return;
+    const sig = `${activeFc.features.length}:${String(activeFc.features[0]?.properties?.ward_name ?? activeFc.features[0]?.properties?.area_name ?? '')}`;
+    if (fittedSigRef.current === sig) return;
+    fittedSigRef.current = sig;
+
+    let minLon = Infinity;
+    let minLat = Infinity;
+    let maxLon = -Infinity;
+    let maxLat = -Infinity;
+    const walkCoords = (node: unknown): void => {
+      if (!Array.isArray(node)) return;
+      if (node.length >= 2 && typeof node[0] === 'number' && typeof node[1] === 'number') {
+        const lon = node[0];
+        const lat = node[1];
+        if (Number.isFinite(lon) && Number.isFinite(lat)) {
+          if (lon < minLon) minLon = lon;
+          if (lon > maxLon) maxLon = lon;
+          if (lat < minLat) minLat = lat;
+          if (lat > maxLat) maxLat = lat;
+        }
+        return;
+      }
+      for (const child of node) walkCoords(child);
+    };
+    for (const f of activeFc.features) {
+      if (f.geometry && 'coordinates' in f.geometry) {
+        walkCoords(f.geometry.coordinates);
+      }
+    }
+    if (Number.isFinite(minLon) && Number.isFinite(maxLon) && maxLon > minLon && maxLat > minLat) {
+      map.fitBounds(
+        [
+          [minLon, minLat],
+          [maxLon, maxLat],
+        ],
+        { padding: 26, duration: 0, maxZoom: 12.2 }
+      );
+    }
   }, [mapReady, enrichedGeoJson, pointsGeoJson]);
 
   return (

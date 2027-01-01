@@ -164,7 +164,7 @@ export function SafetyView({
                 <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 {!useMonthly &&
-                  getBreakpointsForPillar('safety').map((bp) => {
+                  getBreakpointsForPillar('safety').map((bp, idx) => {
                     const xVal = resolveBreakpointX(
                       bp,
                       trendSeries.map((d) => d.periodLabel),
@@ -180,6 +180,7 @@ export function SafetyView({
                         label={{
                           value: bp.shortLabel,
                           position: 'insideTopRight',
+                          dy: 2 + (idx % 2) * 14,
                           fill: '#fbbf24',
                           fontSize: 9.5,
                         }}

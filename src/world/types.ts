@@ -1469,3 +1469,100 @@ export interface WatchRadiusResponse {
   };
   digest_preview_url: string;
 }
+
+export type CivicTwinLayerKey =
+  | 'rentsafe'
+  | 'hospitals_er'
+  | 'childcare'
+  | 'schools'
+  | 'libraries'
+  | 'affordable_housing';
+
+export interface CivicTwinLayerFeatureProps {
+  id: string;
+  layer: CivicTwinLayerKey;
+  title: string;
+  color: string;
+  address?: string | null;
+  // RentSafeTO
+  score?: number | null;
+  units?: number | null;
+  year_built?: number | null;
+  evaluation_year?: number | null;
+  ward_number?: number | null;
+  tier?: string | null;
+  // Hospitals / ER
+  is_er?: boolean;
+  pia_mean_hrs?: number | null;
+  admit_mean_hrs?: number | null;
+  latest_period?: string | null;
+  badge?: string | null;
+  // Childcare
+  spaces?: number | null;
+  cwelcc_flag?: boolean;
+  auspice?: string | null;
+  subsidy?: boolean;
+  // Schools
+  school_type?: string | null;
+  board?: string | null;
+  // Libraries
+  workstations?: number | null;
+  // Affordable Housing
+  status?: string | null;
+  affordable_homes?: number | null;
+  rgi_homes?: number | null;
+  supportive_homes?: number | null;
+}
+
+export interface CivicTwinLayerCollection {
+  type: 'FeatureCollection';
+  total: number;
+  returned: number;
+  features: Array<{
+    type: 'Feature';
+    geometry: Point;
+    properties: CivicTwinLayerFeatureProps;
+  }>;
+}
+
+export interface CivicTwinLayersResponse {
+  layers: Partial<Record<CivicTwinLayerKey, CivicTwinLayerCollection>>;
+  counts: Partial<Record<CivicTwinLayerKey, number>>;
+}
+
+export type TwinTheme = 'light' | 'dark';
+
+export type WardOverlayMetricKey =
+  | 'none'
+  | 'crime_total'
+  | 'rentsafe_avg_score'
+  | 'parkland_pct'
+  | 'requests_311'
+  | 'childcare_spaces'
+  | 'collisions';
+
+export interface WardCivicOverlayFeatureProps {
+  ward_number: number;
+  ward_name: string;
+  area_km2: number;
+  centroid_lon: number;
+  centroid_lat: number;
+  crime_total: number;
+  rentsafe_avg_score: number;
+  parkland_pct: number;
+  requests_311: number;
+  childcare_spaces: number;
+  collisions: number;
+}
+
+export interface WardCivicOverlayResponse {
+  type: 'FeatureCollection';
+  total: number;
+  metrics: Exclude<WardOverlayMetricKey, 'none'>[];
+  ranges: Record<string, { min: number; max: number }>;
+  features: Array<{
+    type: 'Feature';
+    geometry: Polygon | MultiPolygon;
+    properties: WardCivicOverlayFeatureProps;
+  }>;
+}

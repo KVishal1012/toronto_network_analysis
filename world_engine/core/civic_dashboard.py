@@ -14,6 +14,12 @@ import math
 from typing import Any
 
 from world_engine.core.bikeshare_live import get_live_bikeshare_feed
+from world_engine.core.jurisdictions import (
+    DEFAULT_JURISDICTION_ID,
+    build_planned_pillar_response,
+    get_jurisdictions_catalog,
+    resolve_jurisdiction,
+)
 from world_engine.core.road_restrictions_live import load_citywide_road_restrictions_cached
 from world_engine.core.er_wait_times import get_er_wait_times_summary
 from world_engine.core.live_transit import get_live_ttc_feed
@@ -46,6 +52,20 @@ _DASHBOARD_DATASET_IDS = (
     "toronto-green-spaces",
     "toronto-park-facilities",
     "toronto-street-trees",
+    "eccc-climate-daily",
+    "eccc-aqhi-realtime",
+    "eccc-hydrometric-realtime",
+    "toronto-beaches-water-quality",
+    "toronto-rentsafe-evaluations",
+    "toronto-short-term-rentals",
+    "toronto-dinesafe",
+    "toronto-operating-budget",
+    "toronto-childcare-centres",
+    "toronto-school-locations",
+    "toronto-library-branches",
+    "toronto-library-usage",
+    "toronto-council-voting-record",
+    "toronto-lobbyist-registry",
 )
 
 MIN_DASHBOARD_YEAR = 2016
@@ -73,9 +93,9 @@ def _resolve_dataset_years(
     eff_from = max(int(year_from), min_floor) if year_from is not None else ds_min
     eff_to = int(year_to) if year_to is not None else ds_max
     if eff_to < ds_min:
-        return ds_min, ds_min, f"{label} starts in {ds_min} — showing {ds_min}."
+        return ds_min, ds_min, f"{label} starts in {ds_min}. Showing {ds_min}."
     if eff_from > ds_max:
-        return ds_max, ds_max, f"{label} is published through {ds_max} — showing {ds_max}."
+        return ds_max, ds_max, f"{label} is published through {ds_max}. Showing {ds_max}."
     return max(eff_from, ds_min), min(eff_to, ds_max), None
 
 
@@ -347,23 +367,41 @@ def _resolve_neighbourhood_ward(cur: Any, neighbourhood: str | None) -> tuple[st
     return str(row["area_name"]), (int(row["ward_number"]) if row.get("ward_number") is not None else None)
 
 
-def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
-    """Return wards GeoJSON, neighbourhoods GeoJSON & list, year bounds, and all dataset provenance receipts."""
+def get_dashboard_meta(
+    dsn: str | None = None,
+    *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
+) -> dict[str, Any]:
+    """Return wards GeoJSON, neighbourhoods GeoJSON & list, jurisdictions catalog, year bounds, and dataset receipts."""
+    active_jur = resolve_jurisdiction(jurisdiction_id)
+    jur_catalog = get_jurisdictions_catalog(dsn)
+    is_toronto_meta = active_jur["jurisdiction_id"] == DEFAULT_JURISDICTION_ID
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
-            wards_fc = _ward_geojson_featurecollection(cur)
-            wards_list = [f["properties"] for f in wards_fc["features"]]
-            nbhds_fc = _neighbourhood_geojson_featurecollection(cur)
-            nbhd_items = [
-                {
-                    "area_code": f["properties"]["area_code"],
-                    "area_name": f["properties"]["area_name"],
-                    "ward_number": f["properties"]["ward_number"],
-                    "area_km2": f["properties"]["area_km2"],
-                }
-                for f in nbhds_fc["features"]
-            ]
-            neighbourhoods = [i["area_name"] for i in nbhd_items]
+            if is_toronto_meta:
+                wards_fc = _ward_geojson_featurecollection(cur)
+                wards_list = [f["properties"] for f in wards_fc["features"]]
+                nbhds_fc = _neighbourhood_geojson_featurecollection(cur)
+                nbhd_items = [
+                    {
+                        "area_code": f["properties"]["area_code"],
+                        "area_name": f["properties"]["area_name"],
+                        "ward_number": f["properties"]["ward_number"],
+                        "area_km2": f["properties"]["area_km2"],
+                    }
+                    for f in nbhds_fc["features"]
+                ]
+                neighbourhoods = [i["area_name"] for i in nbhd_items]
+            elif active_jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+                from world_engine.core.phase_on2_municipal import MUNICIPAL_CITIES, get_city_wards_meta
+                if active_jur["jurisdiction_id"] in MUNICIPAL_CITIES:
+                    wards_list, wards_fc = get_city_wards_meta(active_jur["jurisdiction_id"], dsn=dsn)
+                else:
+                    wards_fc = {"type": "FeatureCollection", "features": []}
+                    wards_list = []
+                nbhds_fc = {"type": "FeatureCollection", "features": []}
+                nbhd_items = []
+                neighbourhoods = []
 
             cur.execute("SELECT DISTINCT year::int AS y FROM civic_ksi_collisions WHERE year >= %s ORDER BY y DESC", (MIN_DASHBOARD_YEAR,))
             ksi_years = [int(r["y"]) for r in cur.fetchall()]
@@ -410,6 +448,61 @@ def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
                 )
                 housing_years = [int(r["y"]) for r in cur.fetchall()]
 
+            climate_years: list[int] = []
+            cur.execute("SELECT to_regclass('public.civic_climate_monthly') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    """
+                    SELECT DISTINCT year::int AS y
+                    FROM civic_climate_monthly
+                    WHERE jurisdiction_id = %s AND year >= %s
+                    ORDER BY y DESC
+                    """,
+                    (active_jur["jurisdiction_id"], MIN_DASHBOARD_YEAR),
+                )
+                climate_years = [int(r["y"]) for r in cur.fetchall()]
+
+            renters_years: list[int] = []
+            cur.execute("SELECT to_regclass('public.civic_dinesafe_ward_summary') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    """
+                    SELECT DISTINCT year::int AS y
+                    FROM civic_dinesafe_ward_summary
+                    WHERE jurisdiction_id = %s AND year >= %s
+                    ORDER BY y DESC
+                    """,
+                    (active_jur["jurisdiction_id"], MIN_DASHBOARD_YEAR),
+                )
+                renters_years = [int(r["y"]) for r in cur.fetchall()]
+
+            finances_years: list[int] = []
+            cur.execute("SELECT to_regclass('public.civic_operating_budget') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    "SELECT DISTINCT year::int AS y FROM civic_operating_budget WHERE year >= %s ORDER BY y DESC",
+                    (MIN_DASHBOARD_YEAR,),
+                )
+                finances_years = [int(r["y"]) for r in cur.fetchall()]
+
+            education_years: list[int] = []
+            cur.execute("SELECT to_regclass('public.civic_library_annual') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    "SELECT DISTINCT year::int AS y FROM civic_library_annual WHERE year >= %s ORDER BY y DESC",
+                    (MIN_DASHBOARD_YEAR,),
+                )
+                education_years = [int(r["y"]) for r in cur.fetchall()]
+
+            governance_years: list[int] = []
+            cur.execute("SELECT to_regclass('public.civic_council_votes_annual') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    "SELECT DISTINCT year::int AS y FROM civic_council_votes_annual WHERE year >= %s ORDER BY y DESC",
+                    (MIN_DASHBOARD_YEAR,),
+                )
+                governance_years = [int(r["y"]) for r in cur.fetchall()]
+
             available_years = sorted(
                 set(ksi_years)
                 | set(ttc_years)
@@ -418,11 +511,16 @@ def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
                 | set(ems_years)
                 | set(er_years)
                 | set(safety_years)
-                | set(housing_years),
+                | set(housing_years)
+                | set(climate_years)
+                | set(renters_years)
+                | set(finances_years)
+                | set(education_years)
+                | set(governance_years),
                 reverse=True,
             )
             pillar_years = {
-                "overview": available_years,
+                "overview": available_years if active_jur["jurisdiction_id"] == DEFAULT_JURISDICTION_ID else climate_years,
                 "roads": ksi_years,
                 "transit": sorted(set(ttc_years) | set(ridership_years), reverse=True),
                 "waste": sorted(set(sr_years) | set(sched_years), reverse=True),
@@ -431,6 +529,11 @@ def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
                 "parks": [],
                 "safety": safety_years,
                 "housing": housing_years,
+                "climate": climate_years,
+                "renters": renters_years,
+                "finances": finances_years,
+                "education": education_years,
+                "governance": governance_years,
             }
 
             ksi_yr = {"mn": min(ksi_years) if ksi_years else None, "mx": max(ksi_years) if ksi_years else None}
@@ -472,11 +575,15 @@ def get_dashboard_meta(dsn: str | None = None) -> dict[str, Any]:
         },
         "datasets": all_datasets,
         "live_ops": _live_ops_snapshot(),
+        "active_jurisdiction": active_jur,
+        "jurisdictions": jur_catalog["jurisdictions"],
+        "coverage_summary": jur_catalog["coverage_summary"],
     }
 
 
 def get_dashboard_overview(
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     ward_number: int | None = None,
     neighbourhood: str | None = None,
     year_from: int | None = None,
@@ -484,6 +591,94 @@ def get_dashboard_overview(
     dsn: str | None = None,
 ) -> dict[str, Any]:
     """Cross-pillar Executive Overview + 25-Ward & 158-Neighbourhood Scorecards + real civic signals."""
+    jur = resolve_jurisdiction(jurisdiction_id)
+    if jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+        from world_engine.core.phase3_pillars import get_pillar_climate
+
+        clim = get_pillar_climate(
+            jurisdiction_id=jur["jurisdiction_id"],
+            year_from=year_from,
+            year_to=year_to,
+            dsn=dsn,
+        )
+        if clim.get("coverage_status") == "planned":
+            return build_planned_pillar_response("overview", jur)
+        signals: list[dict[str, Any]] = []
+        aqhi_list = clim.get("aqhi_live") or []
+        if aqhi_list:
+            top_a = aqhi_list[0]
+            signals.append(
+                {
+                    "pillar": "climate",
+                    "severity": "good" if (top_a.get("aqhi_value") or 0) <= 3 else "warn",
+                    "title": f"Air Quality in {jur['name']}: AQHI {top_a.get('aqhi_value')} ({top_a.get('risk_level')})",
+                    "detail": f"Live ECCC station {top_a.get('location_name')}.",
+                    "ward_number": None,
+                }
+            )
+        gauges = clim.get("hydrometric_gauges") or []
+        if gauges:
+            g0 = gauges[0]
+            signals.append(
+                {
+                    "pillar": "climate",
+                    "severity": "info",
+                    "title": f"Watershed gauge {g0.get('station_name')}",
+                    "detail": f"Water level {g0.get('water_level_m') or '—'} m · Discharge {g0.get('discharge_cms') or '—'} m³/s.",
+                    "ward_number": None,
+                }
+            )
+        from world_engine.core.phase_on1_multicity import get_non_toronto_overview_kpis
+        from world_engine.core.phase_on2_municipal import MUNICIPAL_CITIES, get_gta_overview_ward_scorecard
+        overview_kpis = get_non_toronto_overview_kpis(jur, clim.get("kpis") or [], dsn=dsn)
+        gta_ward_scorecard = (
+            get_gta_overview_ward_scorecard(jur["jurisdiction_id"], dsn=dsn)
+            if jur["jurisdiction_id"] in MUNICIPAL_CITIES
+            else []
+        )
+        on_flag = jur.get("province_code") == "ON"
+        if not gta_ward_scorecard:
+            signals.append(
+                {
+                    "pillar": "overview",
+                    "severity": "info",
+                    "title": f"{jur['name']} local ward data coming soon",
+                    "detail": (
+                        f"{'Ontario Health ERs, municipal finances, ' if on_flag else ''}"
+                        f"housing, crime & climate data are live via {jur['official_portal_url']}."
+                    ),
+                    "ward_number": None,
+                }
+            )
+        return {
+            "coverage_status": "federal_provincial",
+            "jurisdiction": jur,
+            "scope": {
+                "jurisdiction_id": jur["jurisdiction_id"],
+                "ward_number": ward_number,
+                "neighbourhood": None,
+                "containing_ward": None,
+                "year_from": clim["scope"].get("year_from"),
+                "year_to": clim["scope"].get("year_to"),
+                "note": (
+                    f"{jur['name']}, {jur['province_code']} local ward boundaries, parkland, cycling routes, community facilities"
+                    + (", and transit" if jur["pillar_coverage"].get("transit") == "live" else "")
+                    + " are live alongside provincial and national feeds."
+                    if gta_ward_scorecard
+                    else (
+                        f"{jur['name']}, {jur['province_code']} is live for provincial and national indicators."
+                    )
+                ),
+            },
+            "live_ops": _live_ops_snapshot(),
+            "kpis": overview_kpis,
+            "ward_scorecard": [],
+            "gta_ward_scorecard": gta_ward_scorecard,
+            "neighbourhood_scorecard": [],
+            "signals": signals,
+            "provenance": (clim.get("provenance") or {}).get("climate"),
+        }
+
     live = _live_ops_snapshot()
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
@@ -873,6 +1068,127 @@ def get_dashboard_overview(
                     "ward_number": None,
                 })
 
+            # Phase 3–4 civic signals (guarded by table existence, city/ward/neighbourhood scoped)
+            cur.execute("SELECT to_regclass('public.civic_climate_monthly') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    """
+                    SELECT year::int AS yr,
+                           COALESCE(SUM(extreme_heat_days), 0)::int AS heat_days,
+                           COALESCE(SUM(heavy_rain_days), 0)::int AS storm_days,
+                           ROUND(COALESCE(SUM(total_precip_mm), 0)::numeric, 0)::int AS precip_mm
+                    FROM civic_climate_monthly
+                    WHERE jurisdiction_id = 'ca-on-toronto'
+                    GROUP BY year
+                    HAVING COUNT(*) >= 6
+                    ORDER BY year DESC
+                    LIMIT 1
+                    """
+                )
+                clim_r = cur.fetchone()
+                if clim_r:
+                    signals.append({
+                        "pillar": "climate",
+                        "severity": "warn" if int(clim_r["heat_days"]) >= 12 else "info",
+                        "title": f"Climate extremes ({clim_r['yr']}): {int(clim_r['heat_days'])} heat days · {int(clim_r['storm_days'])} storm days",
+                        "detail": f"Environment Canada logged {int(clim_r['precip_mm']):,} mm total Toronto precipitation in {clim_r['yr']}.",
+                        "ward_number": None,
+                    })
+
+            cur.execute("SELECT to_regclass('public.civic_rentsafe_buildings') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    """
+                    SELECT COUNT(*)::int AS bldgs,
+                           ROUND(AVG(current_score)::numeric, 1)::float AS avg_score,
+                           COUNT(*) FILTER (WHERE current_score < 65)::int AS low_cnt
+                    FROM civic_rentsafe_buildings
+                    WHERE jurisdiction_id = 'ca-on-toronto'
+                      AND (%s::int IS NULL OR ward_number = %s::int)
+                    """,
+                    (eff_ward, eff_ward),
+                )
+                rs_r = cur.fetchone()
+                if rs_r and int(rs_r["bldgs"] or 0) > 0:
+                    avg_s = _num(rs_r["avg_score"])
+                    low_c = int(rs_r["low_cnt"] or 0)
+                    signals.append({
+                        "pillar": "renters",
+                        "severity": "warn" if low_c >= 25 else "info",
+                        "title": f"RentSafeTO average building score: {avg_s:.1f}%",
+                        "detail": f"{int(rs_r['bldgs']):,} evaluated apartment buildings ({low_c:,} below 65% audit threshold).",
+                        "ward_number": eff_ward,
+                    })
+
+            cur.execute("SELECT to_regclass('public.civic_operating_budget') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    """
+                    SELECT year::int AS yr,
+                           ROUND((SUM(amount_cad) / 1000000000.0)::numeric, 2)::float AS gross_b
+                    FROM civic_operating_budget
+                    WHERE category_type = 'Expense'
+                    GROUP BY year
+                    ORDER BY year DESC
+                    LIMIT 1
+                    """
+                )
+                fin_r = cur.fetchone()
+                if fin_r and fin_r.get("gross_b") is not None:
+                    signals.append({
+                        "pillar": "finances",
+                        "severity": "info",
+                        "title": f"{fin_r['yr']} Approved Operating Budget: ${float(fin_r['gross_b']):.2f}B",
+                        "detail": "City of Toronto gross annual operating expenditure across all divisions & agencies.",
+                        "ward_number": None,
+                    })
+
+            cur.execute("SELECT to_regclass('public.civic_childcare_centres') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    """
+                    SELECT COUNT(*)::int AS centres,
+                           COALESCE(SUM(totspace), 0)::int AS spaces,
+                           COUNT(*) FILTER (WHERE cwelcc_flag)::int AS cwelcc_cnt
+                    FROM civic_childcare_centres
+                    WHERE (%s::text IS NOT NULL AND neighbourhood_name = %s::text)
+                       OR (%s::text IS NULL AND (%s::int IS NULL OR ward_number = %s::int))
+                    """,
+                    (nbhd_name, nbhd_name, nbhd_name, eff_ward, eff_ward),
+                )
+                cc_r = cur.fetchone()
+                if cc_r and int(cc_r["centres"] or 0) > 0:
+                    c_tot = int(cc_r["centres"])
+                    c_cw = int(cc_r["cwelcc_cnt"] or 0)
+                    cw_pct = round((c_cw / c_tot) * 100.0, 1) if c_tot > 0 else 0.0
+                    signals.append({
+                        "pillar": "education",
+                        "severity": "good" if cw_pct >= 80.0 else "info",
+                        "title": f"Licensed childcare: {int(cc_r['spaces'] or 0):,} spaces ({cw_pct}% $10/day)",
+                        "detail": f"{c_cw:,} of {c_tot:,} licensed centres enrolled in the CWELCC fee-reduction program.",
+                        "ward_number": eff_ward,
+                    })
+
+            cur.execute("SELECT to_regclass('public.civic_council_votes_annual') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cur.execute(
+                    """
+                    SELECT year::int AS yr, total_motions, attendance_pct
+                    FROM civic_council_votes_annual
+                    ORDER BY year DESC
+                    LIMIT 1
+                    """
+                )
+                gov_r = cur.fetchone()
+                if gov_r:
+                    signals.append({
+                        "pillar": "governance",
+                        "severity": "good" if float(gov_r["attendance_pct"] or 0) >= 85.0 else "info",
+                        "title": f"City Council ({gov_r['yr']}): {float(gov_r['attendance_pct']):.1f}% vote attendance",
+                        "detail": f"{int(gov_r['total_motions'] or 0):,} recorded roll-call votes logged in {gov_r['yr']}.",
+                        "ward_number": None,
+                    })
+
             kpis = [
                 {
                     "id": "roads_ksi",
@@ -972,12 +1288,19 @@ def get_dashboard_overview(
 
 def get_pillar_roads(
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     ward_number: int | None = None,
     neighbourhood: str | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
     dsn: str | None = None,
 ) -> dict[str, Any]:
+    jur = resolve_jurisdiction(jurisdiction_id)
+    if jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+        from world_engine.core.phase_on2_municipal import MUNICIPAL_CITIES, get_municipal_roads_pillar
+        if jur["jurisdiction_id"] in MUNICIPAL_CITIES:
+            return get_municipal_roads_pillar(jur, ward_number=ward_number, dsn=dsn)
+        return build_planned_pillar_response("roads", jur)
     roads_data = load_citywide_road_restrictions_cached()
     live_items = roads_data.get("items") or []
     road_receipt = roads_data.get("receipt") or {}
@@ -1278,12 +1601,19 @@ def get_pillar_roads(
 
 def get_pillar_transit(
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     ward_number: int | None = None,  # Citywide transit datasets; retained for API uniformity
     neighbourhood: str | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
     dsn: str | None = None,
 ) -> dict[str, Any]:
+    jur = resolve_jurisdiction(jurisdiction_id)
+    if jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+        from world_engine.core.phase_gta_transit import GTA_TRANSIT_CITIES, get_municipal_transit_pillar
+        if jur["jurisdiction_id"] in GTA_TRANSIT_CITIES:
+            return get_municipal_transit_pillar(jur, ward_number=ward_number, dsn=dsn)
+        return build_planned_pillar_response("transit", jur)
     ttc_live = get_live_ttc_feed()
     bikeshare = get_live_bikeshare_feed(limit=300)
 
@@ -1486,12 +1816,16 @@ def get_pillar_transit(
 
 def get_pillar_waste(
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     ward_number: int | None = None,
     neighbourhood: str | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
     dsn: str | None = None,
 ) -> dict[str, Any]:
+    jur = resolve_jurisdiction(jurisdiction_id)
+    if jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+        return build_planned_pillar_response("waste", jur)
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
             receipts = _get_dataset_receipts(
@@ -1747,12 +2081,19 @@ def get_pillar_waste(
 
 def get_pillar_infrastructure(
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     ward_number: int | None = None,
     neighbourhood: str | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
     dsn: str | None = None,
 ) -> dict[str, Any]:
+    jur = resolve_jurisdiction(jurisdiction_id)
+    if jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+        if jur["jurisdiction_id"] == "ca-on-ottawa":
+            from world_engine.core.phase_on2_municipal import get_municipal_infrastructure_pillar
+            return get_municipal_infrastructure_pillar(jur, ward_number=ward_number, dsn=dsn)
+        return build_planned_pillar_response("infrastructure", jur)
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
             receipts = _get_dataset_receipts(
@@ -1989,12 +2330,19 @@ def get_pillar_infrastructure(
 
 def get_pillar_hospitals(
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     ward_number: int | None = None,
     neighbourhood: str | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
     dsn: str | None = None,
 ) -> dict[str, Any]:
+    jur = resolve_jurisdiction(jurisdiction_id)
+    if jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+        if jur.get("province_code") == "ON":
+            from world_engine.core.phase_on1_multicity import get_ontario_hospitals_pillar
+            return get_ontario_hospitals_pillar(jur, year_from=year_from, year_to=year_to, dsn=dsn)
+        return build_planned_pillar_response("hospitals", jur)
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
             receipts = _get_dataset_receipts(
@@ -2177,12 +2525,19 @@ def get_pillar_hospitals(
 
 def get_pillar_parks(
     *,
+    jurisdiction_id: str = DEFAULT_JURISDICTION_ID,
     ward_number: int | None = None,
     neighbourhood: str | None = None,
     year_from: int | None = None,
     year_to: int | None = None,
     dsn: str | None = None,
 ) -> dict[str, Any]:
+    jur = resolve_jurisdiction(jurisdiction_id)
+    if jur["jurisdiction_id"] != DEFAULT_JURISDICTION_ID:
+        from world_engine.core.phase_on2_municipal import MUNICIPAL_CITIES, get_municipal_parks_pillar
+        if jur["jurisdiction_id"] in MUNICIPAL_CITIES:
+            return get_municipal_parks_pillar(jur, ward_number=ward_number, dsn=dsn)
+        return build_planned_pillar_response("parks", jur)
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
             receipts = _get_dataset_receipts(
@@ -2764,6 +3119,143 @@ def get_year_comparison(
                     if vals:
                         homeless_avg[y] = int(round(sum(vals) / len(vals)))
 
+            # 11. Climate & Weather Extremes (Environment Canada Toronto stations, monthly + annual)
+            cov_climate: set[int] = set()
+            climate_heat: dict[int, int] = {y: 0 for y in years}
+            climate_storm: dict[int, int] = {y: 0 for y in years}
+            climate_precip: dict[int, float] = {y: 0.0 for y in years}
+            climate_precip_monthly: dict[int, dict[int, float | None]] = {
+                m: {int(year_a): None, int(year_b): None} for m in range(1, 13)
+            }
+            climate_temp_monthly: dict[int, dict[int, float | None]] = {
+                m: {int(year_a): None, int(year_b): None} for m in range(1, 13)
+            }
+            cur.execute("SELECT to_regclass('public.civic_climate_monthly') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cov_climate = _covered(
+                    "SELECT DISTINCT year::int AS y FROM civic_climate_monthly WHERE jurisdiction_id = 'ca-on-toronto' AND year = ANY(%s)"
+                )
+                cur.execute(
+                    """
+                    SELECT year::int AS yr, month::int AS mo,
+                           extreme_heat_days, heavy_rain_days, total_precip_mm, mean_temp_c
+                    FROM civic_climate_monthly
+                    WHERE jurisdiction_id = 'ca-on-toronto' AND year = ANY(%s)
+                    """,
+                    (yr_list,),
+                )
+                for r in cur.fetchall():
+                    y = int(r["yr"])
+                    mo = int(r["mo"]) if r.get("mo") is not None else 0
+                    if y in climate_heat:
+                        climate_heat[y] += int(r["extreme_heat_days"] or 0)
+                        climate_storm[y] += int(r["heavy_rain_days"] or 0)
+                        p_val = _safe_float_opt(r["total_precip_mm"])
+                        if p_val is not None:
+                            climate_precip[y] += p_val
+                    if 1 <= mo <= 12 and y in (int(year_a), int(year_b)):
+                        climate_precip_monthly[mo][y] = (
+                            round(float(r["total_precip_mm"]), 1)
+                            if _safe_float_opt(r["total_precip_mm"]) is not None
+                            else None
+                        )
+                        climate_temp_monthly[mo][y] = (
+                            round(float(r["mean_temp_c"]), 1)
+                            if _safe_float_opt(r["mean_temp_c"]) is not None
+                            else None
+                        )
+
+            # 12. Renters & Main Street (DineSafe conditional/closed inspections by ward/year)
+            cov_renters: set[int] = set()
+            dinesafe_issues: dict[int, int] = {y: 0 for y in years}
+            cur.execute("SELECT to_regclass('public.civic_dinesafe_ward_summary') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cov_renters = _covered(
+                    "SELECT DISTINCT year::int AS y FROM civic_dinesafe_ward_summary WHERE jurisdiction_id = 'ca-on-toronto' AND year = ANY(%s)"
+                )
+                cur.execute(
+                    """
+                    SELECT year::int AS yr, COALESCE(SUM(inspection_count), 0)::int AS issues
+                    FROM civic_dinesafe_ward_summary
+                    WHERE jurisdiction_id = 'ca-on-toronto'
+                      AND status IN ('Conditional', 'Closed')
+                      AND year = ANY(%s)
+                      AND (%s::int IS NULL OR ward_number = %s::int)
+                    GROUP BY year
+                    """,
+                    (yr_list, eff_ward, eff_ward),
+                )
+                for r in cur.fetchall():
+                    dinesafe_issues[int(r["yr"])] = int(r["issues"] or 0)
+
+            # 13. City Finances (Approved Gross Operating Budget $B)
+            cov_finances: set[int] = set()
+            finances_gross_b: dict[int, float] = {y: 0.0 for y in years}
+            cur.execute("SELECT to_regclass('public.civic_operating_budget') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cov_finances = _covered(
+                    "SELECT DISTINCT year::int AS y FROM civic_operating_budget WHERE category_type = 'Expense' AND year = ANY(%s)"
+                )
+                cur.execute(
+                    """
+                    SELECT year::int AS yr,
+                           ROUND((SUM(amount_cad) / 1000000000.0)::numeric, 2)::float AS gross_b
+                    FROM civic_operating_budget
+                    WHERE category_type = 'Expense' AND year = ANY(%s)
+                    GROUP BY year
+                    """,
+                    (yr_list,),
+                )
+                for r in cur.fetchall():
+                    gb = _safe_float_opt(r["gross_b"])
+                    if gb is not None:
+                        finances_gross_b[int(r["yr"])] = gb
+
+            # 14. Childcare & Libraries (TPL annual library visits & circulation)
+            cov_education: set[int] = set()
+            lib_visits: dict[int, int] = {y: 0 for y in years}
+            lib_circ: dict[int, int] = {y: 0 for y in years}
+            cur.execute("SELECT to_regclass('public.civic_library_annual') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cov_education = _covered("SELECT DISTINCT year::int AS y FROM civic_library_annual WHERE year = ANY(%s)")
+                cur.execute(
+                    """
+                    SELECT year::int AS yr,
+                           COALESCE(SUM(visits), 0)::bigint AS visits,
+                           COALESCE(SUM(circulation), 0)::bigint AS circ
+                    FROM civic_library_annual
+                    WHERE year = ANY(%s)
+                    GROUP BY year
+                    """,
+                    (yr_list,),
+                )
+                for r in cur.fetchall():
+                    y = int(r["yr"])
+                    lib_visits[y] = int(r["visits"] or 0)
+                    lib_circ[y] = int(r["circ"] or 0)
+
+            # 15. Governance (Toronto City Council recorded motions & attendance %)
+            cov_governance: set[int] = set()
+            council_motions: dict[int, int] = {y: 0 for y in years}
+            council_att: dict[int, float] = {y: 0.0 for y in years}
+            cur.execute("SELECT to_regclass('public.civic_council_votes_annual') AS reg")
+            if (cur.fetchone() or {}).get("reg"):
+                cov_governance = _covered("SELECT DISTINCT year::int AS y FROM civic_council_votes_annual WHERE year = ANY(%s)")
+                cur.execute(
+                    """
+                    SELECT year::int AS yr, total_motions, attendance_pct
+                    FROM civic_council_votes_annual
+                    WHERE year = ANY(%s)
+                    """,
+                    (yr_list,),
+                )
+                for r in cur.fetchall():
+                    y = int(r["yr"])
+                    council_motions[y] = int(r["total_motions"] or 0)
+                    att = _safe_float_opt(r["attendance_pct"])
+                    if att is not None:
+                        council_att[y] = round(att, 1)
+
     metrics = [
         _compare_metric(
             "roads_ksi",
@@ -2947,6 +3439,98 @@ def get_year_comparison(
             "up",
             "All Toronto",
         ),
+        _compare_metric(
+            "climate_heat_days",
+            "climate",
+            "Extreme Heat Days (≥30°C)",
+            " days",
+            climate_heat[year_a] if year_a in cov_climate else None,
+            climate_heat[year_b] if year_b in cov_climate else None,
+            "down",
+            "Environment Canada",
+        ),
+        _compare_metric(
+            "climate_storm_days",
+            "climate",
+            "Heavy Rain Days (≥20 mm)",
+            " days",
+            climate_storm[year_a] if year_a in cov_climate else None,
+            climate_storm[year_b] if year_b in cov_climate else None,
+            "down",
+            "Environment Canada",
+        ),
+        _compare_metric(
+            "climate_precip_mm",
+            "climate",
+            "Annual Precipitation",
+            " mm",
+            round(climate_precip[year_a]) if year_a in cov_climate else None,
+            round(climate_precip[year_b]) if year_b in cov_climate else None,
+            "neutral",
+            "Environment Canada",
+        ),
+        _compare_metric(
+            "renters_dinesafe_issues",
+            "renters",
+            "DineSafe Conditional / Closed",
+            "",
+            dinesafe_issues[year_a] if year_a in cov_renters else None,
+            dinesafe_issues[year_b] if year_b in cov_renters else None,
+            "down",
+            f"Ward {eff_ward}" if eff_ward else "All Toronto",
+        ),
+        _compare_metric(
+            "finances_gross_b",
+            "finances",
+            "Approved Operating Budget ($B)",
+            "B",
+            finances_gross_b[year_a] if year_a in cov_finances else None,
+            finances_gross_b[year_b] if year_b in cov_finances else None,
+            "neutral",
+            "All Toronto",
+            decimals=2,
+        ),
+        _compare_metric(
+            "education_lib_visits",
+            "education",
+            "Public Library In-Person Visits",
+            "",
+            lib_visits[year_a] if year_a in cov_education else None,
+            lib_visits[year_b] if year_b in cov_education else None,
+            "up",
+            "100 TPL branches",
+        ),
+        _compare_metric(
+            "education_lib_circ",
+            "education",
+            "Public Library Circulation",
+            "",
+            lib_circ[year_a] if year_a in cov_education else None,
+            lib_circ[year_b] if year_b in cov_education else None,
+            "up",
+            "100 TPL branches",
+        ),
+        _compare_metric(
+            "governance_council_motions",
+            "governance",
+            "Council Roll-Call Votes",
+            "",
+            council_motions[year_a] if year_a in cov_governance else None,
+            council_motions[year_b] if year_b in cov_governance else None,
+            "neutral",
+            "All Toronto",
+        ),
+        _compare_metric(
+            "governance_council_attendance",
+            "governance",
+            "Council Vote Attendance",
+            "%",
+            council_att[year_a] if year_a in cov_governance else None,
+            council_att[year_b] if year_b in cov_governance else None,
+            "up",
+            "All Toronto",
+            decimals=1,
+        ),
     ]
 
     def _build_monthly(src: dict[int, dict[int, int]], cov: set[int]) -> list[dict[str, Any]]:
@@ -3003,5 +3587,21 @@ def get_year_comparison(
                 for m in range(1, 13)
             ],
             "housing_moved": _build_monthly(moved_monthly, cov_housing),
+            "climate_precip": [
+                {
+                    "month": _MONTH_LABELS[m - 1],
+                    "value_a": climate_precip_monthly[m][year_a] if year_a in cov_climate else None,
+                    "value_b": climate_precip_monthly[m][year_b] if year_b in cov_climate else None,
+                }
+                for m in range(1, 13)
+            ],
+            "climate_temp": [
+                {
+                    "month": _MONTH_LABELS[m - 1],
+                    "value_a": climate_temp_monthly[m][year_a] if year_a in cov_climate else None,
+                    "value_b": climate_temp_monthly[m][year_b] if year_b in cov_climate else None,
+                }
+                for m in range(1, 13)
+            ],
         },
     }

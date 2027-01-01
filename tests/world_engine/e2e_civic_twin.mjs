@@ -41,7 +41,8 @@ try {
   });
 
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await page.waitForSelector('h1:has-text("Toronto Civic Twin")', { timeout: 20000 });
+  await page.waitForSelector('h1:has-text("ASTER")', { timeout: 20000 });
+  await page.waitForSelector('h1:has-text("Twin")', { timeout: 20000 });
 
   // Wait for /v1/civic/summary and Yonge & Eglinton preload
   await page.waitForSelector('.freshness-pill', { timeout: 15000 });
@@ -152,6 +153,13 @@ try {
   await page.waitForSelector('[data-testid="site-parcel-card"]', { timeout: 10000 });
   await page.waitForSelector('[data-testid="regulatory-overlays-section"]', { timeout: 10000 });
   await page.waitForSelector('[data-testid="coa-precedents-card"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="site-civic-life-section"]', { timeout: 10000 });
+  const civicLifeTxt = (await page.locator('[data-testid="site-civic-life-section"]').innerText()).toLowerCase();
+  assert.ok(civicLifeTxt.includes('nearest hospital er'), `Expected Nearest Hospital ER in Site Dossier, got: ${civicLifeTxt}`);
+  assert.ok(civicLifeTxt.includes('nearest library'), `Expected Nearest Library in Site Dossier, got: ${civicLifeTxt}`);
+  assert.ok(civicLifeTxt.includes('childcare (1.5 km)'), `Expected Childcare card in Site Dossier, got: ${civicLifeTxt}`);
+  assert.ok(civicLifeTxt.includes('schools (1.5 km)'), `Expected Schools card in Site Dossier, got: ${civicLifeTxt}`);
+  assert.ok(civicLifeTxt.includes('rentsafeto buildings (500 m)'), `Expected RentSafeTO card in Site Dossier, got: ${civicLifeTxt}`);
   const leftCountWhenDossierOpen = await page.locator('.left-workbench-rail').count();
   assert.equal(leftCountWhenDossierOpen, 0, 'Left rail should auto-close on 1280px when Site Dossier opens');
 
@@ -248,6 +256,17 @@ try {
   assert.equal(overlap3d.overlapsBl, false, '3D bottom-right HUD overlapped bottom-left pills');
   assert.equal(overlap3d.overlapsTop, false, '3D bottom-right HUD overlapped top HUD bar');
 
+  // Phase T3: Skyline preset selector + Unified Dark/Light Theme Parity toggle (defaults to Obsidian Dark)
+  await page.waitForSelector('[data-testid="skyline-preset-select"]', { timeout: 8000 });
+  const skylineOpts = await page.locator('[data-testid="skyline-preset-select"] option').count();
+  assert.ok(skylineOpts >= 8, `Expected >=8 Toronto 3D skyline camera presets, got ${skylineOpts}`);
+  await page.selectOption('[data-testid="skyline-preset-select"]', 'downtown-cn');
+  assert.equal(await page.getAttribute('.civic-shell', 'data-twin-theme'), 'dark', 'Expected unified Obsidian Dark default on ASTER Twin');
+  await page.click('[data-testid="twin-theme-toggle"]');
+  assert.equal(await page.getAttribute('.civic-shell', 'data-twin-theme'), 'light', 'Expected Light theme after toggle');
+  await page.click('[data-testid="twin-theme-toggle"]');
+  assert.equal(await page.getAttribute('.civic-shell', 'data-twin-theme'), 'dark', 'Expected Dark theme restored after second toggle');
+
   // Track 2: Split View non-overlap
   await page.click('header button:has-text("Split")');
   await page.waitForSelector('.viewports-stage.layout-split', { timeout: 10000 });
@@ -266,7 +285,26 @@ try {
   await page.click('button:has-text("Layers")');
   await page.waitForSelector('[data-testid="toggle-gta-layer"]', { timeout: 5000 });
   await page.click('[data-testid="toggle-gta-layer"]');
+  const civicLayersPromise = page.waitForResponse(
+    (resp) => resp.url().includes('/v1/civic/twin-layers') && resp.status() === 200,
+    { timeout: 15000 }
+  );
+  await page.click('[data-testid="toggle-civic-rentsafe"]');
+  await page.click('[data-testid="toggle-civic-hospitals"]');
+  await civicLayersPromise;
+  const wardOverlayPromise = page.waitForResponse(
+    (resp) => resp.url().includes('/v1/civic/ward-metric-overlay') && resp.status() === 200,
+    { timeout: 15000 }
+  );
+  await page.selectOption('[data-testid="ward-overlay-metric-select"]', 'rentsafe_avg_score');
+  await wardOverlayPromise;
   await page.click('.layers-popover button:has-text("Done")');
+  // Switch briefly to 3D with RentSafeTO + Hospitals + 25-Ward Overlay active
+  await page.click('header button:has-text("3D")');
+  await page.waitForSelector('[data-testid="solar-scrubber-3d"]', { timeout: 15000 });
+  await page.waitForTimeout(500);
+  await page.click('header button:has-text("2D")');
+  await page.waitForSelector('[data-testid="basemap-switcher"]', { timeout: 10000 });
 
   if ((await page.locator('[data-testid="inspect-active-site-btn"]').count()) > 0) {
     await page.click('[data-testid="inspect-active-site-btn"]');

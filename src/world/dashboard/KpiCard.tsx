@@ -5,9 +5,15 @@
 import {
   Activity,
   Building2,
+  CloudSun,
+  GraduationCap,
   HeartPulse,
   Home,
+  KeyRound,
+  Landmark,
+  Map as MapIcon,
   Route,
+  Scale,
   ShieldAlert,
   TrainFront,
   Trash2,
@@ -22,10 +28,16 @@ interface KpiCardProps {
 }
 
 const PILLAR_ICONS = {
+  map: MapIcon,
   roads: Route,
   transit: TrainFront,
   safety: ShieldAlert,
   housing: Home,
+  climate: CloudSun,
+  renters: KeyRound,
+  finances: Landmark,
+  education: GraduationCap,
+  governance: Scale,
   waste: Trash2,
   infrastructure: Building2,
   hospitals: HeartPulse,
@@ -70,7 +82,7 @@ export function KpiCard({ kpi, pillar, onClick }: KpiCardProps) {
             }
           : undefined
       }
-      title={kpi.provenance ? `${kpi.provenance.source} — ${kpi.provenance.title}` : undefined}
+      title={kpi.provenance ? `${kpi.provenance.source}: ${kpi.provenance.title}` : undefined}
     >
       <div className="cd-kpi-top">
         <div className="cd-kpi-label-wrap">

@@ -197,7 +197,7 @@ export function WasteView({
                 />
                 <Tooltip {...tooltipStyle} cursor={barCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                {wasteBreakpoints.map((bp) => {
+                {wasteBreakpoints.map((bp, idx) => {
                   const xVal = resolveBreakpointX(
                     bp,
                     wasteOpsAnnual.map((d) => d.year),
@@ -214,6 +214,7 @@ export function WasteView({
                       label={{
                         value: bp.shortLabel,
                         position: 'insideTopRight',
+                        dy: 2 + (idx % 2) * 14,
                         fill: bp.category === 'boundary' ? '#fbbf24' : '#38bdf8',
                         fontSize: 9,
                       }}
@@ -276,7 +277,7 @@ export function WasteView({
                 <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
                 <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                {wasteBreakpoints.map((bp) => {
+                {wasteBreakpoints.map((bp, idx) => {
                   const xVal = resolveBreakpointX(
                     bp,
                     data.sw_311_monthly.map((d) => d.period),
@@ -292,6 +293,7 @@ export function WasteView({
                       label={{
                         value: bp.shortLabel,
                         position: 'insideTopRight',
+                        dy: 2 + (idx % 2) * 14,
                         fill: bp.category === 'boundary' ? '#fbbf24' : '#38bdf8',
                         fontSize: 9,
                       }}

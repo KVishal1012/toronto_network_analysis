@@ -33,6 +33,8 @@ import type {
   CivicApplicationsResponse,
   CivicEnergyResponse,
   CivicRoadRestrictionsResponse,
+  CivicTwinLayerCollection,
+  CivicTwinLayerKey,
   EnergyFacilitiesCollection,
   FlowPulsePoint,
   FlyToTarget,
@@ -48,6 +50,9 @@ import type {
   RoadsCollection,
   SelectedEntity,
   ShadowHousingResult,
+  TwinTheme,
+  WardCivicOverlayResponse,
+  WardOverlayMetricKey,
   ZoningCollection,
 } from './types';
 
@@ -86,6 +91,16 @@ interface WorldScene3DProps {
   showZoning: boolean;
   showPlanningApps: boolean;
   showEnergyFacilities: boolean;
+  civicTwinLayers?: Partial<Record<CivicTwinLayerKey, CivicTwinLayerCollection>>;
+  showRentSafe?: boolean;
+  showHospitalsEr?: boolean;
+  showChildcare?: boolean;
+  showSchools?: boolean;
+  showLibraries?: boolean;
+  showAffordableHousing?: boolean;
+  wardOverlayMetric?: WardOverlayMetricKey;
+  wardOverlayData?: WardCivicOverlayResponse | null;
+  twinTheme?: TwinTheme;
   showSubsurface: boolean;
   flyToTarget: FlyToTarget | null;
   selectedEntity: SelectedEntity | null;
@@ -110,6 +125,55 @@ const HOME_CAMERA = {
   headingDeg: 0,
   pitchDeg: -38,
 };
+
+const SKYLINE_CAMERA_PRESETS: Array<{
+  id: string;
+  label: string;
+  lon: number;
+  lat: number;
+  height: number;
+  headingDeg: number;
+  pitchDeg: number;
+}> = [
+  { id: 'yonge-eglinton', label: 'Yonge & Eglinton', lon: -79.3984, lat: 43.7022, height: 460, headingDeg: 0, pitchDeg: -35 },
+  { id: 'downtown-cn', label: 'Downtown & CN Tower', lon: -79.3871, lat: 43.6388, height: 520, headingDeg: 15, pitchDeg: -30 },
+  { id: 'financial', label: 'Financial District / Union', lon: -79.3814, lat: 43.6435, height: 480, headingDeg: 340, pitchDeg: -34 },
+  { id: 'hospital-row', label: 'Hospital Row & UofT', lon: -79.3895, lat: 43.6555, height: 460, headingDeg: 10, pitchDeg: -36 },
+  { id: 'waterfront', label: 'Waterfront / Queens Quay', lon: -79.3804, lat: 43.6345, height: 440, headingDeg: 35, pitchDeg: -28 },
+  { id: 'north-york', label: 'North York Centre', lon: -79.4134, lat: 43.7630, height: 520, headingDeg: 0, pitchDeg: -36 },
+  { id: 'scarborough', label: 'Scarborough Town Centre', lon: -79.2578, lat: 43.7690, height: 540, headingDeg: 350, pitchDeg: -36 },
+  { id: 'etobicoke', label: 'Etobicoke / Six Points', lon: -79.5348, lat: 43.6415, height: 520, headingDeg: 15, pitchDeg: -36 },
+];
+
+const WARD_OVERLAY_META: Record<
+  Exclude<WardOverlayMetricKey, 'none'>,
+  { label: string; suffix: string; ramp: 'higher_bad' | 'higher_good' | 'volume' }
+> = {
+  crime_total: { label: 'Major Crime', suffix: '', ramp: 'higher_bad' },
+  collisions: { label: 'Serious Collisions', suffix: '', ramp: 'higher_bad' },
+  rentsafe_avg_score: { label: 'RentSafeTO Score', suffix: '%', ramp: 'higher_good' },
+  parkland_pct: { label: 'Green Space', suffix: '%', ramp: 'higher_good' },
+  requests_311: { label: '311 Requests', suffix: '', ramp: 'volume' },
+  childcare_spaces: { label: 'Childcare Spaces', suffix: '', ramp: 'volume' },
+};
+
+function wardOverlayHex(
+  metric: Exclude<WardOverlayMetricKey, 'none'>,
+  val: number,
+  minV: number,
+  maxV: number
+): string {
+  const span = Math.max(1e-6, maxV - minV);
+  const t = Math.max(0, Math.min(1, (val - minV) / span));
+  const ramp = WARD_OVERLAY_META[metric].ramp;
+  if (ramp === 'higher_bad') {
+    return t >= 0.66 ? '#ef4444' : t >= 0.33 ? '#f59e0b' : '#10b981';
+  }
+  if (ramp === 'higher_good') {
+    return t >= 0.66 ? '#10b981' : t >= 0.33 ? '#f59e0b' : '#ef4444';
+  }
+  return t >= 0.66 ? '#a855f7' : t >= 0.33 ? '#6366f1' : '#0ea5e9';
+}
 
 function formatSolarClock(totalSeconds: number): string {
   const clamped = Math.max(0, Math.min(86340, Math.round(totalSeconds)));
@@ -163,6 +227,16 @@ export function WorldScene3D({
   showZoning,
   showPlanningApps,
   showEnergyFacilities,
+  civicTwinLayers,
+  showRentSafe = false,
+  showHospitalsEr = false,
+  showChildcare = false,
+  showSchools = false,
+  showLibraries = false,
+  showAffordableHousing = false,
+  wardOverlayMetric = 'none',
+  wardOverlayData = null,
+  twinTheme = 'light',
   showSubsurface,
   flyToTarget,
   selectedEntity,
@@ -188,6 +262,7 @@ export function WorldScene3D({
   const daylightBasemapRef = useRef<BasemapMode | null>(null);
   const overlayRef = useRef<CustomDataSource | null>(null);
   const livePointsRef = useRef<PointPrimitiveCollection | null>(null);
+  const civicPointsRef = useRef<PointPrimitiveCollection | null>(null);
   const cesiumRef = useRef<typeof import('cesium') | null>(null);
   const prevPhotorealRef = useRef<boolean>(false);
 
@@ -198,6 +273,7 @@ export function WorldScene3D({
   const [keyDraft, setKeyDraft] = useState('');
   const [guideOpen, setGuideOpen] = useState(false);
   const [legendCollapsed, setLegendCollapsed] = useState(true);
+  const [activeSkylinePreset, setActiveSkylinePreset] = useState('yonge-eglinton');
 
   const isPhotorealActive =
     renderMode === 'photoreal' && (photorealStatus === 'loading' || photorealStatus === 'ready');
@@ -283,6 +359,10 @@ export function WorldScene3D({
       const ptsCol = new C.PointPrimitiveCollection();
       viewer.scene.primitives.add(ptsCol);
       livePointsRef.current = ptsCol;
+
+      const civicPtsCol = new C.PointPrimitiveCollection();
+      viewer.scene.primitives.add(civicPtsCol);
+      civicPointsRef.current = civicPtsCol;
 
       viewer.screenSpaceEventHandler.setInputAction((movement: { position: import('cesium').Cartesian2 }) => {
         const {
@@ -445,6 +525,7 @@ export function WorldScene3D({
       daylightLayerRef.current = null;
       overlayRef.current = null;
       livePointsRef.current = null;
+      civicPointsRef.current = null;
       cesiumRef.current = null;
       if (viewerRef.current && !viewerRef.current.isDestroyed()) {
         viewerRef.current.destroy();
@@ -609,9 +690,13 @@ export function WorldScene3D({
         daylightBasemapRef.current = basemapMode;
       }
       viewer.scene.globe.show = true;
-      viewer.scene.globe.baseColor = C.Color.fromCssColorString(subsurfaceXray ? '#0f172a' : '#e2e8f0');
+      viewer.scene.globe.baseColor = C.Color.fromCssColorString(
+        subsurfaceXray || twinTheme === 'dark' ? '#070f20' : '#e2e8f0'
+      );
       viewer.scene.globe.enableLighting = !daylightLayerRef.current;
-      viewer.scene.backgroundColor = C.Color.fromCssColorString(subsurfaceXray ? '#0f172a' : '#dbeafe');
+      viewer.scene.backgroundColor = C.Color.fromCssColorString(
+        subsurfaceXray || twinTheme === 'dark' ? '#030712' : '#dbeafe'
+      );
       if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = true;
       viewer.shadows = !subsurfaceXray;
       viewer.shadowMap.softShadows = true;
@@ -647,7 +732,7 @@ export function WorldScene3D({
     }
 
     viewer.scene.requestRender();
-  }, [ready, renderMode, basemapMode, isPhotorealActive, subsurfaceXray, simSeconds, solarDateIso, solarUtcOffsetHours]);
+  }, [ready, renderMode, basemapMode, isPhotorealActive, subsurfaceXray, twinTheme, simSeconds, solarDateIso, solarUtcOffsetHours]);
 
   // Citywide OGC 3D Tiles 1.1 streaming (all 428k Toronto 3D buildings)
   useEffect(() => {
@@ -1315,6 +1400,167 @@ export function WorldScene3D({
         }
       }
 
+      // 7b. Toronto Civic Intelligence Layers (3D Cesium — PointPrimitives for high-volume layers)
+      const civicPts = civicPointsRef.current;
+      if (civicPts) {
+        civicPts.removeAll();
+        const ptZ = baseZ + (isPhotorealActive ? 22 : 16);
+        const addBulkLayer = (enabled: boolean, key: CivicTwinLayerKey, px: number) => {
+          if (!enabled) return;
+          const fc = civicTwinLayers?.[key];
+          if (!fc?.features?.length) return;
+          for (const feat of fc.features) {
+            const [lon, lat] = feat.geometry.coordinates;
+            civicPts.add({
+              position: C.Cartesian3.fromDegrees(lon, lat, ptZ),
+              pixelSize: px,
+              color: C.Color.fromCssColorString(feat.properties.color || '#0ea5e9'),
+              outlineColor: C.Color.WHITE,
+              outlineWidth: 1,
+              disableDepthTestDistance: depthTestDist,
+            });
+          }
+        };
+        addBulkLayer(showRentSafe, 'rentsafe', 6.5);
+        addBulkLayer(showChildcare, 'childcare', 6.5);
+        addBulkLayer(showSchools, 'schools', 6.5);
+      }
+
+      if (showHospitalsEr && civicTwinLayers?.hospitals_er?.features?.length) {
+        for (const feat of civicTwinLayers.hospitals_er.features) {
+          const [lon, lat] = feat.geometry.coordinates;
+          const p = feat.properties;
+          const shortName = p.title.split(' - ').slice(-1)[0].replace(/Hospital|Health Sciences Centre/gi, '').trim() || p.title;
+          const labelTxt = p.is_er && p.pia_mean_hrs != null ? `${shortName} · ER ${p.pia_mean_hrs.toFixed(1)}h` : shortName;
+          ds.entities.add({
+            id: `civhosp:${p.id}`,
+            position: C.Cartesian3.fromDegrees(lon, lat, baseZ + (isPhotorealActive ? 42 : 34)),
+            point: {
+              pixelSize: p.is_er ? 13 : 10,
+              color: C.Color.fromCssColorString(p.color || '#f43f5e'),
+              outlineColor: C.Color.WHITE,
+              outlineWidth: 2,
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            },
+            label: {
+              text: labelTxt,
+              font: '700 10px Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+              fillColor: C.Color.WHITE,
+              outlineColor: C.Color.BLACK,
+              outlineWidth: 2,
+              showBackground: true,
+              backgroundColor: C.Color.fromCssColorString('#0f172a').withAlpha(0.86),
+              style: C.LabelStyle.FILL_AND_OUTLINE,
+              pixelOffset: new C.Cartesian2(0, -16),
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            },
+          });
+        }
+      }
+
+      if (showLibraries && civicTwinLayers?.libraries?.features?.length) {
+        for (const feat of civicTwinLayers.libraries.features) {
+          const [lon, lat] = feat.geometry.coordinates;
+          ds.entities.add({
+            id: `civlib:${feat.properties.id}`,
+            position: C.Cartesian3.fromDegrees(lon, lat, baseZ + (isPhotorealActive ? 26 : 20)),
+            point: {
+              pixelSize: 9,
+              color: C.Color.fromCssColorString('#0ea5e9'),
+              outlineColor: C.Color.WHITE,
+              outlineWidth: 1.5,
+              disableDepthTestDistance: depthTestDist,
+            },
+          });
+        }
+      }
+
+      if (showAffordableHousing && civicTwinLayers?.affordable_housing?.features?.length) {
+        for (const feat of civicTwinLayers.affordable_housing.features) {
+          const [lon, lat] = feat.geometry.coordinates;
+          ds.entities.add({
+            id: `civahp:${feat.properties.id}`,
+            position: C.Cartesian3.fromDegrees(lon, lat, baseZ + (isPhotorealActive ? 28 : 22)),
+            point: {
+              pixelSize: 10,
+              color: C.Color.fromCssColorString('#ec4899'),
+              outlineColor: C.Color.WHITE,
+              outlineWidth: 1.5,
+              disableDepthTestDistance: depthTestDist,
+            },
+          });
+        }
+      }
+
+      // 7c. 25-Ward Civic Metric Overlay (draped translucent ward zones + metric badges)
+      if (wardOverlayMetric !== 'none' && wardOverlayData?.features?.length) {
+        const range = wardOverlayData.ranges?.[wardOverlayMetric] ?? { min: 0, max: 100 };
+        const wMeta = WARD_OVERLAY_META[wardOverlayMetric];
+        for (const wFeat of wardOverlayData.features) {
+          const props = wFeat.properties;
+          const val = Number(props[wardOverlayMetric] ?? 0);
+          const hex = wardOverlayHex(wardOverlayMetric, val, range.min, range.max);
+          const rings = extractRings(wFeat.geometry);
+          for (const ring of rings) {
+            if (ring.length < 4) continue;
+            const flat2d = ring.flatMap((pt) => [pt[0], pt[1]]);
+            if (isPhotorealActive) {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  material: C.Color.fromCssColorString(hex).withAlpha(0.24),
+                  outline: false,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+              ds.entities.add({
+                polyline: {
+                  positions: C.Cartesian3.fromDegreesArray(flat2d),
+                  width: 2.0,
+                  material: C.Color.fromCssColorString(hex).withAlpha(0.88),
+                  clampToGround: true,
+                  classificationType: C.ClassificationType.CESIUM_3D_TILE,
+                },
+              });
+            } else {
+              ds.entities.add({
+                polygon: {
+                  hierarchy: new C.PolygonHierarchy(C.Cartesian3.fromDegreesArray(flat2d)),
+                  height: 0.6,
+                  material: C.Color.fromCssColorString(hex).withAlpha(0.24),
+                  outline: true,
+                  outlineColor: C.Color.fromCssColorString(hex).withAlpha(0.88),
+                },
+              });
+            }
+          }
+          const formattedVal =
+            wardOverlayMetric === 'rentsafe_avg_score' || wardOverlayMetric === 'parkland_pct'
+              ? `${val.toFixed(1)}${wMeta.suffix}`
+              : val >= 1000
+                ? `${(val / 1000).toFixed(1)}k`
+                : String(val);
+          ds.entities.add({
+            position: C.Cartesian3.fromDegrees(
+              props.centroid_lon,
+              props.centroid_lat,
+              baseZ + (isPhotorealActive ? 65 : 52)
+            ),
+            label: {
+              text: `W${props.ward_number} · ${formattedVal}`,
+              font: '700 10px Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+              fillColor: C.Color.WHITE,
+              outlineColor: C.Color.BLACK,
+              outlineWidth: 2,
+              showBackground: true,
+              backgroundColor: C.Color.fromCssColorString(hex).withAlpha(0.9),
+              style: C.LabelStyle.FILL_AND_OUTLINE,
+              disableDepthTestDistance: depthTestDist,
+            },
+          });
+        }
+      }
+
       // 8. Unified Search Fly-To Pin (when user picks an address/project from top search)
       if (flyToTarget) {
         ds.entities.add({
@@ -1662,6 +1908,15 @@ export function WorldScene3D({
     showPlanningApps,
     energyFacilities,
     showEnergyFacilities,
+    civicTwinLayers,
+    showRentSafe,
+    showHospitalsEr,
+    showChildcare,
+    showSchools,
+    showLibraries,
+    showAffordableHousing,
+    wardOverlayMetric,
+    wardOverlayData,
     flyToTarget,
     selectedEntity,
     isPhotorealActive,
@@ -1711,18 +1966,20 @@ export function WorldScene3D({
     });
   }
 
-  async function focusIntersection() {
-    if (!viewerRef.current) return;
+  async function flyToSkylinePreset(presetId: string) {
+    setActiveSkylinePreset(presetId);
+    const preset = SKYLINE_CAMERA_PRESETS.find((p) => p.id === presetId);
+    if (!preset || !viewerRef.current) return;
     const C = await import('cesium');
     const zOffset = isPhotorealActive ? TORONTO_ELLIPSOID_GROUND_M : 0;
     viewerRef.current.camera.flyTo({
-      destination: C.Cartesian3.fromDegrees(-79.3984, 43.7022, 460 + zOffset),
+      destination: C.Cartesian3.fromDegrees(preset.lon, preset.lat, preset.height + zOffset),
       orientation: {
-        heading: C.Math.toRadians(0),
-        pitch: C.Math.toRadians(-35),
+        heading: C.Math.toRadians(preset.headingDeg),
+        pitch: C.Math.toRadians(preset.pitchDeg),
         roll: 0,
       },
-      duration: 1.1,
+      duration: 1.2,
     });
   }
 
@@ -1800,9 +2057,19 @@ export function WorldScene3D({
         </div>
 
         <div className="viewport-btn-group">
-          <button type="button" className="mini-btn" onClick={() => void focusIntersection()}>
-            Yonge &amp; Eglinton
-          </button>
+          <select
+            className="civic-select skyline-preset-select"
+            data-testid="skyline-preset-select"
+            aria-label="Fly to Toronto 3D skyline preset"
+            value={activeSkylinePreset}
+            onChange={(e) => void flyToSkylinePreset(e.target.value)}
+          >
+            {SKYLINE_CAMERA_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
           <button type="button" className="mini-btn" onClick={() => void resetCamera()}>
             Reset
           </button>
@@ -1938,6 +2205,15 @@ export function WorldScene3D({
             {showZoning && <span><i className="swatch swatch-zoning" /> Zoning By-law Zones</span>}
             {showPlanningApps && <span><i className="swatch swatch-planning" /> Development Applications</span>}
             {showEnergyFacilities && <span><i className="swatch swatch-energy" /> Energy &amp; GHG Facilities</span>}
+            {showRentSafe && <span><i className="swatch swatch-rentsafe" /> RentSafeTO Buildings</span>}
+            {showHospitalsEr && <span><i className="swatch swatch-hospital" /> Hospitals &amp; ER Wait Times</span>}
+            {showChildcare && <span><i className="swatch swatch-childcare" /> Childcare &amp; $10/day</span>}
+            {showSchools && <span><i className="swatch swatch-school" /> Toronto Schools</span>}
+            {showLibraries && <span><i className="swatch swatch-library" /> Public Library Branches</span>}
+            {showAffordableHousing && <span><i className="swatch swatch-affordable" /> Affordable Housing Pipeline</span>}
+            {wardOverlayMetric !== 'none' && (
+              <span><i className="swatch swatch-ward-overlay" /> 25-Ward {WARD_OVERLAY_META[wardOverlayMetric].label}</span>
+            )}
             {activeCascadeFrame && <span><i className="swatch swatch-jam" /> Traffic Spillover Jam</span>}
             {matrixMode && (
               <>

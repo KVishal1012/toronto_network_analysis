@@ -27,10 +27,16 @@ function escapeHtml(value: unknown): string {
 
 const PILLAR_TITLES: Record<DashboardPillar, string> = {
   overview: 'City Overview',
+  map: 'Civic Map',
   roads: 'Roads & Safety',
   transit: 'Transit & Mobility',
   safety: 'Public Safety',
   housing: 'Housing & Shelter',
+  climate: 'Climate & Environment',
+  renters: 'Renters & Main Street',
+  finances: 'City Finances',
+  education: 'Childcare, Schools & Libraries',
+  governance: 'Governance & Service Equity',
   waste: 'Waste & Recycling',
   infrastructure: 'Infrastructure & 311',
   hospitals: 'Hospitals & Paramedics',
@@ -235,8 +241,8 @@ function buildSectionHtml(args: CivicReportArgs): string {
         args.roads.by_ward.slice(0, 12).map((w) => [
           { text: `W${w.ward_number}` },
           { text: w.ward_name },
-          { text: w.ksi_count.toLocaleString(), num: true },
-          { text: w.fatal_count.toLocaleString(), num: true },
+          { text: (w.ksi_count ?? 0).toLocaleString(), num: true },
+          { text: (w.fatal_count ?? 0).toLocaleString(), num: true },
         ])
       )
     );
@@ -377,7 +383,7 @@ function buildSectionHtml(args: CivicReportArgs): string {
 }
 
 export function printCivicDashboardReport(args: CivicReportArgs): void {
-  const title = `ASTER Civic — ${PILLAR_TITLES[args.pillar]} Report`;
+  const title = `ASTER Civic: ${PILLAR_TITLES[args.pillar]} Report`;
   const generatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
   const kpiColsClass = args.kpis.length === 4 ? ' cols-4' : '';
   const kpiHtml = args.kpis

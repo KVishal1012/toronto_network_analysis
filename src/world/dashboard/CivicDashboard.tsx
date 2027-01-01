@@ -4,9 +4,11 @@
  * Copyright (c) 2026 Koushik Annamalai. All Rights Reserved.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { TWIN_COMING_SOON } from '../edition';
+import type { TwinLaunchTarget } from '../AppShell';
+import { SHOW_TWIN_SWITCH, TWIN_COMING_SOON, TWIN_EXTERNAL_URL } from '../edition';
 import { AreaComparePanel } from './AreaComparePanel';
 import { AskCivicBar } from './AskCivicBar';
+import { CivicMapView } from './CivicMapView';
 import { dashboardApi } from './dashboardApi';
 import { DashboardFilterBar } from './DashboardFilterBar';
 import { DashboardHeader } from './DashboardHeader';
@@ -17,28 +19,53 @@ import type {
   AreaCompareResponse,
   AreaReportCardResponse,
   AskCivicNavigation,
+  CivicMapFocusTarget,
+  ClimateResponse,
+  CoverageNotice,
   DashboardMeta,
   DashboardPillar,
   DashboardTheme,
+  EducationResponse,
+  FinancesResponse,
   GeoLevel,
+  GovernanceResponse,
   HospitalsResponse,
   HousingResponse,
   InfrastructureResponse,
   OverviewResponse,
   ParksResponse,
+  RentersResponse,
   RoadsResponse,
   SafetyResponse,
   TransitResponse,
   WasteResponse,
   YearCompareResponse,
 } from './dashboardTypes';
+import { ClimateView } from './ClimateView';
+import { EducationView } from './EducationView';
+import { FinancesView } from './FinancesView';
+import { GovernanceView } from './GovernanceView';
 import { HospitalsView } from './HospitalsView';
 import { HousingView } from './HousingView';
 import { InfrastructureView } from './InfrastructureView';
+import { JurisdictionCoverageNotice } from './JurisdictionCoverageNotice';
+import { KpiCard } from './KpiCard';
+import {
+  CmhcHousingMultiCityView,
+  MunicipalEducationLibrariesView,
+  MunicipalInfra311View,
+  MunicipalOverviewPanel,
+  MunicipalParksWardView,
+  MunicipalRoadsCyclingView,
+  MunicipalTransitView,
+  OntarioFinancesMultiCityView,
+  OntarioHospitalsMultiCityView,
+  StatcanSafetyMultiCityView,
+} from './MultiCityPillarPanels';
 import { OverviewView } from './OverviewView';
 import { ParksView } from './ParksView';
-import { PillarHero } from './PillarHero';
 import { ProvenanceModal } from './ProvenanceModal';
+import { RentersView } from './RentersView';
 import { RoadsView } from './RoadsView';
 import { SafetyView } from './SafetyView';
 import { TransitView } from './TransitView';
@@ -47,10 +74,16 @@ import { YearComparePanel } from './YearComparePanel';
 
 const VALID_PILLARS = new Set<DashboardPillar>([
   'overview',
+  'map',
   'roads',
   'transit',
   'safety',
   'housing',
+  'climate',
+  'renters',
+  'finances',
+  'education',
+  'governance',
   'waste',
   'infrastructure',
   'hospitals',
@@ -60,6 +93,7 @@ const VALID_PILLARS = new Set<DashboardPillar>([
 function readInitialUrl() {
   const params = new URLSearchParams(window.location.search);
   const p = params.get('pillar') as DashboardPillar | null;
+  const jurRaw = params.get('jurisdiction');
   const wardRaw = params.get('ward');
   const wardNum = wardRaw ? Number(wardRaw) : null;
   const nbhdRaw = params.get('neighbourhood');
@@ -75,6 +109,7 @@ function readInitialUrl() {
   const validCompare = validYear != null && compareNum && compareNum >= 1990 && compareNum <= 2035 ? compareNum : null;
 
   return {
+    jurisdiction: jurRaw && jurRaw.trim() ? jurRaw.trim().toLowerCase() : 'ca-on-toronto',
     pillar: p && VALID_PILLARS.has(p) ? p : ('overview' as DashboardPillar),
     ward: !nbhdRaw && wardNum && wardNum >= 1 && wardNum <= 25 ? wardNum : null,
     neighbourhood: nbhdRaw ? nbhdRaw.trim() : null,
@@ -83,17 +118,42 @@ function readInitialUrl() {
     selectedYear: validYear,
     compareYear: validCompare,
     compareArea: compareAreaRaw ? compareAreaRaw.trim() : null,
+    reportCardOpen: params.get('reportCard') === '1',
   };
 }
 
+const PILLAR_TWIN_PRESETS: Partial<
+  Record<DashboardPillar, Pick<TwinLaunchTarget, 'civicLayers' | 'wardOverlay' | 'enableLiveTtc'>>
+> = {
+  renters: { civicLayers: ['rentsafe'], wardOverlay: 'rentsafe_avg_score' },
+  hospitals: { civicLayers: ['hospitals_er'] },
+  education: { civicLayers: ['childcare', 'schools', 'libraries'], wardOverlay: 'childcare_spaces' },
+  housing: { civicLayers: ['affordable_housing'] },
+  safety: { wardOverlay: 'crime_total' },
+  transit: { enableLiveTtc: true },
+  roads: { wardOverlay: 'collisions' },
+  parks: { wardOverlay: 'parkland_pct' },
+  infrastructure: { wardOverlay: 'requests_311' },
+  governance: { wardOverlay: 'requests_311' },
+};
+
 interface CivicDashboardProps {
-  onSwitchToTwin: () => void;
+  onSwitchToTwin?: (target?: TwinLaunchTarget) => void;
   initialShowTwinSoon?: boolean;
+  theme?: DashboardTheme;
+  onToggleTheme?: () => void;
 }
 
-export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: CivicDashboardProps) {
+export function CivicDashboard({
+  onSwitchToTwin,
+  initialShowTwinSoon = false,
+  theme: controlledTheme,
+  onToggleTheme: controlledToggleTheme,
+}: CivicDashboardProps) {
   const init = readInitialUrl();
-  const [theme, setTheme] = useState<DashboardTheme>(init.theme);
+  const [selectedJurisdiction, setSelectedJurisdiction] = useState<string>(init.jurisdiction);
+  const [internalTheme, setInternalTheme] = useState<DashboardTheme>(init.theme);
+  const theme = controlledTheme ?? internalTheme;
   const [pillar, setPillar] = useState<DashboardPillar>(init.pillar);
   const [geoLevel, setGeoLevel] = useState<GeoLevel>(init.geoLevel);
   const [selectedWard, setSelectedWard] = useState<number | null>(init.ward);
@@ -103,12 +163,19 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   const [compareArea, setCompareArea] = useState<string | null>(init.compareArea);
   const [provenanceOpen, setProvenanceOpen] = useState(false);
   const [twinSoonOpen, setTwinSoonOpen] = useState(initialShowTwinSoon);
-  const [reportCardOpen, setReportCardOpen] = useState(false);
+  const [reportCardOpen, setReportCardOpen] = useState(init.reportCardOpen);
   const [reportCardData, setReportCardData] = useState<AreaReportCardResponse | null>(null);
   const [reportCardLoading, setReportCardLoading] = useState(false);
   const [areaCompareData, setAreaCompareData] = useState<AreaCompareResponse | null>(null);
   const [areaCompareLoading, setAreaCompareLoading] = useState(false);
   const [locateMessage, setLocateMessage] = useState<string | null>(null);
+  const [dossierQuery, setDossierQuery] = useState<string | null>(null);
+  const [lastLocatedCoords, setLastLocatedCoords] = useState<{ lon: number; lat: number; label: string } | null>(null);
+  const [mapFocusTarget, setMapFocusTarget] = useState<CivicMapFocusTarget | null>(null);
+
+  const twinSwitchEnabled = Boolean(onSwitchToTwin) && (SHOW_TWIN_SWITCH || Boolean(TWIN_EXTERNAL_URL));
+  const isExternalTwin = Boolean(TWIN_EXTERNAL_URL) && Boolean(onSwitchToTwin);
+  const twinActionAvailable = twinSwitchEnabled && (!TWIN_COMING_SOON || Boolean(TWIN_EXTERNAL_URL));
 
   const [meta, setMeta] = useState<DashboardMeta | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
@@ -116,6 +183,11 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   const [transit, setTransit] = useState<TransitResponse | null>(null);
   const [safety, setSafety] = useState<SafetyResponse | null>(null);
   const [housing, setHousing] = useState<HousingResponse | null>(null);
+  const [climate, setClimate] = useState<ClimateResponse | null>(null);
+  const [renters, setRenters] = useState<RentersResponse | null>(null);
+  const [finances, setFinances] = useState<FinancesResponse | null>(null);
+  const [education, setEducation] = useState<EducationResponse | null>(null);
+  const [governance, setGovernance] = useState<GovernanceResponse | null>(null);
   const [waste, setWaste] = useState<WasteResponse | null>(null);
   const [infra, setInfra] = useState<InfrastructureResponse | null>(null);
   const [hospitals, setHospitals] = useState<HospitalsResponse | null>(null);
@@ -133,6 +205,11 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   useEffect(() => {
     const url = new URL(window.location.href);
     url.searchParams.set('app', 'dashboard');
+    if (selectedJurisdiction && selectedJurisdiction !== 'ca-on-toronto') {
+      url.searchParams.set('jurisdiction', selectedJurisdiction);
+    } else {
+      url.searchParams.delete('jurisdiction');
+    }
     url.searchParams.set('pillar', pillar);
     url.searchParams.set('theme', theme);
     url.searchParams.set('geo', geoLevel);
@@ -156,36 +233,41 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
     }
     if (compareArea) url.searchParams.set('compareArea', compareArea);
     else url.searchParams.delete('compareArea');
+    url.searchParams.delete('reportCard');
     window.history.replaceState(null, '', url.toString());
-  }, [pillar, selectedWard, selectedNeighbourhood, geoLevel, theme, selectedYear, compareYear, compareArea]);
+  }, [selectedJurisdiction, pillar, selectedWard, selectedNeighbourhood, geoLevel, theme, selectedYear, compareYear, compareArea]);
 
-  // Load metadata once (plus on manual refresh)
+  // Load metadata on jurisdiction change or manual refresh
   useEffect(() => {
     const ctrl = new AbortController();
     dashboardApi
-      .getMeta(ctrl.signal)
+      .getMeta(selectedJurisdiction, ctrl.signal)
       .then((res) => setMeta(res))
       .catch((err) => {
         if (err?.name !== 'AbortError') setError(`Failed to load dashboard metadata: ${err.message}`);
       });
     return () => ctrl.abort();
-  }, [refreshTick]);
+  }, [selectedJurisdiction, refreshTick]);
 
-  // Load active pillar data on filter/pillar change
+  // Load active pillar data on filter/pillar/jurisdiction change
   useEffect(() => {
     const ctrl = new AbortController();
     setLoading(true);
     setError(null);
+    const isTor = selectedJurisdiction === 'ca-on-toronto';
     const filters = {
-      ward: selectedNeighbourhood ? null : selectedWard,
-      neighbourhood: selectedNeighbourhood,
+      jurisdiction: selectedJurisdiction,
+      ward: !selectedNeighbourhood ? selectedWard : null,
+      neighbourhood: isTor ? selectedNeighbourhood : null,
       yearFrom: selectedYear,
       yearTo: selectedYear,
     };
 
     const run = async () => {
       try {
-        if (pillar === 'overview') {
+        if (pillar === 'map') {
+          return;
+        } else if (pillar === 'overview') {
           setOverview(await dashboardApi.getOverview(filters, ctrl.signal));
         } else if (pillar === 'roads') {
           setRoads(await dashboardApi.getRoads(filters, ctrl.signal));
@@ -195,6 +277,16 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
           setSafety(await dashboardApi.getSafety(filters, ctrl.signal));
         } else if (pillar === 'housing') {
           setHousing(await dashboardApi.getHousing(filters, ctrl.signal));
+        } else if (pillar === 'climate') {
+          setClimate(await dashboardApi.getClimate(filters, ctrl.signal));
+        } else if (pillar === 'renters') {
+          setRenters(await dashboardApi.getRenters(filters, ctrl.signal));
+        } else if (pillar === 'finances') {
+          setFinances(await dashboardApi.getFinances(filters, ctrl.signal));
+        } else if (pillar === 'education') {
+          setEducation(await dashboardApi.getEducation(filters, ctrl.signal));
+        } else if (pillar === 'governance') {
+          setGovernance(await dashboardApi.getGovernance(filters, ctrl.signal));
         } else if (pillar === 'waste') {
           setWaste(await dashboardApi.getWaste(filters, ctrl.signal));
         } else if (pillar === 'infrastructure') {
@@ -215,7 +307,7 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
     };
     run();
     return () => ctrl.abort();
-  }, [pillar, selectedWard, selectedNeighbourhood, selectedYear, refreshTick]);
+  }, [selectedJurisdiction, pillar, selectedWard, selectedNeighbourhood, selectedYear, refreshTick]);
 
   // Load side-by-side comparison data when compare mode is active
   useEffect(() => {
@@ -292,6 +384,8 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   const handleSelectWard = useCallback((w: number | null) => {
     setSelectedNeighbourhood(null);
     setSelectedWard(w);
+    setDossierQuery(null);
+    setLastLocatedCoords(null);
     if (w != null) setGeoLevel('ward');
     else setCompareArea(null);
   }, []);
@@ -299,6 +393,8 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   const handleSelectNeighbourhood = useCallback((n: string | null) => {
     setSelectedWard(null);
     setSelectedNeighbourhood(n);
+    setDossierQuery(null);
+    setLastLocatedCoords(null);
     if (n) setGeoLevel('neighbourhood');
     else setCompareArea(null);
   }, []);
@@ -306,6 +402,36 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
   const handleSelectPillar = useCallback((next: DashboardPillar) => {
     setPillar(next);
     window.scrollTo(0, 0);
+  }, []);
+
+  const handleInspectOnMap = useCallback((target: CivicMapFocusTarget) => {
+    setMapFocusTarget(target);
+    setReportCardOpen(false);
+    setPillar('map');
+    window.scrollTo(0, 0);
+  }, []);
+
+  const handleSelectJurisdiction = useCallback((nextId: string) => {
+    setSelectedJurisdiction(nextId || 'ca-on-toronto');
+    setSelectedWard(null);
+    setSelectedNeighbourhood(null);
+    setCompareArea(null);
+    setCompareYear(null);
+    setLocateMessage(null);
+    setOverview(null);
+    setRoads(null);
+    setTransit(null);
+    setSafety(null);
+    setHousing(null);
+    setClimate(null);
+    setRenters(null);
+    setFinances(null);
+    setEducation(null);
+    setGovernance(null);
+    setWaste(null);
+    setInfra(null);
+    setHospitals(null);
+    setParks(null);
   }, []);
 
   const handleYearChange = useCallback((yr: number | null) => {
@@ -318,8 +444,79 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
     setCompareYear(yrB);
   }, []);
 
+  const resolveCurrentAreaTwinTarget = useCallback(
+    (override?: TwinLaunchTarget): TwinLaunchTarget => {
+      const preset = PILLAR_TWIN_PRESETS[pillar] ?? {};
+      const base: TwinLaunchTarget = {
+        layout: '3d',
+        fromPillar: pillar,
+        ...preset,
+      };
+      if (override && override.lon != null && override.lat != null) {
+        return { ...base, ...override };
+      }
+      if (lastLocatedCoords) {
+        return {
+          ...base,
+          lon: lastLocatedCoords.lon,
+          lat: lastLocatedCoords.lat,
+          label: lastLocatedCoords.label,
+          ...override,
+        };
+      }
+      if (selectedNeighbourhood) {
+        const feat = meta?.neighbourhoods_geojson?.features.find(
+          (f) => f.properties.area_name.toLowerCase() === selectedNeighbourhood.toLowerCase()
+        );
+        if (feat?.properties) {
+          return {
+            ...base,
+            lon: feat.properties.centroid_lon,
+            lat: feat.properties.centroid_lat,
+            label: feat.properties.area_name,
+            ward: feat.properties.ward_number ?? undefined,
+            ...override,
+          };
+        }
+      }
+      if (selectedWard != null) {
+        const wObj = meta?.wards.find((w) => w.ward_number === selectedWard);
+        if (wObj) {
+          return {
+            ...base,
+            lon: wObj.centroid_lon,
+            lat: wObj.centroid_lat,
+            label: `Ward ${wObj.ward_number}: ${wObj.ward_name}`,
+            ward: wObj.ward_number,
+            ...override,
+          };
+        }
+      }
+      return { ...base, ...override };
+    },
+    [pillar, lastLocatedCoords, selectedNeighbourhood, selectedWard, meta]
+  );
+
+  const launchTwin = useCallback(
+    (override?: TwinLaunchTarget) => {
+      if (!onSwitchToTwin) return;
+      if (TWIN_COMING_SOON && !TWIN_EXTERNAL_URL) {
+        setTwinSoonOpen(true);
+        return;
+      }
+      onSwitchToTwin(resolveCurrentAreaTwinTarget(override));
+    },
+    [onSwitchToTwin, resolveCurrentAreaTwinTarget]
+  );
+
   const handleRefresh = useCallback(() => setRefreshTick((t) => t + 1), []);
-  const handleToggleTheme = useCallback(() => setTheme((t) => (t === 'light' ? 'dark' : 'light')), []);
+  const handleToggleTheme = useCallback(() => {
+    if (controlledToggleTheme) {
+      controlledToggleTheme();
+    } else {
+      setInternalTheme((t) => (t === 'light' ? 'dark' : 'light'));
+    }
+  }, [controlledToggleTheme]);
 
   const handleShareLink = useCallback(() => {
     const shareUrl = window.location.href;
@@ -386,19 +583,35 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
               ? (safety?.kpis ?? [])
               : pillar === 'housing'
                 ? (housing?.kpis ?? [])
-                : pillar === 'waste'
-                  ? (waste?.kpis ?? [])
-                  : pillar === 'infrastructure'
-                    ? (infra?.kpis ?? [])
-                    : pillar === 'hospitals'
-                      ? (hospitals?.kpis ?? [])
-                      : (parks?.kpis ?? []);
+                : pillar === 'climate'
+                  ? (climate?.kpis ?? [])
+                  : pillar === 'renters'
+                    ? (renters?.kpis ?? [])
+                    : pillar === 'finances'
+                      ? (finances?.kpis ?? [])
+                      : pillar === 'education'
+                        ? (education?.kpis ?? [])
+                        : pillar === 'governance'
+                          ? (governance?.kpis ?? [])
+                          : pillar === 'waste'
+                            ? (waste?.kpis ?? [])
+                      : pillar === 'infrastructure'
+                        ? (infra?.kpis ?? [])
+                        : pillar === 'hospitals'
+                          ? (hospitals?.kpis ?? [])
+                          : (parks?.kpis ?? []);
     const wardObj = meta?.wards.find((w) => w.ward_number === selectedWard);
-    const scopeLabel = selectedNeighbourhood
-      ? selectedNeighbourhood
-      : selectedWard != null
-        ? `Ward ${selectedWard}${wardObj ? ` — ${wardObj.ward_name}` : ''}`
-        : 'All Toronto (25 Wards)';
+    const jurObj =
+      meta?.active_jurisdiction ??
+      meta?.jurisdictions?.find((j) => j.jurisdiction_id === selectedJurisdiction);
+    const scopeLabel =
+      selectedJurisdiction !== 'ca-on-toronto'
+        ? `${jurObj?.name ?? selectedJurisdiction}${jurObj?.province_code ? `, ${jurObj.province_code}` : ''}`
+        : selectedNeighbourhood
+          ? selectedNeighbourhood
+          : selectedWard != null
+            ? `Ward ${selectedWard}${wardObj ? `: ${wardObj.ward_name}` : ''}`
+            : 'All Toronto (25 Wards)';
     const yearLabel =
       selectedYear != null && compareYear != null
         ? `${selectedYear} vs ${compareYear}`
@@ -423,11 +636,17 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
     });
   }, [
     pillar,
+    selectedJurisdiction,
     overview,
     roads,
     transit,
     safety,
     housing,
+    climate,
+    renters,
+    finances,
+    education,
+    governance,
     waste,
     infra,
     hospitals,
@@ -463,13 +682,40 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
     }
   }, [meta, pillar, pillarYearChoices, selectedYear, compareYear]);
 
+  // Guard non-public cities from the public UI unless explicitly loaded
+  const publicJurisdictions = useMemo(
+    () => (meta?.jurisdictions ?? []).filter((j) => j.public_visible !== false),
+    [meta?.jurisdictions]
+  );
+  const publicJurisdictionIds = useMemo(
+    () => new Set(publicJurisdictions.map((j) => j.jurisdiction_id)),
+    [publicJurisdictions]
+  );
+
+  useEffect(() => {
+    if (!meta || publicJurisdictionIds.size === 0) return;
+    if (!publicJurisdictionIds.has(selectedJurisdiction)) {
+      setSelectedJurisdiction('ca-on-toronto');
+    }
+  }, [meta, publicJurisdictionIds, selectedJurisdiction]);
+
+  const isToronto = selectedJurisdiction === 'ca-on-toronto';
+  const activeJurisdiction =
+    publicJurisdictions.find((j) => j.jurisdiction_id === selectedJurisdiction) ??
+    meta?.jurisdictions?.find((j) => j.jurisdiction_id === selectedJurisdiction) ??
+    (meta?.active_jurisdiction?.jurisdiction_id === selectedJurisdiction
+      ? meta.active_jurisdiction
+      : null);
+
   const liveOps = overview?.live_ops || meta?.live_ops || null;
   const activeWardMeta = meta?.wards.find((w) => w.ward_number === selectedWard);
-  const heroScopeLabel = selectedNeighbourhood
-    ? selectedNeighbourhood
-    : selectedWard != null
-      ? `Ward ${selectedWard}${activeWardMeta ? ` — ${activeWardMeta.ward_name}` : ''}`
-      : 'All Toronto (25 Wards)';
+  const heroScopeLabel = !isToronto
+    ? `${activeJurisdiction?.name ?? selectedJurisdiction}${activeJurisdiction?.province_code ? `, ${activeJurisdiction.province_code}` : ''}`
+    : selectedNeighbourhood
+      ? selectedNeighbourhood
+      : selectedWard != null
+        ? `Ward ${selectedWard}${activeWardMeta ? `: ${activeWardMeta.ward_name}` : ''}`
+        : 'All Toronto (25 Wards)';
   const heroTimeLabel =
     pillar === 'parks' || pillarYearChoices.length === 0
       ? 'Current Inventory'
@@ -487,31 +733,70 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
           ? safety?.scope.note
           : pillar === 'housing'
             ? housing?.scope.note
-            : pillar === 'waste'
-              ? waste?.scope.note
+            : pillar === 'climate'
+              ? climate?.scope.note
+              : pillar === 'renters'
+                ? renters?.scope.note
+                : pillar === 'finances'
+                  ? finances?.scope.note
+                  : pillar === 'education'
+                    ? education?.scope.note
+                    : pillar === 'governance'
+                      ? governance?.scope.note
+                      : pillar === 'waste'
+                        ? waste?.scope.note
+                  : pillar === 'infrastructure'
+                    ? infra?.scope.note
+                    : pillar === 'hospitals'
+                      ? hospitals?.scope.note
+                      : pillar === 'parks'
+                        ? parks?.scope.note
+                        : undefined;
+
+  const activePillarPayload: { coverage_status?: string; coverage_notice?: CoverageNotice } | null =
+    pillar === 'roads'
+      ? (roads as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
+      : pillar === 'transit'
+        ? (transit as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
+        : pillar === 'safety'
+          ? (safety as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
+          : pillar === 'housing'
+            ? (housing as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
+            : pillar === 'finances'
+              ? (finances as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
+              : pillar === 'education'
+                ? (education as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
+                : pillar === 'governance'
+                  ? (governance as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
+                  : pillar === 'waste'
+                    ? (waste as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
               : pillar === 'infrastructure'
-                ? infra?.scope.note
+                ? (infra as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
                 : pillar === 'hospitals'
-                  ? hospitals?.scope.note
+                  ? (hospitals as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
                   : pillar === 'parks'
-                    ? parks?.scope.note
-                    : undefined;
+                    ? (parks as unknown as { coverage_status?: string; coverage_notice?: CoverageNotice } | null)
+                    : null;
 
   return (
     <div className="cd-root" data-theme={theme}>
       <DashboardHeader
         theme={theme}
         onToggleTheme={handleToggleTheme}
-        onSwitchToTwin={() => {
-          if (TWIN_COMING_SOON) setTwinSoonOpen(true);
-          else onSwitchToTwin();
-        }}
+        onSwitchToTwin={twinSwitchEnabled ? () => launchTwin() : undefined}
+        isExternalTwin={isExternalTwin}
         onOpenProvenance={() => setProvenanceOpen(true)}
         onExportReport={handleExportReport}
         onShareLink={handleShareLink}
         shareCopied={shareCopied}
         liveOps={liveOps}
         datasetCount={meta?.datasets.length ?? 0}
+        activeJurisdiction={activeJurisdiction}
+        jurisdictions={publicJurisdictions}
+        onSelectJurisdiction={handleSelectJurisdiction}
+        pillar={pillar}
+        scopeLabel={heroScopeLabel}
+        timeLabel={heroTimeLabel}
       />
 
       <DashboardFilterBar
@@ -532,22 +817,29 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
         onCompareAreaChange={setCompareArea}
         onOpenReportCard={() => setReportCardOpen(true)}
         onLocateMessage={(msg) => setLocateMessage(msg)}
+        onLocatedQuery={(q) => setDossierQuery(q)}
+        onLocatedResult={(res, q) => {
+          if (res.lon != null && res.lat != null) {
+            setLastLocatedCoords({ lon: res.lon, lat: res.lat, label: res.resolved_label || q });
+          } else {
+            setLastLocatedCoords(null);
+          }
+        }}
         onRefresh={handleRefresh}
         loading={loading || compareLoading}
         hasAnnualData={pillarYearChoices.length > 0 || !meta}
+        isToronto={isToronto}
+        hasWards={Boolean(activeJurisdiction?.has_wards)}
+        pillarCoverage={activeJurisdiction?.pillar_coverage}
+        jurisdictionId={selectedJurisdiction}
+        activeJurisdictionName={activeJurisdiction ? `${activeJurisdiction.name}, ${activeJurisdiction.province_code}` : undefined}
       />
 
       <main className="cd-main">
-        <PillarHero
-          pillar={pillar}
-          scopeLabel={heroScopeLabel}
-          timeLabel={heroTimeLabel}
-          datasetCount={meta?.datasets.length ?? 60}
-          onOpenProvenance={() => setProvenanceOpen(true)}
-        />
-
         <AskCivicBar
           activePillar={pillar}
+          selectedJurisdiction={selectedJurisdiction}
+          cityName={activeJurisdiction?.name}
           selectedWard={selectedWard}
           selectedNeighbourhood={selectedNeighbourhood}
           selectedYear={selectedYear}
@@ -558,14 +850,56 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
         {locateMessage && (
           <div className="cd-note-banner" data-testid="locate-banner">
             <span>📍 {locateMessage}</span>
-            <button
-              type="button"
-              className="cd-btn cd-btn-sm"
-              style={{ marginLeft: 'auto' }}
-              onClick={() => setLocateMessage(null)}
-            >
-              Dismiss
-            </button>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              {isToronto && (
+                <>
+                  <button
+                    type="button"
+                    className="cd-btn cd-btn-accent cd-btn-sm"
+                    data-testid="open-dossier-btn"
+                    onClick={() => setReportCardOpen(true)}
+                  >
+                    Open Address Dossier
+                  </button>
+                  <button
+                    type="button"
+                    className="cd-btn cd-btn-sm"
+                    data-testid="locate-view-map-btn"
+                    onClick={() => {
+                      if (lastLocatedCoords) {
+                        handleInspectOnMap({
+                          lon: lastLocatedCoords.lon,
+                          lat: lastLocatedCoords.lat,
+                          label: lastLocatedCoords.label,
+                          ward: selectedWard,
+                        });
+                      } else {
+                        handleSelectPillar('map');
+                      }
+                    }}
+                  >
+                    View on Civic Map
+                  </button>
+                  {twinActionAvailable && (
+                    <button
+                      type="button"
+                      className="cd-btn cd-btn-sm"
+                      data-testid="locate-view-3d-btn"
+                      onClick={() => launchTwin()}
+                    >
+                      Explore in 3D
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                className="cd-btn cd-btn-sm"
+                onClick={() => setLocateMessage(null)}
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
         {activeScopeNote && (
@@ -619,7 +953,35 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
           </div>
         )}
 
-        {meta && pillar === 'overview' && overview && (
+        {meta && pillar === 'overview' && overview && !isToronto && activeJurisdiction && (
+          overview.gta_ward_scorecard && overview.gta_ward_scorecard.length > 0 ? (
+            <MunicipalOverviewPanel
+              data={overview}
+              meta={meta}
+              theme={theme}
+              selectedWard={selectedWard}
+              onSelectWard={handleSelectWard}
+              onSelectPillar={handleSelectPillar}
+            />
+          ) : (
+            <>
+              <div className="cd-kpi-grid-4">
+                {overview.kpis.map((kpi) => (
+                  <KpiCard key={kpi.id} kpi={kpi} pillar={kpi.pillar ?? 'climate'} onClick={() => handleSelectPillar(kpi.pillar ?? 'climate')} />
+                ))}
+              </div>
+              <JurisdictionCoverageNotice
+                pillar="overview"
+                jurisdiction={activeJurisdiction}
+                notice={overview.coverage_notice}
+                onSelectPillar={handleSelectPillar}
+                onSwitchToToronto={() => handleSelectJurisdiction('ca-on-toronto')}
+              />
+            </>
+          )
+        )}
+
+        {meta && pillar === 'overview' && overview && isToronto && (
           <OverviewView
             data={overview}
             meta={meta}
@@ -631,14 +993,45 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
             selectedNeighbourhood={selectedNeighbourhood}
             onSelectNeighbourhood={handleSelectNeighbourhood}
             onSelectPillar={handleSelectPillar}
-            onOpenTwinSoon={() => {
-              if (TWIN_COMING_SOON) setTwinSoonOpen(true);
-              else onSwitchToTwin();
-            }}
+            onOpenCivicMap={() => handleSelectPillar('map')}
+            onOpenTwinSoon={twinSwitchEnabled ? () => launchTwin() : undefined}
           />
         )}
 
-        {meta && pillar === 'roads' && roads && (
+        {meta && pillar === 'map' && (
+          <CivicMapView
+            meta={meta}
+            theme={theme}
+            isToronto={isToronto}
+            hasWards={Boolean(activeJurisdiction?.has_wards)}
+            jurisdictionId={selectedJurisdiction}
+            activeJurisdictionName={
+              activeJurisdiction ? `${activeJurisdiction.name}, ${activeJurisdiction.province_code}` : undefined
+            }
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
+            focusTarget={mapFocusTarget}
+            onClearFocus={() => setMapFocusTarget(null)}
+            onOpenDossier={(q) => {
+              setDossierQuery(q);
+              setReportCardOpen(true);
+            }}
+            onSwitchToToronto={() => handleSelectJurisdiction('ca-on-toronto')}
+            onInspectIn3D={twinActionAvailable ? (t) => launchTwin({ ...t, layout: '3d' }) : undefined}
+          />
+        )}
+
+        {meta && !isToronto && activeJurisdiction && activePillarPayload?.coverage_status === 'planned' && (
+          <JurisdictionCoverageNotice
+            pillar={pillar}
+            jurisdiction={activeJurisdiction}
+            notice={activePillarPayload.coverage_notice}
+            onSelectPillar={handleSelectPillar}
+            onSwitchToToronto={() => handleSelectJurisdiction('ca-on-toronto')}
+          />
+        )}
+
+        {meta && isToronto && pillar === 'roads' && roads && !roads.jurisdiction && roads.annual_trend && (
           <RoadsView
             data={roads}
             meta={meta}
@@ -649,12 +1042,32 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
             onSelectWard={handleSelectWard}
             selectedNeighbourhood={selectedNeighbourhood}
             onSelectNeighbourhood={handleSelectNeighbourhood}
+            onInspectOnMap={handleInspectOnMap}
+            onInspectIn3D={twinActionAvailable ? (t) => launchTwin({ ...t, layout: '3d' }) : undefined}
+          />
+        )}
+        {meta && !isToronto && pillar === 'roads' && roads && roads.coverage_status === 'live' && (
+          <MunicipalRoadsCyclingView
+            data={roads}
+            meta={meta}
+            theme={theme}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
           />
         )}
 
-        {pillar === 'transit' && transit && <TransitView data={transit} theme={theme} />}
+        {isToronto && pillar === 'transit' && transit && !transit.jurisdiction && <TransitView data={transit} theme={theme} />}
+        {meta && !isToronto && pillar === 'transit' && transit && transit.coverage_status === 'live' && (
+          <MunicipalTransitView
+            data={transit}
+            meta={meta}
+            theme={theme}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
+          />
+        )}
 
-        {meta && pillar === 'safety' && safety && (
+        {meta && isToronto && pillar === 'safety' && safety && safety.coverage_status !== 'federal_provincial' && safety.by_ward && (
           <SafetyView
             data={safety}
             meta={meta}
@@ -667,8 +1080,16 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
             onSelectNeighbourhood={handleSelectNeighbourhood}
           />
         )}
+        {meta && !isToronto && pillar === 'safety' && safety && safety.coverage_status === 'federal_provincial' && (
+          <StatcanSafetyMultiCityView
+            data={safety}
+            theme={theme}
+            allowedJurisdictions={publicJurisdictionIds}
+            onSelectJurisdiction={handleSelectJurisdiction}
+          />
+        )}
 
-        {meta && pillar === 'housing' && housing && (
+        {meta && isToronto && pillar === 'housing' && housing && housing.coverage_status !== 'federal_provincial' && housing.pipeline_by_ward && (
           <HousingView
             data={housing}
             meta={meta}
@@ -679,10 +1100,91 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
             onSelectWard={handleSelectWard}
             selectedNeighbourhood={selectedNeighbourhood}
             onSelectNeighbourhood={handleSelectNeighbourhood}
+            onInspectOnMap={handleInspectOnMap}
+            onInspectIn3D={twinActionAvailable ? (t) => launchTwin({ ...t, layout: '3d' }) : undefined}
+          />
+        )}
+        {meta && !isToronto && pillar === 'housing' && housing && housing.coverage_status === 'federal_provincial' && (
+          <CmhcHousingMultiCityView
+            data={housing}
+            theme={theme}
+            allowedJurisdictions={publicJurisdictionIds}
+            onSelectJurisdiction={handleSelectJurisdiction}
           />
         )}
 
-        {meta && pillar === 'waste' && waste && (
+        {pillar === 'climate' && climate && (
+          <ClimateView
+            data={climate}
+            theme={theme}
+            allowedJurisdictions={publicJurisdictionIds}
+            onSelectJurisdiction={handleSelectJurisdiction}
+          />
+        )}
+
+        {meta && pillar === 'renters' && renters && (
+          <RentersView
+            data={renters}
+            meta={meta}
+            theme={theme}
+            geoLevel={geoLevel}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
+            onSelectPillar={handleSelectPillar}
+            onSwitchToToronto={() => handleSelectJurisdiction('ca-on-toronto')}
+            onInspectOnMap={handleInspectOnMap}
+            onInspectIn3D={twinActionAvailable ? (t) => launchTwin({ ...t, layout: '3d' }) : undefined}
+          />
+        )}
+
+        {meta && isToronto && pillar === 'finances' && finances && finances.coverage_status === 'live' && (
+          <FinancesView data={finances} theme={theme} />
+        )}
+        {meta && !isToronto && pillar === 'finances' && finances && finances.coverage_status === 'federal_provincial' && (
+          <OntarioFinancesMultiCityView
+            data={finances}
+            theme={theme}
+            allowedJurisdictions={publicJurisdictionIds}
+            onSelectJurisdiction={handleSelectJurisdiction}
+          />
+        )}
+
+        {meta && isToronto && pillar === 'education' && education && education.centres_table && (
+          <EducationView
+            data={education}
+            meta={meta}
+            theme={theme}
+            geoLevel={geoLevel}
+            onGeoLevelChange={setGeoLevel}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
+            selectedNeighbourhood={selectedNeighbourhood}
+            onSelectNeighbourhood={handleSelectNeighbourhood}
+            onInspectOnMap={handleInspectOnMap}
+            onInspectIn3D={twinActionAvailable ? (t) => launchTwin({ ...t, layout: '3d' }) : undefined}
+          />
+        )}
+        {meta && !isToronto && pillar === 'education' && education && education.coverage_status === 'live' && (
+          <MunicipalEducationLibrariesView
+            data={education}
+            meta={meta}
+            theme={theme}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
+          />
+        )}
+
+        {meta && isToronto && pillar === 'governance' && governance && (
+          <GovernanceView
+            data={governance}
+            meta={meta}
+            theme={theme}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
+          />
+        )}
+
+        {meta && isToronto && pillar === 'waste' && waste && (
           <WasteView
             data={waste}
             meta={meta}
@@ -696,7 +1198,7 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
           />
         )}
 
-        {meta && pillar === 'infrastructure' && infra && (
+        {meta && isToronto && pillar === 'infrastructure' && infra && infra.capital_by_program && (
           <InfrastructureView
             data={infra}
             meta={meta}
@@ -709,8 +1211,17 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
             onSelectNeighbourhood={handleSelectNeighbourhood}
           />
         )}
+        {meta && !isToronto && pillar === 'infrastructure' && infra && infra.coverage_status === 'live' && (
+          <MunicipalInfra311View
+            data={infra}
+            meta={meta}
+            theme={theme}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
+          />
+        )}
 
-        {meta && pillar === 'hospitals' && hospitals && (
+        {meta && isToronto && pillar === 'hospitals' && hospitals && hospitals.coverage_status !== 'federal_provincial' && hospitals.by_ward && (
           <HospitalsView
             data={hospitals}
             meta={meta}
@@ -721,10 +1232,20 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
             onSelectWard={handleSelectWard}
             selectedNeighbourhood={selectedNeighbourhood}
             onSelectNeighbourhood={handleSelectNeighbourhood}
+            onInspectOnMap={handleInspectOnMap}
+            onInspectIn3D={twinActionAvailable ? (t) => launchTwin({ ...t, layout: '3d' }) : undefined}
+          />
+        )}
+        {meta && !isToronto && pillar === 'hospitals' && hospitals && hospitals.coverage_status === 'federal_provincial' && (
+          <OntarioHospitalsMultiCityView
+            data={hospitals}
+            theme={theme}
+            allowedJurisdictions={publicJurisdictionIds}
+            onSelectJurisdiction={handleSelectJurisdiction}
           />
         )}
 
-        {meta && pillar === 'parks' && parks && (
+        {meta && isToronto && pillar === 'parks' && parks && parks.top_species && (
           <ParksView
             data={parks}
             meta={meta}
@@ -735,6 +1256,15 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
             onSelectWard={handleSelectWard}
             selectedNeighbourhood={selectedNeighbourhood}
             onSelectNeighbourhood={handleSelectNeighbourhood}
+          />
+        )}
+        {meta && !isToronto && pillar === 'parks' && parks && parks.coverage_status === 'live' && (
+          <MunicipalParksWardView
+            data={parks}
+            meta={meta}
+            theme={theme}
+            selectedWard={selectedWard}
+            onSelectWard={handleSelectWard}
           />
         )}
       </main>
@@ -765,6 +1295,20 @@ export function CivicDashboard({ onSwitchToTwin, initialShowTwinSoon = false }: 
         data={reportCardData}
         loading={reportCardLoading}
         theme={theme}
+        initialDossierQuery={
+          dossierQuery ??
+          selectedNeighbourhood ??
+          (selectedWard != null ? `Ward ${selectedWard}` : 'Ward 10')
+        }
+        onViewOnMap={(target) => handleInspectOnMap(target)}
+        onExploreIn3D={
+          twinActionAvailable
+            ? (target) => {
+                setReportCardOpen(false);
+                launchTwin(target);
+              }
+            : undefined
+        }
         onClose={() => setReportCardOpen(false)}
       />
 

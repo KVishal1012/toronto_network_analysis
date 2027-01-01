@@ -114,7 +114,7 @@ export function TransitView({ data, theme }: TransitViewProps) {
               <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
               <Tooltip {...tooltipStyle} cursor={lineCursor} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
-              {getBreakpointsForPillar('transit').map((bp) => {
+              {getBreakpointsForPillar('transit').map((bp, idx) => {
                 const xVal = resolveBreakpointX(
                   bp,
                   data.monthly_trend.map((d) => d.period),
@@ -130,6 +130,7 @@ export function TransitView({ data, theme }: TransitViewProps) {
                     label={{
                       value: bp.shortLabel,
                       position: 'insideTopRight',
+                      dy: 2 + (idx % 2) * 14,
                       fill: '#c084fc',
                       fontSize: 9.5,
                     }}
@@ -252,7 +253,7 @@ export function TransitView({ data, theme }: TransitViewProps) {
 
         <ChartCard
           title="Top Bike Share Stations (Bikes Ready)"
-          subtitle="Live station availability — stations with the most bikes right now."
+          subtitle="Live station availability: stations with the most bikes right now."
           showImageExport={false}
           csvRows={data.bikeshare.top_stations as unknown as Record<string, unknown>[]}
         >

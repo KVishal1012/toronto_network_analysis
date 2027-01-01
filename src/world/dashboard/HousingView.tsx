@@ -30,9 +30,10 @@ import {
   getLineCursor,
   getTooltipStyle,
 } from './chartFormat';
+import { TWIN_COMING_SOON, TWIN_EXTERNAL_URL } from '../edition';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
-import type { DashboardMeta, DashboardTheme, GeoLevel, HousingResponse } from './dashboardTypes';
+import type { CivicMapFocusTarget, DashboardMeta, DashboardTheme, GeoLevel, HousingResponse } from './dashboardTypes';
 
 interface HousingViewProps {
   data: HousingResponse;
@@ -44,6 +45,8 @@ interface HousingViewProps {
   onSelectWard: (ward: number | null) => void;
   selectedNeighbourhood: string | null;
   onSelectNeighbourhood: (name: string | null) => void;
+  onInspectOnMap?: (target: CivicMapFocusTarget) => void;
+  onInspectIn3D?: (target: { lon: number; lat: number; label: string; ward?: number | null }) => void;
 }
 
 export function HousingView({
@@ -56,7 +59,11 @@ export function HousingView({
   onSelectWard,
   selectedNeighbourhood,
   onSelectNeighbourhood,
+  onInspectOnMap,
+  onInspectIn3D,
 }: HousingViewProps) {
+  const show3dBtn = Boolean(onInspectIn3D && (!TWIN_COMING_SOON || TWIN_EXTERNAL_URL));
+  const showActionsCol = Boolean(onInspectOnMap || show3dBtn);
   const [search, setSearch] = useState('');
   const gridStroke = getGridStroke(theme);
   const axisTick = getAxisTick(theme, 11);
@@ -116,7 +123,7 @@ export function HousingView({
                 <YAxis tick={axisTick} axisLine={false} tickLine={false} tickFormatter={formatCompactNumber} />
                 <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                {getBreakpointsForPillar('housing').map((bp) => {
+                {getBreakpointsForPillar('housing').map((bp, idx) => {
                   const xVal = resolveBreakpointX(
                     bp,
                     data.shelter_monthly.map((d) => d.period),
@@ -132,6 +139,7 @@ export function HousingView({
                       label={{
                         value: bp.shortLabel,
                         position: 'insideTopRight',
+                        dy: 2 + (idx % 2) * 14,
                         fill: bp.category === 'boundary' ? '#fbbf24' : '#38bdf8',
                         fontSize: 9,
                       }}
@@ -276,6 +284,7 @@ export function HousingView({
                 <th className="cd-num">Affordable</th>
                 <th className="cd-num">RGI</th>
                 <th className="cd-num">Supportive</th>
+                {showActionsCol && <th className="cd-num">View</th>}
               </tr>
             </thead>
             <tbody>
@@ -293,11 +302,56 @@ export function HousingView({
                   <td className="cd-num">{p.affordable_homes.toLocaleString()}</td>
                   <td className="cd-num">{p.rgi_homes.toLocaleString()}</td>
                   <td className="cd-num">{p.supportive_homes.toLocaleString()}</td>
+                  {showActionsCol && (
+                    <td className="cd-num">
+                      {p.lon != null && p.lat != null ? (
+                        <span className="cd-row-actions">
+                          {onInspectOnMap && (
+                            <button
+                              type="button"
+                              className="cd-row-map-btn"
+                              data-testid="row-view-map-btn"
+                              onClick={() =>
+                                onInspectOnMap({
+                                  lon: p.lon!,
+                                  lat: p.lat!,
+                                  label: p.address,
+                                  layer: 'affordable_housing',
+                                  ward: p.ward_number,
+                                })
+                              }
+                            >
+                              Map ↗
+                            </button>
+                          )}
+                          {show3dBtn && onInspectIn3D && (
+                            <button
+                              type="button"
+                              className="cd-row-3d-btn"
+                              data-testid="row-view-3d-btn"
+                              onClick={() =>
+                                onInspectIn3D({
+                                  lon: p.lon!,
+                                  lat: p.lat!,
+                                  label: p.address,
+                                  ward: p.ward_number,
+                                })
+                              }
+                            >
+                              3D ↗
+                            </button>
+                          )}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
               {filteredProjects.length === 0 && (
                 <tr>
-                  <td colSpan={6} style={{ color: 'var(--cd-text-subtle)', padding: 14 }}>
+                  <td colSpan={showActionsCol ? 7 : 6} style={{ color: 'var(--cd-text-subtle)', padding: 14 }}>
                     No affordable housing projects in this filter.
                   </td>
                 </tr>

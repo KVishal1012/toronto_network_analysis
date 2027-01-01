@@ -74,6 +74,61 @@ export const TORONTO_CIVIC_BREAKPOINTS: CivicBreakpoint[] = [
     category: 'definition',
     pillars: ['overview', 'housing'],
   },
+  {
+    id: 'str-bylaw-2021',
+    year: 2021,
+    period: '2021-01',
+    shortLabel: '2021: STR Registry',
+    title: 'Short-Term Rental Registration Bylaw Enforcement',
+    detail:
+      'Mandatory City of Toronto Short-Term Rental registration and principal-residence rules took effect in 2021, reshaping registered operator counts.',
+    category: 'definition',
+    pillars: ['renters', 'housing'],
+  },
+  {
+    id: 'wildfire-smoke-2023',
+    year: 2023,
+    period: '2023-06',
+    shortLabel: '2023-06: Wildfire Smoke',
+    title: 'Canadian Wildfire Smoke Air Quality Episode (June 2023)',
+    detail:
+      'Record boreal wildfire smoke plumes caused multi-day AQHI spikes across Ontario and Quebec cities in summer 2023.',
+    category: 'service',
+    pillars: ['overview', 'climate'],
+  },
+  {
+    id: 'july-flood-2024',
+    year: 2024,
+    period: '2024-07',
+    shortLabel: '2024-07: Flash Flood',
+    title: 'July 16, 2024 Toronto Extreme Rain Event (97+ mm)',
+    detail:
+      'A single-day extreme precipitation event overwhelmed storm sewers and drove sharp spikes in 311 basement flooding and watershed river levels.',
+    category: 'service',
+    pillars: ['overview', 'climate', 'infrastructure'],
+  },
+  {
+    id: 'cwelcc-2022',
+    year: 2022,
+    period: '2022-03',
+    shortLabel: '2022: CWELCC $10/day',
+    title: 'Canada-Wide Early Learning & Child Care (CWELCC) Launch',
+    detail:
+      'Ontario signed CWELCC in March 2022, progressively reducing parent fees toward $10/day for enrolled licensed childcare centres.',
+    category: 'service',
+    pillars: ['education'],
+  },
+  {
+    id: 'council-term-2022',
+    year: 2022,
+    period: '2022-11',
+    shortLabel: '2022-11: New Term',
+    title: '2022–2026 & Strong Mayor Council Term',
+    detail:
+      'Toronto City Council transitioned to the 2022–2026 term alongside Strong Mayor budget & legislative authorities.',
+    category: 'definition',
+    pillars: ['governance', 'finances'],
+  },
 ];
 
 export function getBreakpointsForPillar(pillar: DashboardPillar): CivicBreakpoint[] {

@@ -39,6 +39,8 @@ import type {
   CivicApplicationsResponse,
   CivicEnergyResponse,
   CivicRoadRestrictionsResponse,
+  CivicTwinLayerCollection,
+  CivicTwinLayerKey,
   EnergyFacilitiesCollection,
   FlowPulsePoint,
   FlyToTarget,
@@ -54,6 +56,9 @@ import type {
   SelectedEntity,
   ShadowHousingResult,
   TrafficCamerasResponse,
+  TwinTheme,
+  WardCivicOverlayResponse,
+  WardOverlayMetricKey,
   ZoningCollection,
 } from './types';
 
@@ -106,6 +111,16 @@ interface WorldMap2DProps {
   showLiveTtc?: boolean;
   liveTtcVehicles?: LiveTtcFeedResponse['features'] | null;
   showEnergyFacilities: boolean;
+  civicTwinLayers?: Partial<Record<CivicTwinLayerKey, CivicTwinLayerCollection>>;
+  showRentSafe?: boolean;
+  showHospitalsEr?: boolean;
+  showChildcare?: boolean;
+  showSchools?: boolean;
+  showLibraries?: boolean;
+  showAffordableHousing?: boolean;
+  wardOverlayMetric?: WardOverlayMetricKey;
+  wardOverlayData?: WardCivicOverlayResponse | null;
+  twinTheme?: TwinTheme;
   showSubsurface: boolean;
   flyToTarget: FlyToTarget | null;
   onSelectEntity: (entity: SelectedEntity) => void;
@@ -166,6 +181,16 @@ export function WorldMap2D({
   showLiveTtc = false,
   liveTtcVehicles = null,
   showEnergyFacilities,
+  civicTwinLayers,
+  showRentSafe = false,
+  showHospitalsEr = false,
+  showChildcare = false,
+  showSchools = false,
+  showLibraries = false,
+  showAffordableHousing = false,
+  wardOverlayMetric = 'none',
+  wardOverlayData = null,
+  twinTheme = 'light',
   showSubsurface,
   flyToTarget,
   onSelectEntity,
@@ -361,6 +386,8 @@ export function WorldMap2D({
       map.addSource('live-transit-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('traffic-cameras-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('live-ttc-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('civic-twin-layers-src', { type: 'geojson', data: EMPTY_FC });
+      map.addSource('ward-civic-overlay-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('selected-parcel-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('assembled-parcel-src', { type: 'geojson', data: EMPTY_FC });
       map.addSource('selected-site-src', { type: 'geojson', data: EMPTY_FC });
@@ -402,6 +429,27 @@ export function WorldMap2D({
           'line-color': '#1d4ed8',
           'line-width': 1.2,
           'line-opacity': 0.7,
+        },
+      });
+
+      map.addLayer({
+        id: 'ward-civic-overlay-fill',
+        type: 'fill',
+        source: 'ward-civic-overlay-src',
+        paint: {
+          'fill-color': ['coalesce', ['get', 'color'], '#0ea5e9'],
+          'fill-opacity': 0.34,
+        },
+      });
+
+      map.addLayer({
+        id: 'ward-civic-overlay-line',
+        type: 'line',
+        source: 'ward-civic-overlay-src',
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], '#0ea5e9'],
+          'line-width': 1.8,
+          'line-opacity': 0.85,
         },
       });
 
@@ -974,6 +1022,49 @@ export function WorldMap2D({
       });
 
       map.addLayer({
+        id: 'civic-twin-layers-pt',
+        type: 'circle',
+        source: 'civic-twin-layers-src',
+        paint: {
+          'circle-radius': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            10,
+            ['case', ['==', ['get', 'layer'], 'hospitals_er'], 6, 3.2],
+            14,
+            ['case', ['==', ['get', 'layer'], 'hospitals_er'], 8.5, 5.2],
+            17,
+            ['case', ['==', ['get', 'layer'], 'hospitals_er'], 10.5, 7],
+          ],
+          'circle-color': ['coalesce', ['get', 'color'], '#0ea5e9'],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': ['case', ['==', ['get', 'layer'], 'hospitals_er'], 2, 1.2],
+          'circle-opacity': 0.92,
+        },
+      });
+
+      map.addLayer({
+        id: 'civic-twin-er-labels',
+        type: 'symbol',
+        source: 'civic-twin-layers-src',
+        filter: ['==', ['get', 'layer'], 'hospitals_er'],
+        layout: {
+          'text-field': ['coalesce', ['get', 'badge'], 'Hospital'],
+          'text-size': 11,
+          'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'],
+          'text-offset': [0, -1.45],
+          'text-anchor': 'bottom',
+          'text-allow-overlap': false,
+        },
+        paint: {
+          'text-color': '#0f172a',
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 1.8,
+        },
+      });
+
+      map.addLayer({
         id: 'civic-dest-pt',
         type: 'circle',
         source: 'civic-dest-src',
@@ -1076,6 +1167,7 @@ export function WorldMap2D({
         'pipelines-2d',
         'traffic-cameras-pt',
         'live-ttc-pt',
+        'civic-twin-layers-pt',
         'planning-apps-vt-pt',
         'planning-apps-2d',
         'coa-decisions-pt',
@@ -1137,7 +1229,11 @@ export function WorldMap2D({
           const sid = String(top.properties?.segment_id);
           const found = pCol?.features.find((f) => f.properties.segment_id === sid);
           if (found) select({ kind: 'pipeline', data: found.properties });
-        } else if (top.layer.id === 'traffic-cameras-pt' || top.layer.id === 'live-ttc-pt') {
+        } else if (
+          top.layer.id === 'traffic-cameras-pt' ||
+          top.layer.id === 'live-ttc-pt' ||
+          top.layer.id === 'civic-twin-layers-pt'
+        ) {
           const tLon = Number(top.properties?.lon ?? lng);
           const tLat = Number(top.properties?.lat ?? lat);
           inspectCoord?.(tLon, tLat, null);
@@ -1632,6 +1728,56 @@ export function WorldMap2D({
       (map.getSource('live-ttc-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
     }
 
+    const civicFeatures: FeatureCollection['features'] = [];
+    const activeCivicPairs: Array<[boolean, CivicTwinLayerKey]> = [
+      [showRentSafe, 'rentsafe'],
+      [showHospitalsEr, 'hospitals_er'],
+      [showChildcare, 'childcare'],
+      [showSchools, 'schools'],
+      [showLibraries, 'libraries'],
+      [showAffordableHousing, 'affordable_housing'],
+    ];
+    for (const [enabled, key] of activeCivicPairs) {
+      if (!enabled) continue;
+      const fc = civicTwinLayers?.[key];
+      if (fc?.features?.length) {
+        for (const f of fc.features) {
+          civicFeatures.push(f as FeatureCollection['features'][number]);
+        }
+      }
+    }
+    (map.getSource('civic-twin-layers-src') as GeoJSONSource | undefined)?.setData({
+      type: 'FeatureCollection',
+      features: civicFeatures,
+    });
+
+    if (wardOverlayMetric !== 'none' && wardOverlayData?.features?.length) {
+      const rng = wardOverlayData.ranges?.[wardOverlayMetric] ?? { min: 0, max: 100 };
+      const span = Math.max(1e-6, rng.max - rng.min);
+      const isBad = wardOverlayMetric === 'crime_total' || wardOverlayMetric === 'collisions';
+      const isGood = wardOverlayMetric === 'rentsafe_avg_score' || wardOverlayMetric === 'parkland_pct';
+      const wardFc: FeatureCollection = {
+        type: 'FeatureCollection',
+        features: wardOverlayData.features.map((wf) => {
+          const val = Number(wf.properties[wardOverlayMetric] ?? 0);
+          const t = Math.max(0, Math.min(1, (val - rng.min) / span));
+          const color = isBad
+            ? (t >= 0.66 ? '#ef4444' : t >= 0.33 ? '#f59e0b' : '#10b981')
+            : isGood
+              ? (t >= 0.66 ? '#10b981' : t >= 0.33 ? '#f59e0b' : '#ef4444')
+              : (t >= 0.66 ? '#a855f7' : t >= 0.33 ? '#6366f1' : '#0ea5e9');
+          return {
+            type: 'Feature',
+            geometry: wf.geometry,
+            properties: { ...wf.properties, color },
+          };
+        }),
+      };
+      (map.getSource('ward-civic-overlay-src') as GeoJSONSource | undefined)?.setData(wardFc);
+    } else {
+      (map.getSource('ward-civic-overlay-src') as GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
+
     if (selectedSitePoint) {
       (map.getSource('selected-site-src') as GeoJSONSource | undefined)?.setData({
         type: 'FeatureCollection',
@@ -1758,6 +1904,15 @@ export function WorldMap2D({
     choroplethMetric,
     energyFacilities,
     showEnergyFacilities,
+    civicTwinLayers,
+    showRentSafe,
+    showHospitalsEr,
+    showChildcare,
+    showSchools,
+    showLibraries,
+    showAffordableHousing,
+    wardOverlayMetric,
+    wardOverlayData,
     showTrafficCameras,
     trafficCameras,
     showLiveTtc,
@@ -1944,6 +2099,13 @@ export function WorldMap2D({
           {showZoning && <span><i className="swatch swatch-zoning" /> Zoning</span>}
           {showPlanningApps && <span><i className="swatch swatch-planning" /> Dev Apps</span>}
           {showEnergyFacilities && <span><i className="swatch swatch-energy" /> Energy</span>}
+          {showRentSafe && <span><i className="swatch swatch-rentsafe" /> RentSafeTO</span>}
+          {showHospitalsEr && <span><i className="swatch swatch-hospital" /> Hospitals / ER</span>}
+          {showChildcare && <span><i className="swatch swatch-childcare" /> Childcare</span>}
+          {showSchools && <span><i className="swatch swatch-school" /> Schools</span>}
+          {showLibraries && <span><i className="swatch swatch-library" /> Libraries</span>}
+          {showAffordableHousing && <span><i className="swatch swatch-affordable" /> Affordable Housing</span>}
+          {wardOverlayMetric !== 'none' && <span><i className="swatch swatch-ward-overlay" /> Ward Overlay</span>}
           {matrixMode && (
             <>
               <span><i className="swatch swatch-subway" /> Subway</span>

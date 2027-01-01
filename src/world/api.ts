@@ -21,6 +21,8 @@ import type {
   CivicProjectItemType,
   CivicRoadRestrictionsResponse,
   CivicSummary,
+  CivicTwinLayerKey,
+  CivicTwinLayersResponse,
   CorridorAuditResult,
   DatasetFreshnessResponse,
   EnergyFacilitiesCollection,
@@ -50,9 +52,11 @@ import type {
   TerrainElevationResult,
   TrafficCamerasResponse,
   UnifiedSearchItem,
+  WardCivicOverlayResponse,
   WorkspaceUser,
   ZoningCollection,
 } from './types';
+import type { AddressDossierResponse } from './dashboard/dashboardTypes';
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: 'same-origin', ...init });
@@ -603,6 +607,32 @@ export const worldApi = {
   getPlanningApplications: () => fetchJson<PlanningAppsCollection>('/v1/planning/applications'),
 
   getEnergyFacilities: () => fetchJson<EnergyFacilitiesCollection>('/v1/energy/facilities'),
+
+  getCivicTwinLayers: (layers: CivicTwinLayerKey[], bbox?: MapBbox | null, limit = 4000) => {
+    const params = new URLSearchParams({
+      layers: layers.join(','),
+      limit: String(limit),
+    });
+    if (bbox) {
+      params.set('west', String(bbox.west));
+      params.set('south', String(bbox.south));
+      params.set('east', String(bbox.east));
+      params.set('north', String(bbox.north));
+    }
+    return fetchJson<CivicTwinLayersResponse>(`/v1/civic/twin-layers?${params.toString()}`);
+  },
+
+  getPointCivicDossier: (lon: number, lat: number, label?: string | null) => {
+    const params = new URLSearchParams({
+      lon: String(lon),
+      lat: String(lat),
+    });
+    if (label && label.trim()) params.set('label', label.trim());
+    return fetchJson<AddressDossierResponse>(`/v1/dashboard/address-dossier?${params.toString()}`);
+  },
+
+  getWardCivicMetricOverlay: () =>
+    fetchJson<WardCivicOverlayResponse>('/v1/civic/ward-metric-overlay'),
 
   runShadowHousing: (payload: {
     lon: number;

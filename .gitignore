@@ -11,6 +11,7 @@ data/
 
 .env*
 !.env.example
+.vercel/
 public/cesium/
 
 public/planning/
@@ -27,5 +28,8 @@ public/screening/
 
 dist-sandbox/
 dist-world/
+dist-twin/
+exports/
 screenshots/
 public/energy/
+.vercel

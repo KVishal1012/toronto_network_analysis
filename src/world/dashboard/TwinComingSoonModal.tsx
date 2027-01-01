@@ -87,7 +87,7 @@ export function TwinComingSoonModal({ onClose }: TwinComingSoonModalProps) {
             <div>
               <h2 id="twin-coming-soon-title">ASTER Twin · 3D Urban Explorer</h2>
               <p>
-                Interactive 3D city model for Toronto — preview currently in development.
+                Interactive 3D city model for Toronto. Preview currently in development.
               </p>
             </div>
           </div>

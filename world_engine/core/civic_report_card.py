@@ -12,11 +12,19 @@ from typing import Any
 from world_engine.db import get_connection
 
 
+def _table_exists(cur: Any, table_name: str) -> bool:
+    cur.execute("SELECT to_regclass(%s) AS reg", (f"public.{table_name}",))
+    return bool((cur.fetchone() or {}).get("reg"))
+
+
 def _ward_domain_matrix(cur: Any) -> list[dict[str, Any]]:
-    cur.execute("SELECT to_regclass('public.civic_safety_neighbourhood_annual') AS reg")
-    has_safety = bool((cur.fetchone() or {}).get("reg"))
-    cur.execute("SELECT to_regclass('public.civic_affordable_housing_pipeline') AS reg")
-    has_housing = bool((cur.fetchone() or {}).get("reg"))
+    has_safety = _table_exists(cur, "civic_safety_neighbourhood_annual")
+    has_housing = _table_exists(cur, "civic_affordable_housing_pipeline")
+    has_rentsafe = _table_exists(cur, "civic_rentsafe_buildings")
+    has_str = _table_exists(cur, "civic_str_ward_summary")
+    has_childcare = _table_exists(cur, "civic_childcare_centres")
+    has_schools = _table_exists(cur, "civic_schools")
+    has_libraries = _table_exists(cur, "civic_library_branches")
 
     safety_cte = (
         """
@@ -37,6 +45,56 @@ def _ward_domain_matrix(cur: Any) -> list[dict[str, Any]]:
         """
         if has_housing
         else "SELECT NULL::int AS ward_number, 0::int AS affordable_homes WHERE FALSE"
+    )
+    rentsafe_cte = (
+        """
+        SELECT ward_number, ROUND(AVG(current_score)::numeric, 1)::float AS rentsafe_avg_score
+        FROM civic_rentsafe_buildings
+        WHERE jurisdiction_id = 'ca-on-toronto' AND ward_number IS NOT NULL
+        GROUP BY ward_number
+        """
+        if has_rentsafe
+        else "SELECT NULL::int AS ward_number, 0.0::float AS rentsafe_avg_score WHERE FALSE"
+    )
+    str_cte = (
+        """
+        SELECT ward_number, COALESCE(SUM(active_count), 0)::int AS str_active
+        FROM civic_str_ward_summary
+        WHERE jurisdiction_id = 'ca-on-toronto'
+        GROUP BY ward_number
+        """
+        if has_str
+        else "SELECT NULL::int AS ward_number, 0::int AS str_active WHERE FALSE"
+    )
+    cc_cte = (
+        """
+        SELECT ward_number, COALESCE(SUM(totspace), 0)::int AS childcare_spaces
+        FROM civic_childcare_centres
+        WHERE ward_number IS NOT NULL
+        GROUP BY ward_number
+        """
+        if has_childcare
+        else "SELECT NULL::int AS ward_number, 0::int AS childcare_spaces WHERE FALSE"
+    )
+    sch_cte = (
+        """
+        SELECT ward_number, COUNT(*)::int AS schools_count
+        FROM civic_schools
+        WHERE ward_number IS NOT NULL
+        GROUP BY ward_number
+        """
+        if has_schools
+        else "SELECT NULL::int AS ward_number, 0::int AS schools_count WHERE FALSE"
+    )
+    lib_cte = (
+        """
+        SELECT ward_number, COUNT(*)::int AS library_branches
+        FROM civic_library_branches
+        WHERE ward_number IS NOT NULL
+        GROUP BY ward_number
+        """
+        if has_libraries
+        else "SELECT NULL::int AS ward_number, 0::int AS library_branches WHERE FALSE"
     )
 
     cur.execute(
@@ -74,7 +132,12 @@ def _ward_domain_matrix(cur: Any) -> list[dict[str, Any]]:
             FROM civic_street_trees_ward_summary WHERE ward_number BETWEEN 1 AND 25 GROUP BY ward_number
         ),
         saf AS ({safety_cte}),
-        hsg AS ({housing_cte})
+        hsg AS ({housing_cte}),
+        rs AS ({rentsafe_cte}),
+        str_t AS ({str_cte}),
+        cc AS ({cc_cte}),
+        sch AS ({sch_cte}),
+        lib AS ({lib_cte})
         SELECT w.ward_number, w.ward_name, w.area_km2,
                COALESCE(ksi.collisions, 0) AS collisions,
                COALESCE(cyc.cycling_km, 0.0) AS cycling_km,
@@ -87,7 +150,12 @@ def _ward_domain_matrix(cur: Any) -> list[dict[str, Any]]:
                     ELSE 0.0 END AS parkland_pct,
                COALESCE(tr.street_trees, 0) AS street_trees,
                COALESCE(saf.crime_total, 0) AS crime_total,
-               COALESCE(hsg.affordable_homes, 0) AS affordable_homes
+               COALESCE(hsg.affordable_homes, 0) AS affordable_homes,
+               COALESCE(rs.rentsafe_avg_score, 0.0) AS rentsafe_avg_score,
+               COALESCE(str_t.str_active, 0) AS str_active,
+               COALESCE(cc.childcare_spaces, 0) AS childcare_spaces,
+               COALESCE(sch.schools_count, 0) AS schools_count,
+               COALESCE(lib.library_branches, 0) AS library_branches
         FROM w
         LEFT JOIN ksi ON ksi.ward_number = w.ward_number
         LEFT JOIN cyc ON cyc.ward_number = w.ward_number
@@ -98,6 +166,11 @@ def _ward_domain_matrix(cur: Any) -> list[dict[str, Any]]:
         LEFT JOIN tr ON tr.ward_number = w.ward_number
         LEFT JOIN saf ON saf.ward_number = w.ward_number
         LEFT JOIN hsg ON hsg.ward_number = w.ward_number
+        LEFT JOIN rs ON rs.ward_number = w.ward_number
+        LEFT JOIN str_t ON str_t.ward_number = w.ward_number
+        LEFT JOIN cc ON cc.ward_number = w.ward_number
+        LEFT JOIN sch ON sch.ward_number = w.ward_number
+        LEFT JOIN lib ON lib.ward_number = w.ward_number
         ORDER BY w.ward_number
         """
     )
@@ -105,10 +178,11 @@ def _ward_domain_matrix(cur: Any) -> list[dict[str, Any]]:
 
 
 def _neighbourhood_domain_matrix(cur: Any) -> list[dict[str, Any]]:
-    cur.execute("SELECT to_regclass('public.civic_safety_neighbourhood_annual') AS reg")
-    has_safety = bool((cur.fetchone() or {}).get("reg"))
-    cur.execute("SELECT to_regclass('public.civic_affordable_housing_pipeline') AS reg")
-    has_housing = bool((cur.fetchone() or {}).get("reg"))
+    has_safety = _table_exists(cur, "civic_safety_neighbourhood_annual")
+    has_housing = _table_exists(cur, "civic_affordable_housing_pipeline")
+    has_childcare = _table_exists(cur, "civic_childcare_centres")
+    has_schools = _table_exists(cur, "civic_schools")
+    has_libraries = _table_exists(cur, "civic_library_branches")
 
     safety_cte = (
         """
@@ -129,6 +203,36 @@ def _neighbourhood_domain_matrix(cur: Any) -> list[dict[str, Any]]:
         """
         if has_housing
         else "SELECT NULL::text AS neighbourhood_name, 0::int AS affordable_homes WHERE FALSE"
+    )
+    cc_cte = (
+        """
+        SELECT neighbourhood_name, COALESCE(SUM(totspace), 0)::int AS childcare_spaces
+        FROM civic_childcare_centres
+        WHERE neighbourhood_name IS NOT NULL
+        GROUP BY neighbourhood_name
+        """
+        if has_childcare
+        else "SELECT NULL::text AS neighbourhood_name, 0::int AS childcare_spaces WHERE FALSE"
+    )
+    sch_cte = (
+        """
+        SELECT neighbourhood_name, COUNT(*)::int AS schools_count
+        FROM civic_schools
+        WHERE neighbourhood_name IS NOT NULL
+        GROUP BY neighbourhood_name
+        """
+        if has_schools
+        else "SELECT NULL::text AS neighbourhood_name, 0::int AS schools_count WHERE FALSE"
+    )
+    lib_cte = (
+        """
+        SELECT neighbourhood_name, COUNT(*)::int AS library_branches
+        FROM civic_library_branches
+        WHERE neighbourhood_name IS NOT NULL
+        GROUP BY neighbourhood_name
+        """
+        if has_libraries
+        else "SELECT NULL::text AS neighbourhood_name, 0::int AS library_branches WHERE FALSE"
     )
 
     cur.execute(
@@ -164,7 +268,10 @@ def _neighbourhood_domain_matrix(cur: Any) -> list[dict[str, Any]]:
             FROM civic_green_spaces WHERE neighbourhood_name IS NOT NULL GROUP BY neighbourhood_name
         ),
         saf AS ({safety_cte}),
-        hsg AS ({housing_cte})
+        hsg AS ({housing_cte}),
+        cc AS ({cc_cte}),
+        sch AS ({sch_cte}),
+        lib AS ({lib_cte})
         SELECT n.area_code, n.area_name, n.ward_number, n.area_km2,
                COALESCE(ksi.collisions, 0) AS collisions,
                COALESCE(cyc.cycling_km, 0.0) AS cycling_km,
@@ -176,7 +283,10 @@ def _neighbourhood_domain_matrix(cur: Any) -> list[dict[str, Any]]:
                     THEN ROUND(((COALESCE(gs.parkland_ha, 0.0) / 100.0) / n.area_km2 * 100.0)::numeric, 1)::float
                     ELSE 0.0 END AS parkland_pct,
                COALESCE(saf.crime_total, 0) AS crime_total,
-               COALESCE(hsg.affordable_homes, 0) AS affordable_homes
+               COALESCE(hsg.affordable_homes, 0) AS affordable_homes,
+               COALESCE(cc.childcare_spaces, 0) AS childcare_spaces,
+               COALESCE(sch.schools_count, 0) AS schools_count,
+               COALESCE(lib.library_branches, 0) AS library_branches
         FROM n
         LEFT JOIN ksi ON ksi.neighbourhood_name = n.area_name
         LEFT JOIN cyc ON cyc.neighbourhood_name = n.area_name
@@ -186,6 +296,9 @@ def _neighbourhood_domain_matrix(cur: Any) -> list[dict[str, Any]]:
         LEFT JOIN gs ON gs.neighbourhood_name = n.area_name
         LEFT JOIN saf ON saf.neighbourhood_name = n.area_name
         LEFT JOIN hsg ON hsg.neighbourhood_name = n.area_name
+        LEFT JOIN cc ON cc.neighbourhood_name = n.area_name
+        LEFT JOIN sch ON sch.neighbourhood_name = n.area_name
+        LEFT JOIN lib ON lib.neighbourhood_name = n.area_name
         ORDER BY n.area_name
         """
     )
@@ -193,7 +306,7 @@ def _neighbourhood_domain_matrix(cur: Any) -> list[dict[str, Any]]:
 
 
 def _domain_specs(is_ward: bool) -> list[dict[str, Any]]:
-    return [
+    specs = [
         {"id": "collisions", "pillar": "roads", "label": "Road Safety (Collisions)", "unit": "", "decimals": 0, "higher_is_better": False, "note": "2016–present serious & fatal"},
         {"id": "cycling_km", "pillar": "roads", "label": "Cycling Network", "unit": " km", "decimals": 1, "higher_is_better": True, "note": "Bike lanes & multi-use paths"},
         {"id": "crime_total", "pillar": "safety", "label": "Public Safety (Major Crime)", "unit": "", "decimals": 0, "higher_is_better": False, "note": "2016–present TPS incidents"},
@@ -210,7 +323,18 @@ def _domain_specs(is_ward: bool) -> list[dict[str, Any]]:
         },
         {"id": "health_facilities", "pillar": "hospitals", "label": "Health Facilities", "unit": "", "decimals": 0, "higher_is_better": True, "note": "Hospitals, clinics, EMS"},
         {"id": "parkland_pct", "pillar": "parks", "label": "Green Space Share", "unit": "%", "decimals": 1, "higher_is_better": True, "note": "Share of total land area"},
+        {"id": "childcare_spaces", "pillar": "education", "label": "Licensed Childcare Spaces", "unit": "", "decimals": 0, "higher_is_better": True, "note": "Licensed infant to school-age capacity"},
+        {"id": "schools_count", "pillar": "education", "label": "Schools", "unit": "", "decimals": 0, "higher_is_better": True, "note": "Public, Catholic, French & Private"},
+        {"id": "library_branches", "pillar": "education", "label": "Public Library Branches", "unit": "", "decimals": 0, "higher_is_better": True, "note": "Toronto Public Library locations"},
     ]
+    if is_ward:
+        specs.extend(
+            [
+                {"id": "rentsafe_avg_score", "pillar": "renters", "label": "Avg RentSafeTO Score", "unit": "%", "decimals": 1, "higher_is_better": True, "note": "Apartment building audit score"},
+                {"id": "str_active", "pillar": "renters", "label": "Active Short-Term Rentals", "unit": "", "decimals": 0, "higher_is_better": None, "note": "Registered ML&S operators"},
+            ]
+        )
+    return specs
 
 
 def _fmt_val(val: float, decimals: int, unit: str) -> str:
@@ -307,7 +431,7 @@ def get_area_report_card(
             watch = [m["label"] for m in sorted(metrics, key=lambda x: x["percentile"]) if m["higher_is_better"] is not None][:2]
             return {
                 "level": "ward",
-                "area_label": f"Ward {target['ward_number']} — {target['ward_name']}",
+                "area_label": f"Ward {target['ward_number']}: {target['ward_name']}",
                 "ward_number": int(target["ward_number"]),
                 "neighbourhood_name": None,
                 "area_km2": float(target["area_km2"]),
@@ -350,8 +474,8 @@ def compare_two_areas(
                 wb = int(area_b) if str(area_b).strip().isdigit() else 14
                 row_a = next((r for r in matrix if int(r["ward_number"]) == wa), matrix[0])
                 row_b = next((r for r in matrix if int(r["ward_number"]) == wb), matrix[1])
-                lbl_a = f"Ward {row_a['ward_number']} — {row_a['ward_name']}"
-                lbl_b = f"Ward {row_b['ward_number']} — {row_b['ward_name']}"
+                lbl_a = f"Ward {row_a['ward_number']}: {row_a['ward_name']}"
+                lbl_b = f"Ward {row_b['ward_number']}: {row_b['ward_name']}"
                 specs = _domain_specs(is_ward=True)
                 ma = {m["id"]: m for m in _build_scored_metrics(row_a, matrix, is_ward=True)}
                 mb = {m["id"]: m for m in _build_scored_metrics(row_b, matrix, is_ward=True)}

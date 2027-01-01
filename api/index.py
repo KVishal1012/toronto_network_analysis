@@ -16,6 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
 from world_engine.core.bikeshare_live import get_live_bikeshare_feed
+from world_engine.core.civic_address_dossier import get_toronto_address_dossier, get_toronto_point_dossier
+from world_engine.core.civic_twin_layers import get_civic_twin_layers, get_ward_civic_metric_overlay
 from world_engine.core.civic_dashboard import (
     get_dashboard_meta,
     get_dashboard_overview,
@@ -28,12 +30,23 @@ from world_engine.core.civic_dashboard import (
     get_sync_status,
     get_year_comparison,
 )
-from world_engine.core.civic_locate import locate_toronto_area
+from world_engine.core.civic_locate import locate_toronto_area, locate_toronto_point
 from world_engine.core.civic_qa import answer_civic_question
 from world_engine.core.civic_report_card import compare_two_areas, get_area_report_card
 from world_engine.core.er_wait_times import get_er_wait_times_summary
+from world_engine.core.jurisdictions import DEFAULT_JURISDICTION_ID, get_jurisdictions_catalog
 from world_engine.core.live_transit import get_live_ttc_feed
 from world_engine.core.phase2_pillars import get_pillar_housing, get_pillar_safety
+from world_engine.core.phase3_pillars import (
+    get_live_climate_snapshot,
+    get_pillar_climate,
+    get_pillar_renters,
+)
+from world_engine.core.phase4_toronto import (
+    get_pillar_education,
+    get_pillar_finances,
+    get_pillar_governance,
+)
 from world_engine.core.serverless_sync import (
     fetch_camera_snapshot_serverless,
     list_traffic_cameras_serverless,
@@ -117,14 +130,20 @@ def health() -> dict[str, Any]:
         }
 
 
+@app.get("/v1/dashboard/jurisdictions")
+def dashboard_jurisdictions() -> dict[str, Any]:
+    return get_jurisdictions_catalog()
+
+
 @app.get("/v1/dashboard/meta")
-def dashboard_meta() -> dict[str, Any]:
-    return get_dashboard_meta()
+def dashboard_meta(jurisdiction: str = Query(DEFAULT_JURISDICTION_ID)) -> dict[str, Any]:
+    return get_dashboard_meta(jurisdiction_id=jurisdiction)
 
 
 @app.get("/v1/dashboard/ask")
 def dashboard_ask(
     q: str = Query(..., min_length=1, max_length=320),
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     pillar: str | None = Query(None),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
@@ -132,6 +151,7 @@ def dashboard_ask(
 ) -> dict[str, Any]:
     return answer_civic_question(
         q,
+        jurisdiction_id=jurisdiction,
         pillar=pillar,
         ward_number=ward,
         neighbourhood=neighbourhood,
@@ -156,12 +176,14 @@ def dashboard_compare_years(
 
 @app.get("/v1/dashboard/overview")
 def dashboard_overview(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
     year_from: int | None = Query(None, ge=1990, le=2040),
     year_to: int | None = Query(None, ge=1990, le=2040),
 ) -> dict[str, Any]:
     return get_dashboard_overview(
+        jurisdiction_id=jurisdiction,
         ward_number=ward,
         neighbourhood=neighbourhood,
         year_from=year_from,
@@ -171,12 +193,14 @@ def dashboard_overview(
 
 @app.get("/v1/dashboard/roads")
 def dashboard_roads(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
     year_from: int | None = Query(None, ge=1990, le=2040),
     year_to: int | None = Query(None, ge=1990, le=2040),
 ) -> dict[str, Any]:
     return get_pillar_roads(
+        jurisdiction_id=jurisdiction,
         ward_number=ward,
         neighbourhood=neighbourhood,
         year_from=year_from,
@@ -186,12 +210,14 @@ def dashboard_roads(
 
 @app.get("/v1/dashboard/transit")
 def dashboard_transit(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
     year_from: int | None = Query(None, ge=1990, le=2040),
     year_to: int | None = Query(None, ge=1990, le=2040),
 ) -> dict[str, Any]:
     return get_pillar_transit(
+        jurisdiction_id=jurisdiction,
         ward_number=ward,
         neighbourhood=neighbourhood,
         year_from=year_from,
@@ -201,12 +227,14 @@ def dashboard_transit(
 
 @app.get("/v1/dashboard/waste")
 def dashboard_waste(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
     year_from: int | None = Query(None, ge=1990, le=2040),
     year_to: int | None = Query(None, ge=1990, le=2040),
 ) -> dict[str, Any]:
     return get_pillar_waste(
+        jurisdiction_id=jurisdiction,
         ward_number=ward,
         neighbourhood=neighbourhood,
         year_from=year_from,
@@ -216,12 +244,14 @@ def dashboard_waste(
 
 @app.get("/v1/dashboard/infrastructure")
 def dashboard_infrastructure(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
     year_from: int | None = Query(None, ge=1990, le=2040),
     year_to: int | None = Query(None, ge=1990, le=2040),
 ) -> dict[str, Any]:
     return get_pillar_infrastructure(
+        jurisdiction_id=jurisdiction,
         ward_number=ward,
         neighbourhood=neighbourhood,
         year_from=year_from,
@@ -231,12 +261,14 @@ def dashboard_infrastructure(
 
 @app.get("/v1/dashboard/hospitals")
 def dashboard_hospitals(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
     year_from: int | None = Query(None, ge=1990, le=2040),
     year_to: int | None = Query(None, ge=1990, le=2040),
 ) -> dict[str, Any]:
     return get_pillar_hospitals(
+        jurisdiction_id=jurisdiction,
         ward_number=ward,
         neighbourhood=neighbourhood,
         year_from=year_from,
@@ -246,12 +278,14 @@ def dashboard_hospitals(
 
 @app.get("/v1/dashboard/parks")
 def dashboard_parks(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
     year_from: int | None = Query(None, ge=1990, le=2040),
     year_to: int | None = Query(None, ge=1990, le=2040),
 ) -> dict[str, Any]:
     return get_pillar_parks(
+        jurisdiction_id=jurisdiction,
         ward_number=ward,
         neighbourhood=neighbourhood,
         year_from=year_from,
@@ -261,12 +295,14 @@ def dashboard_parks(
 
 @app.get("/v1/dashboard/safety")
 def dashboard_safety(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
     year_from: int | None = Query(None, ge=1990, le=2040),
     year_to: int | None = Query(None, ge=1990, le=2040),
 ) -> dict[str, Any]:
     return get_pillar_safety(
+        jurisdiction_id=jurisdiction,
         ward_number=ward,
         neighbourhood=neighbourhood,
         year_from=year_from,
@@ -276,12 +312,14 @@ def dashboard_safety(
 
 @app.get("/v1/dashboard/housing")
 def dashboard_housing(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
     ward: int | None = Query(None, ge=1, le=25),
     neighbourhood: str | None = Query(None),
     year_from: int | None = Query(None, ge=1990, le=2040),
     year_to: int | None = Query(None, ge=1990, le=2040),
 ) -> dict[str, Any]:
     return get_pillar_housing(
+        jurisdiction_id=jurisdiction,
         ward_number=ward,
         neighbourhood=neighbourhood,
         year_from=year_from,
@@ -289,9 +327,169 @@ def dashboard_housing(
     )
 
 
+@app.get("/v1/dashboard/climate")
+def dashboard_climate(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_climate(
+        jurisdiction_id=jurisdiction,
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+        year_from=year_from,
+        year_to=year_to,
+    )
+
+
+@app.get("/v1/dashboard/renters")
+def dashboard_renters(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_renters(
+        jurisdiction_id=jurisdiction,
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+        year_from=year_from,
+        year_to=year_to,
+    )
+
+
+@app.get("/v1/dashboard/finances")
+def dashboard_finances(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_finances(
+        jurisdiction_id=jurisdiction,
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+        year_from=year_from,
+        year_to=year_to,
+    )
+
+
+@app.get("/v1/dashboard/education")
+def dashboard_education(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_education(
+        jurisdiction_id=jurisdiction,
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+        year_from=year_from,
+        year_to=year_to,
+    )
+
+
+@app.get("/v1/dashboard/governance")
+def dashboard_governance(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
+    ward: int | None = Query(None, ge=1, le=25),
+    neighbourhood: str | None = Query(None),
+    year_from: int | None = Query(None, ge=1990, le=2040),
+    year_to: int | None = Query(None, ge=1990, le=2040),
+) -> dict[str, Any]:
+    return get_pillar_governance(
+        jurisdiction_id=jurisdiction,
+        ward_number=ward,
+        neighbourhood=neighbourhood,
+        year_from=year_from,
+        year_to=year_to,
+    )
+
+
+@app.get("/v1/civic/climate-live")
+def civic_climate_live(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
+    force_refresh: bool = Query(False),
+) -> dict[str, Any]:
+    return get_live_climate_snapshot(jurisdiction_id=jurisdiction, force_refresh=force_refresh)
+
+
 @app.get("/v1/dashboard/locate")
-def dashboard_locate(q: str = Query(..., min_length=1, max_length=200)) -> dict[str, Any]:
-    return locate_toronto_area(q)
+def dashboard_locate(
+    q: str | None = Query(None, max_length=200),
+    lon: float | None = Query(None, ge=-180.0, le=180.0),
+    lat: float | None = Query(None, ge=-90.0, le=90.0),
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
+) -> dict[str, Any]:
+    if jurisdiction and jurisdiction != DEFAULT_JURISDICTION_ID:
+        from world_engine.core.phase_on2_municipal import MUNICIPAL_CITIES, locate_city_area
+        if jurisdiction in MUNICIPAL_CITIES:
+            return locate_city_area(jurisdiction, q or "", lon=lon, lat=lat)
+    if lon is not None and lat is not None:
+        return locate_toronto_point(lon, lat)
+    return locate_toronto_area(q or "")
+
+
+@app.get("/v1/dashboard/address-dossier")
+def dashboard_address_dossier(
+    q: str | None = Query(None, max_length=200),
+    lon: float | None = Query(None),
+    lat: float | None = Query(None),
+    label: str | None = Query(None, max_length=200),
+) -> dict[str, Any]:
+    if lon is not None and lat is not None:
+        return get_toronto_point_dossier(lon, lat, label=label)
+    if q and q.strip():
+        return get_toronto_address_dossier(q)
+    return {
+        "matched": False,
+        "query": "",
+        "location": None,
+        "anchor_source": None,
+        "nearby": None,
+        "report_card": None,
+        "message": "Provide q or lon & lat.",
+    }
+
+
+@app.get("/v1/civic/twin-layers")
+def civic_twin_layers(
+    layers: str | None = Query(None),
+    west: float | None = Query(None),
+    south: float | None = Query(None),
+    east: float | None = Query(None),
+    north: float | None = Query(None),
+    limit: int = Query(1200, ge=1, le=5000),
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
+) -> dict[str, Any]:
+    layer_list = [s.strip() for s in layers.split(",") if s.strip()] if layers else None
+    bbox = (
+        (west, south, east, north)
+        if None not in (west, south, east, north)
+        else None
+    )
+    if jurisdiction and jurisdiction != DEFAULT_JURISDICTION_ID:
+        from world_engine.core.phase_on2_municipal import MUNICIPAL_CITIES, get_city_map_layers
+        if jurisdiction in MUNICIPAL_CITIES:
+            return get_city_map_layers(jurisdiction, layers=layer_list, bbox=bbox, limit_per_layer=limit)
+    return get_civic_twin_layers(layers=layer_list, bbox=bbox, limit_per_layer=limit)
+
+
+@app.get("/v1/civic/ward-metric-overlay")
+def civic_ward_metric_overlay(
+    jurisdiction: str = Query(DEFAULT_JURISDICTION_ID),
+) -> dict[str, Any]:
+    if jurisdiction and jurisdiction != DEFAULT_JURISDICTION_ID:
+        from world_engine.core.phase_on2_municipal import MUNICIPAL_CITIES, get_city_ward_overlay
+        if jurisdiction in MUNICIPAL_CITIES:
+            return get_city_ward_overlay(jurisdiction)
+    return get_ward_civic_metric_overlay()
 
 
 @app.get("/v1/dashboard/report-card")

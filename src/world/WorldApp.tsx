@@ -5,14 +5,18 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  BarChart3,
+  Box,
   ChevronDown,
   ChevronUp,
   Eye,
   EyeOff,
   FolderKanban,
   Layers,
+  Moon,
   PanelLeft,
   Sparkles,
+  Sun,
   User,
 } from 'lucide-react';
 import { worldApi } from './api';
@@ -64,6 +68,8 @@ import type {
   CivicRoadRestrictionRow,
   CivicRoadRestrictionsResponse,
   CivicSummary,
+  CivicTwinLayerCollection,
+  CivicTwinLayerKey,
   CitywidePermitRow,
   CorridorAuditResult,
   EvidenceBriefResponse,
@@ -90,12 +96,17 @@ import type {
   TenantSummaryItem,
   TrafficCameraRow,
   TrafficCamerasResponse,
+  TwinTheme,
   UnifiedSearchItem,
+  WardCivicOverlayResponse,
+  WardOverlayMetricKey,
   WatchRadiusResponse,
   WorkbenchTab,
   WorkspaceUser,
   ZoningCollection,
 } from './types';
+import type { AddressDossierResponse, DashboardPillar } from './dashboard/dashboardTypes';
+import type { CivicReturnTarget } from './AppShell';
 import { WorldMap2D } from './WorldMap2D';
 
 const WorldScene3D = lazy(() =>
@@ -108,6 +119,8 @@ const ENV_GOOGLE_MAPS_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').tri
 
 const TORONTO_DISTRICTS: { id: string; label: string; lon: number; lat: number }[] = [
   { id: 'yonge-eglinton', label: 'Yonge & Eglinton (Midtown)', lon: -79.3984, lat: 43.7068 },
+  { id: 'downtown-cn', label: 'Downtown & CN Tower', lon: -79.3871, lat: 43.6426 },
+  { id: 'hospital-row', label: 'Hospital Row & UofT', lon: -79.3895, lat: 43.6596 },
   { id: 'downtown', label: 'Downtown / City Hall', lon: -79.3839, lat: 43.6534 },
   { id: 'financial', label: 'Financial District / Union', lon: -79.3814, lat: 43.6476 },
   { id: 'north-york', label: 'North York Centre', lon: -79.4134, lat: 43.7675 },
@@ -161,10 +174,12 @@ const SAMPLE_ENTERPRISE_GEOJSON = {
 };
 
 export interface WorldAppProps {
-  onSwitchToDashboard?: () => void;
+  onSwitchToDashboard?: (target?: CivicReturnTarget) => void;
+  theme?: TwinTheme;
+  onToggleTheme?: () => void;
 }
 
-export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
+export function WorldApp({ onSwitchToDashboard, theme: controlledTheme, onToggleTheme: controlledToggleTheme }: WorldAppProps = {}) {
   const initialUrl = useMemo(() => parseInitialUrlState(), []);
 
   const [layout, setLayout] = useState<ViewLayout>(initialUrl.layout ?? '2d');
@@ -250,8 +265,33 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
   const [choroplethMetric, setChoroplethMetric] = useState<ChoroplethMetric>(initialUrl.choro ?? 'none');
   const [showRoadRestrictions, setShowRoadRestrictions] = useState(true);
   const [showTrafficCameras, setShowTrafficCameras] = useState(true);
-  const [showLiveTtc, setShowLiveTtc] = useState(false);
+  const [showLiveTtc, setShowLiveTtc] = useState(() => Boolean(initialUrl.liveTtc));
   const [showEnergyFacilities, setShowEnergyFacilities] = useState(false);
+  const [showRentSafe, setShowRentSafe] = useState(() => Boolean(initialUrl.civicLayers?.includes('rentsafe')));
+  const [showHospitalsEr, setShowHospitalsEr] = useState(() => Boolean(initialUrl.civicLayers?.includes('hospitals_er')));
+  const [showChildcare, setShowChildcare] = useState(() => Boolean(initialUrl.civicLayers?.includes('childcare')));
+  const [showSchools, setShowSchools] = useState(() => Boolean(initialUrl.civicLayers?.includes('schools')));
+  const [showLibraries, setShowLibraries] = useState(() => Boolean(initialUrl.civicLayers?.includes('libraries')));
+  const [showAffordableHousing, setShowAffordableHousing] = useState(() => Boolean(initialUrl.civicLayers?.includes('affordable_housing')));
+  const [civicTwinLayers, setCivicTwinLayers] = useState<Partial<Record<CivicTwinLayerKey, CivicTwinLayerCollection>>>({});
+  const [wardOverlayMetric, setWardOverlayMetric] = useState<WardOverlayMetricKey>(initialUrl.wardOverlay ?? 'none');
+  const [wardOverlayData, setWardOverlayData] = useState<WardCivicOverlayResponse | null>(null);
+  const [internalTheme, setInternalTheme] = useState<TwinTheme>(() => {
+    try {
+      const saved = localStorage.getItem('aster-suite-theme') || localStorage.getItem('aster-twin-theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {
+      // Ignore storage read errors
+    }
+    return 'dark';
+  });
+  const twinTheme = controlledTheme ?? internalTheme;
+  const handleToggleTwinTheme = () => {
+    if (controlledToggleTheme) controlledToggleTheme();
+    else setInternalTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  };
+  const [civicDossier, setCivicDossier] = useState<AddressDossierResponse | null>(null);
+  const [civicDossierLoading, setCivicDossierLoading] = useState(false);
   const [showPermits, setShowPermits] = useState(false);
   const [showSubsurface, setShowSubsurface] = useState(false);
   const [subsurfaceXray, setSubsurfaceXray] = useState(false);
@@ -261,7 +301,9 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
   const [viewportBbox, setViewportBbox] = useState<MapBbox | null>(null);
   const [districtId, setDistrictId] = useState('yonge-eglinton');
   const [flyToTarget, setFlyToTarget] = useState<FlyToTarget | null>(() =>
-    initialUrl.site ? { lon: initialUrl.site.lon, lat: initialUrl.site.lat, label: 'Shared Site', nonce: Date.now() } : null
+    initialUrl.site
+      ? { lon: initialUrl.site.lon, lat: initialUrl.site.lat, label: initialUrl.label || 'Shared Site', nonce: Date.now() }
+      : null
   );
 
   // Omnibox search
@@ -582,6 +624,88 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
     };
   }, [showLiveTtc, activeTab, roadsSubTab, ttcRouteFilter]);
 
+  // Load requested Toronto Civic Intelligence layers lazily & cache them locally
+  useEffect(() => {
+    const enabled: CivicTwinLayerKey[] = [];
+    if (showRentSafe) enabled.push('rentsafe');
+    if (showHospitalsEr) enabled.push('hospitals_er');
+    if (showChildcare) enabled.push('childcare');
+    if (showSchools) enabled.push('schools');
+    if (showLibraries) enabled.push('libraries');
+    if (showAffordableHousing) enabled.push('affordable_housing');
+    const missing = enabled.filter((k) => !civicTwinLayers[k]);
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    worldApi
+      .getCivicTwinLayers(missing, null, 4000)
+      .then((res) => {
+        if (!cancelled && res?.layers) {
+          setCivicTwinLayers((prev) => ({ ...prev, ...res.layers }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    showRentSafe,
+    showHospitalsEr,
+    showChildcare,
+    showSchools,
+    showLibraries,
+    showAffordableHousing,
+    civicTwinLayers,
+  ]);
+
+  // Hydrate unified Civic Life & Nearby Services Dossier whenever a site is inspected
+  useEffect(() => {
+    if (!siteDossier) {
+      setCivicDossier(null);
+      setCivicDossierLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setCivicDossierLoading(true);
+    worldApi
+      .getPointCivicDossier(siteDossier.lon, siteDossier.lat, siteDossier.matched_address)
+      .then((res) => {
+        if (!cancelled) setCivicDossier(res);
+      })
+      .catch(() => {
+        if (!cancelled) setCivicDossier(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCivicDossierLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [siteDossier?.lon, siteDossier?.lat, siteDossier?.matched_address]);
+
+  // Lazy-load 25-Ward Civic Metric Overlay when user enables a 3D/2D ward metric
+  useEffect(() => {
+    if (wardOverlayMetric === 'none' || wardOverlayData) return;
+    let cancelled = false;
+    worldApi
+      .getWardCivicMetricOverlay()
+      .then((res) => {
+        if (!cancelled) setWardOverlayData(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [wardOverlayMetric, wardOverlayData]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('aster-twin-theme', twinTheme);
+    } catch {
+      // Ignore
+    }
+  }, [twinTheme]);
+
   // Filtered Citywide Municipal Energy Facilities & EWRB Cohorts
   useEffect(() => {
     let cancelled = false;
@@ -764,19 +888,52 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
 
   // URL Deep-Link Synchronization + initial site / shared dossier hydration
   useEffect(() => {
+    const activeCivicKeys: CivicTwinLayerKey[] = [];
+    if (showRentSafe) activeCivicKeys.push('rentsafe');
+    if (showHospitalsEr) activeCivicKeys.push('hospitals_er');
+    if (showChildcare) activeCivicKeys.push('childcare');
+    if (showSchools) activeCivicKeys.push('schools');
+    if (showLibraries) activeCivicKeys.push('libraries');
+    if (showAffordableHousing) activeCivicKeys.push('affordable_housing');
+
     syncUrlState({
       tab: activeTab,
       layout,
       pipelineView,
       site: selectedSitePoint,
+      label: flyToTarget?.label ?? initialUrl.label ?? null,
       status: appStatus,
       ward: appWard,
       appType,
       choro: choroplethMetric,
       project: activeProjectId,
       share: sharedSnapshot?.share_id ?? initialUrl.share ?? null,
+      civicLayers: activeCivicKeys,
+      wardOverlay: wardOverlayMetric,
+      liveTtc: showLiveTtc,
+      fromPillar: initialUrl.fromPillar ?? null,
     });
-  }, [activeTab, layout, pipelineView, selectedSitePoint, appStatus, appWard, appType, choroplethMetric, activeProjectId, sharedSnapshot]);
+  }, [
+    activeTab,
+    layout,
+    pipelineView,
+    selectedSitePoint,
+    flyToTarget?.label,
+    appStatus,
+    appWard,
+    appType,
+    choroplethMetric,
+    activeProjectId,
+    sharedSnapshot,
+    showRentSafe,
+    showHospitalsEr,
+    showChildcare,
+    showSchools,
+    showLibraries,
+    showAffordableHousing,
+    wardOverlayMetric,
+    showLiveTtc,
+  ]);
 
   useEffect(() => {
     if (initialUrl.share) {
@@ -1156,6 +1313,7 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
       layout,
       pipelineView,
       site: selectedSitePoint,
+      label: flyToTarget?.label ?? initialUrl.label ?? null,
       status: appStatus,
       ward: appWard,
       appType,
@@ -1426,6 +1584,7 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
       layout,
       pipelineView,
       site: selectedSitePoint,
+      label: flyToTarget?.label ?? initialUrl.label ?? null,
       status: appStatus,
       ward: appWard,
       appType,
@@ -1800,39 +1959,30 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
     (showTrafficCameras ? 1 : 0) +
     (showLiveTtc ? 1 : 0) +
     (showEnergyFacilities ? 1 : 0) +
+    (showRentSafe ? 1 : 0) +
+    (showHospitalsEr ? 1 : 0) +
+    (showChildcare ? 1 : 0) +
+    (showSchools ? 1 : 0) +
+    (showLibraries ? 1 : 0) +
+    (showAffordableHousing ? 1 : 0) +
+    (wardOverlayMetric !== 'none' ? 1 : 0) +
     (showSubsurface ? 1 : 0);
 
   return (
-    <div className="civic-shell">
+    <div className="civic-shell" data-twin-theme={twinTheme}>
       {/* FLOATING FROSTED TOP HUD */}
       <header className="hud-top-bar">
         {!hudHidden && (
           <div className="hud-top-left hud-glass">
+            <div className="twin-brand-mark" aria-hidden="true">
+              <Box size={16} />
+            </div>
             <div className="brand-block">
               <div className="brand-title-row">
-                <h1>Toronto Civic Twin</h1>
-                {onSwitchToDashboard && (
-                  <button
-                    type="button"
-                    className="hud-switch-dashboard-btn"
-                    onClick={onSwitchToDashboard}
-                    title="Switch to ASTER Civic Dashboard"
-                    style={{
-                      marginLeft: 8,
-                      padding: '3px 10px',
-                      borderRadius: 999,
-                      border: '1px solid rgba(15, 23, 42, 0.16)',
-                      background: 'rgba(15, 23, 42, 0.92)',
-                      color: '#f8fafc',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    ← ASTER Civic
-                  </button>
-                )}
+                <h1 className="twin-brand-title">
+                  <span className="twin-brand-parent">ASTER</span>{' '}
+                  <span className="twin-brand-subproduct">Twin</span>
+                </h1>
                 {showSubsurface && (
                   <span className={tenantId !== 'public_demo' ? 'safety-badge badge-enterprise' : 'safety-badge'}>
                     {tenantId === 'public_demo' ? 'PIPELINE DEMO' : `TENANT: ${tenantId}`}
@@ -1844,6 +1994,33 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
                 {(civicSummary?.counts.citywide_building_permits ?? 193735).toLocaleString()} permits
               </p>
             </div>
+
+            {onSwitchToDashboard && (
+              <div className="twin-suite-switcher" role="group" aria-label="ASTER suite switcher">
+                <button
+                  type="button"
+                  className="twin-switch-btn"
+                  data-testid="switch-to-civic-btn"
+                  onClick={() =>
+                    onSwitchToDashboard({
+                      pillar: (initialUrl.fromPillar as DashboardPillar) || 'overview',
+                      neighbourhood: civicDossier?.location?.neighbourhood_name ?? siteDossier?.neighbourhood_name ?? null,
+                      ward: civicDossier?.location?.ward_number ?? null,
+                    })
+                  }
+                  title="Return to ASTER Civic Dashboard scoped to this area"
+                >
+                  <BarChart3 size={12} /> <span>ASTER Civic</span>
+                </button>
+                <button
+                  type="button"
+                  className="twin-switch-btn active"
+                  title="ASTER Twin — Interactive 3D & 2D Toronto Explorer"
+                >
+                  <Box size={12} /> <span>ASTER Twin</span>
+                </button>
+              </div>
+            )}
 
             <div className="omnibox-wrap">
               <input
@@ -2183,6 +2360,99 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
                     <small>Fire stations, libraries, parks &amp; city sites</small>
                   </div>
                 </label>
+                <div className="layers-group-label" style={{ padding: '8px 10px 4px', fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', opacity: 0.65 }}>
+                  Toronto Civic Intelligence
+                </div>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-civic-rentsafe"
+                    checked={showRentSafe}
+                    onChange={(e) => setShowRentSafe(e.target.checked)}
+                  />
+                  <div>
+                    <span>RentSafeTO Buildings (3.6k)</span>
+                    <small>Apartment scores: red &lt;65% · amber 65–79% · green 80%+</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-civic-hospitals"
+                    checked={showHospitalsEr}
+                    onChange={(e) => setShowHospitalsEr(e.target.checked)}
+                  />
+                  <div>
+                    <span>Hospitals &amp; ER Wait Times</span>
+                    <small>Live wait-time badges across reporting Toronto EDs</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-civic-childcare"
+                    checked={showChildcare}
+                    onChange={(e) => setShowChildcare(e.target.checked)}
+                  />
+                  <div>
+                    <span>Licensed Childcare &amp; $10/day</span>
+                    <small>1.1k centres (emerald = CWELCC enrolled)</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-civic-schools"
+                    checked={showSchools}
+                    onChange={(e) => setShowSchools(e.target.checked)}
+                  />
+                  <div>
+                    <span>Toronto Schools (1.1k)</span>
+                    <small>Public, Catholic &amp; private school directory</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-civic-libraries"
+                    checked={showLibraries}
+                    onChange={(e) => setShowLibraries(e.target.checked)}
+                  />
+                  <div>
+                    <span>Public Library Branches (100)</span>
+                    <small>Toronto Public Library branches</small>
+                  </div>
+                </label>
+                <label className="layer-check-item">
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-civic-affordable"
+                    checked={showAffordableHousing}
+                    onChange={(e) => setShowAffordableHousing(e.target.checked)}
+                  />
+                  <div>
+                    <span>Affordable Housing Pipeline</span>
+                    <small>Upcoming &amp; recently completed affordable homes</small>
+                  </div>
+                </label>
+                <div style={{ padding: '4px 10px 8px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 600 }}>3D / 2D Ward Civic Metric Overlay</span>
+                  <select
+                    className="civic-select"
+                    data-testid="ward-overlay-metric-select"
+                    aria-label="3D Ward Civic Metric Overlay"
+                    value={wardOverlayMetric}
+                    onChange={(e) => setWardOverlayMetric(e.target.value as WardOverlayMetricKey)}
+                  >
+                    <option value="none">Off (25 Wards)</option>
+                    <option value="rentsafe_avg_score">RentSafeTO Avg Score (%)</option>
+                    <option value="crime_total">Major Crime Indicators</option>
+                    <option value="parkland_pct">Green Space Coverage (%)</option>
+                    <option value="requests_311">311 Service Requests</option>
+                    <option value="childcare_spaces">Childcare Spaces</option>
+                    <option value="collisions">Serious &amp; Fatal Collisions</option>
+                  </select>
+                </div>
                 <label className="layer-check-item">
                   <input type="checkbox" checked={matrixMode} onChange={(e) => setMatrixMode(e.target.checked)} />
                   <div>
@@ -2202,6 +2472,17 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
                   </div>
                 )}
               </div>
+
+              <button
+                type="button"
+                className="hud-icon-btn"
+                data-testid="twin-theme-toggle"
+                onClick={handleToggleTwinTheme}
+                title={twinTheme === 'light' ? 'Switch ASTER Suite to Dark Ops theme' : 'Switch ASTER Suite to Light Daylight theme'}
+                aria-label="Toggle dark or light theme"
+              >
+                {twinTheme === 'light' ? <Moon size={14} aria-hidden="true" /> : <Sun size={14} aria-hidden="true" />}
+              </button>
             </>
           )}
 
@@ -3248,6 +3529,16 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
                   showZoning={showZoning}
                   showPlanningApps={showPlanningApps}
                   showEnergyFacilities={showEnergyFacilities}
+                  civicTwinLayers={civicTwinLayers}
+                  showRentSafe={showRentSafe}
+                  showHospitalsEr={showHospitalsEr}
+                  showChildcare={showChildcare}
+                  showSchools={showSchools}
+                  showLibraries={showLibraries}
+                  showAffordableHousing={showAffordableHousing}
+                  wardOverlayMetric={wardOverlayMetric}
+                  wardOverlayData={wardOverlayData}
+                  twinTheme={twinTheme}
                   showSubsurface={showSubsurface}
                   flyToTarget={flyToTarget}
                   selectedEntity={selectedEntity}
@@ -3316,6 +3607,16 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
                 showLiveTtc={showLiveTtc}
                 liveTtcVehicles={liveTtcData?.features ?? null}
                 showEnergyFacilities={showEnergyFacilities}
+                civicTwinLayers={civicTwinLayers}
+                showRentSafe={showRentSafe}
+                showHospitalsEr={showHospitalsEr}
+                showChildcare={showChildcare}
+                showSchools={showSchools}
+                showLibraries={showLibraries}
+                showAffordableHousing={showAffordableHousing}
+                wardOverlayMetric={wardOverlayMetric}
+                wardOverlayData={wardOverlayData}
+                twinTheme={twinTheme}
                 showSubsurface={showSubsurface}
                 flyToTarget={flyToTarget}
                 onSelectEntity={setSelectedEntity}
@@ -3454,6 +3755,9 @@ export function WorldApp({ onSwitchToDashboard }: WorldAppProps = {}) {
           <SiteDossierDrawer
             siteDossier={siteDossier}
             dossierLoading={dossierLoading}
+            civicDossier={civicDossier}
+            civicDossierLoading={civicDossierLoading}
+            onOpenInCivic={onSwitchToDashboard}
             isCurrentSiteSaved={isCurrentSiteSaved}
             projects={projects}
             activeProjectId={activeProjectId}

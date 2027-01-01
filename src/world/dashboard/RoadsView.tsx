@@ -30,10 +30,12 @@ import {
   getLineCursor,
   getTooltipStyle,
 } from './chartFormat';
+import { TWIN_COMING_SOON, TWIN_EXTERNAL_URL } from '../edition';
 import { dashboardApi } from './dashboardApi';
 import { KpiCard } from './KpiCard';
 import { WardChoroplethMap } from './WardChoroplethMap';
 import type {
+  CivicMapFocusTarget,
   DashboardMeta,
   DashboardTheme,
   GeoLevel,
@@ -51,6 +53,8 @@ interface RoadsViewProps {
   onSelectWard: (ward: number | null) => void;
   selectedNeighbourhood: string | null;
   onSelectNeighbourhood: (name: string | null) => void;
+  onInspectOnMap?: (target: CivicMapFocusTarget) => void;
+  onInspectIn3D?: (target: { lon: number; lat: number; label: string }) => void;
 }
 
 export function RoadsView({
@@ -63,7 +67,11 @@ export function RoadsView({
   onSelectWard,
   selectedNeighbourhood,
   onSelectNeighbourhood,
+  onInspectOnMap,
+  onInspectIn3D,
 }: RoadsViewProps) {
+  const show3dBtn = Boolean(onInspectIn3D && (!TWIN_COMING_SOON || TWIN_EXTERNAL_URL));
+  const showActionsCol = Boolean(onInspectOnMap || show3dBtn);
   const [search, setSearch] = useState('');
   const [cameras, setCameras] = useState<TrafficCameraItem[]>([]);
   const [camSearch, setCamSearch] = useState('');
@@ -134,7 +142,7 @@ export function RoadsView({
 
   const wardMetricValues = useMemo(() => {
     const rec: Record<number, number> = {};
-    for (const w of data.by_ward) rec[w.ward_number] = w.ksi_count;
+    for (const w of data.by_ward) rec[w.ward_number] = w.ksi_count ?? 0;
     return rec;
   }, [data.by_ward]);
 
@@ -196,7 +204,7 @@ export function RoadsView({
                 <Tooltip {...tooltipStyle} cursor={lineCursor} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 {!useMonthly &&
-                  getBreakpointsForPillar('roads').map((bp) => {
+                  getBreakpointsForPillar('roads').map((bp, idx) => {
                     const xVal = resolveBreakpointX(
                       bp,
                       seriesData.map((d) => d.periodLabel),
@@ -212,6 +220,7 @@ export function RoadsView({
                         label={{
                           value: bp.shortLabel,
                           position: 'insideTopRight',
+                          dy: 2 + (idx % 2) * 14,
                           fill: '#fbbf24',
                           fontSize: 9.5,
                         }}
@@ -588,6 +597,7 @@ export function RoadsView({
                 <th>Road Class</th>
                 <th>Impact</th>
                 <th>Type</th>
+                {showActionsCol && <th className="cd-num">View</th>}
               </tr>
             </thead>
             <tbody>
@@ -600,11 +610,53 @@ export function RoadsView({
                     <td>{c.road_class}</td>
                     <td><span className={`cd-badge ${cls}`}>{c.impact}</span></td>
                     <td>{c.type || '—'}</td>
+                    {showActionsCol && (
+                      <td className="cd-num">
+                        {c.lon != null && c.lat != null ? (
+                          <span className="cd-row-actions">
+                            {onInspectOnMap && (
+                              <button
+                                type="button"
+                                className="cd-row-map-btn"
+                                data-testid="row-view-map-btn"
+                                onClick={() =>
+                                  onInspectOnMap({
+                                    lon: c.lon!,
+                                    lat: c.lat!,
+                                    label: c.name,
+                                  })
+                                }
+                              >
+                                Map ↗
+                              </button>
+                            )}
+                            {show3dBtn && onInspectIn3D && (
+                              <button
+                                type="button"
+                                className="cd-row-3d-btn"
+                                data-testid="row-view-3d-btn"
+                                onClick={() =>
+                                  onInspectIn3D({
+                                    lon: c.lon!,
+                                    lat: c.lat!,
+                                    label: c.name,
+                                  })
+                                }
+                              >
+                                3D ↗
+                              </button>
+                            )}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
               {filteredClosures.length === 0 && (
-                <tr><td colSpan={4} style={{ color: 'var(--cd-text-subtle)', padding: 14 }}>No active closures match your filter.</td></tr>
+                <tr><td colSpan={showActionsCol ? 5 : 4} style={{ color: 'var(--cd-text-subtle)', padding: 14 }}>No active closures match your filter.</td></tr>
               )}
             </tbody>
           </table>

@@ -10,6 +10,8 @@ import type { AskCivicNavigation, AskCivicResponse, DashboardPillar } from './da
 
 interface AskCivicBarProps {
   activePillar: DashboardPillar;
+  selectedJurisdiction?: string;
+  cityName?: string;
   selectedWard: number | null;
   selectedNeighbourhood: string | null;
   selectedYear: number | null;
@@ -22,6 +24,12 @@ const PILLAR_PROMPTS: Record<DashboardPillar, string[]> = {
     'Which ward had the biggest drop in collisions from 2023 to 2024?',
     'Compare Ward 10 vs Ward 14',
     'Which ward has the most parkland?',
+  ],
+  map: [
+    'Which hospital has the shortest ER wait time?',
+    'Which apartment buildings scored below 65%?',
+    'How many licensed childcare spaces are in Ward 10?',
+    'Compare Ward 10 vs Ward 14',
   ],
   roads: [
     'Which ward had the biggest drop in collisions from 2023 to 2024?',
@@ -71,10 +79,42 @@ const PILLAR_PROMPTS: Record<DashboardPillar, string[]> = {
     'Compare 2025 vs 2024 actively homeless',
     'Compare Ward 10 vs Ward 13',
   ],
+  climate: [
+    'Summarize climate extremes and air quality',
+    'What is the live air quality in Toronto?',
+    'Compare Toronto vs Vancouver and Calgary climate',
+    'How many extreme heat and storm days occurred in 2025?',
+  ],
+  renters: [
+    'Summarize RentSafeTO, short-term rentals, and DineSafe',
+    'Which apartment buildings scored below 65%?',
+    'How many short-term rentals are active in Ward 10?',
+    'What is Toronto’s DineSafe pass rate?',
+  ],
+  finances: [
+    'Summarize Toronto operating budget',
+    "What is Toronto's 10-year capital budget?",
+    'How much is Toronto gross operating spending in 2026?',
+    'Summarize City Council voting and lobbyist activity',
+  ],
+  education: [
+    'Summarize Toronto childcare, schools, and libraries',
+    'How many licensed childcare spaces are in Ward 10?',
+    'What is CWELCC enrollment across Toronto childcare centres?',
+    'Which ward has the most parkland?',
+  ],
+  governance: [
+    'Summarize City Council voting and lobbyist activity',
+    'What are the top lobbied subjects in Toronto?',
+    'Which ward has the most 311 requests?',
+    'Compare Ward 10 vs Ward 14',
+  ],
 };
 
 export function AskCivicBar({
   activePillar,
+  selectedJurisdiction,
+  cityName = 'Toronto',
   selectedWard,
   selectedNeighbourhood,
   selectedYear,
@@ -112,6 +152,7 @@ export function AskCivicBar({
       const resp = await dashboardApi.askCivic(
         trimmed,
         {
+          jurisdiction: selectedJurisdiction,
           pillar: activePillar,
           ward: selectedWard,
           neighbourhood: selectedNeighbourhood,
@@ -139,7 +180,14 @@ export function AskCivicBar({
     setError(null);
   };
 
-  const prompts = PILLAR_PROMPTS[activePillar] ?? PILLAR_PROMPTS.overview;
+  const isTorontoCity = !selectedJurisdiction || selectedJurisdiction === 'ca-on-toronto';
+  const gtaPrompts = [
+    `What is ${cityName}'s ER wait time?`,
+    `What is the average 2BR rent in ${cityName}?`,
+    `Which ward in ${cityName} has the most parkland?`,
+    `How long is ${cityName}'s cycling network?`,
+  ];
+  const prompts = isTorontoCity ? (PILLAR_PROMPTS[activePillar] ?? PILLAR_PROMPTS.overview) : gtaPrompts;
 
   return (
     <section className="cd-ask-wrap" data-testid="ask-civic-bar" aria-label="Ask ASTER Civic">
@@ -158,7 +206,11 @@ export function AskCivicBar({
           type="text"
           className="cd-ask-input"
           aria-label="Ask ASTER Civic a question"
-          placeholder='Ask verified Toronto data (e.g., "Compare Ward 10 vs Ward 14" or "Shortest ER wait time?") — press /'
+          placeholder={
+            isTorontoCity
+              ? 'Ask verified Toronto data (e.g., "Compare Ward 10 vs Ward 14" or "Shortest ER wait time?") (press /)'
+              : `Ask verified ${cityName} data (e.g., "ER wait time?", "Average 2BR rent?", or "Most parkland?") (press /)`
+          }
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
